@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from typing import Optional, Tuple
 
@@ -8,6 +9,55 @@ from bigas.llm.client import LLMClient
 from bigas.llm.logging_client import LoggingLLMClient
 from bigas.llm.openai_client import OpenAILLMClient
 from bigas.llm.gemini_client import GeminiLLMClient
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_LLM_MODEL = "gemini-3.1-pro-preview"
+
+FEATURE_ENV_MAP = {
+    "cto_pr_review": "BIGAS_CTO_PR_REVIEW_MODEL",
+    "progress_updates": "BIGAS_PROGRESS_UPDATES_MODEL",
+    "release_notes": "BIGAS_RELEASE_NOTES_MODEL",
+    "marketing": "BIGAS_MARKETING_LLM_MODEL",
+    "duplicate_recommendation": "BIGAS_DUPLICATE_RECOMMENDATION_MODEL",
+    "jira_research": "BIGAS_JIRA_RESEARCH_MODEL",
+    "jira_design": "BIGAS_JIRA_DESIGN_MODEL",
+    "x_posts": "BIGAS_X_POSTS_MODEL",
+    "qa_agent": "BIGAS_QA_AGENT_MODEL",
+    "chat": "BIGAS_CHAT_MODEL",
+    "proactive_goals": "BIGAS_PROACTIVE_GOALS_MODEL",
+    "ticket_attachments": "BIGAS_TICKET_ATTACHMENTS_MODEL",
+    "cfo_ai_usage": "BIGAS_CFO_AI_USAGE_MODEL",
+    "okr_research": "BIGAS_OKR_RESEARCH_MODEL",
+    "okr_plan": "BIGAS_OKR_PLAN_MODEL",
+    "okr_pulse": "BIGAS_OKR_PULSE_MODEL",
+    "model_eval_judge": "MODEL_EVAL_JUDGE_MODEL",
+    "model_eval": "MODEL_EVAL_MODEL",
+}
+
+
+def _env_model(key: Optional[str]) -> Optional[str]:
+    if not key:
+        return None
+    val = (os.environ.get(key) or "").strip()
+    return val or None
+
+
+def _resolve_model_name(*, feature: str, explicit_model: Optional[str] = None) -> str:
+    explicit = (explicit_model or "").strip()
+    if explicit:
+        return explicit
+    feature_env = FEATURE_ENV_MAP.get(feature)
+    return (
+        _env_model(feature_env)
+        or _env_model("LLM_MODEL")
+        or DEFAULT_LLM_MODEL
+    )
+
+
+def resolve_marketing_model(caller_model: Optional[str] = None) -> str:
+    """Model name for ad portfolio summaries and related marketing LLM calls."""
+    return _resolve_model_name(feature="marketing", explicit_model=caller_model)
 
 
 def _infer_provider_from_model(model: str) -> str:
@@ -47,35 +97,8 @@ def get_llm_client(
     Optional openai_api_key / gemini_api_key / anthropic_api_key override env
     (e.g. for per-tenant keys in SaaS). Claude models (``claude-*``) use ``ANTHROPIC_API_KEY``.
     """
-    feature_env_map = {
-        "cto_pr_review": "BIGAS_CTO_PR_REVIEW_MODEL",
-        "progress_updates": "BIGAS_PROGRESS_UPDATES_MODEL",
-        "release_notes": "BIGAS_RELEASE_NOTES_MODEL",
-        "marketing": "BIGAS_MARKETING_LLM_MODEL",
-        "duplicate_recommendation": "BIGAS_DUPLICATE_RECOMMENDATION_MODEL",
-        "jira_research": "BIGAS_JIRA_RESEARCH_MODEL",
-        "jira_design": "BIGAS_JIRA_DESIGN_MODEL",
-        "x_posts": "BIGAS_X_POSTS_MODEL",
-        "qa_agent": "BIGAS_QA_AGENT_MODEL",
-        "chat": "BIGAS_CHAT_MODEL",
-        "proactive_goals": "BIGAS_PROACTIVE_GOALS_MODEL",
-        "ticket_attachments": "BIGAS_TICKET_ATTACHMENTS_MODEL",
-        "cfo_ai_usage": "BIGAS_CFO_AI_USAGE_MODEL",
-        "okr_research": "BIGAS_OKR_RESEARCH_MODEL",
-        "okr_plan": "BIGAS_OKR_PLAN_MODEL",
-        "okr_pulse": "BIGAS_OKR_PULSE_MODEL",
-        "model_eval_judge": "MODEL_EVAL_JUDGE_MODEL",
-        "model_eval": "MODEL_EVAL_MODEL",
-    }
-    feature_env = feature_env_map.get(feature)
-
-    model_env = os.environ.get("LLM_MODEL")
-    model = (
-        explicit_model
-        or (os.environ.get(feature_env) if feature_env else None)
-        or model_env
-        or "gemini-3.1-pro-preview"
-    ).strip()
+    model = _resolve_model_name(feature=feature, explicit_model=explicit_model)
+    logger.info("Resolved LLM model feature=%s model=%s", feature, model)
 
     provider = _infer_provider_from_model(model)
 

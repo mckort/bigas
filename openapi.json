@@ -685,7 +685,7 @@
                   },
                   "llm_model": {
                     "type": "string",
-                    "default": "gpt-4.1-mini"
+                    "description": "Optional. When omitted: BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model."
                   },
                   "sample_limit": {
                     "type": "integer",
@@ -810,7 +810,47 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "account_urn": {
+                    "type": "string"
+                  },
+                  "discovery_relative_range": {
+                    "type": "string",
+                    "enum": [
+                      "LAST_7_DAYS",
+                      "LAST_30_DAYS",
+                      "LAST_90_DAYS"
+                    ],
+                    "default": "LAST_30_DAYS"
+                  },
+                  "discovery_start_date": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD"
+                  },
+                  "discovery_end_date": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD"
+                  },
+                  "max_creatives_per_run": {
+                    "type": "integer",
+                    "default": 10
+                  },
+                  "llm_model": {
+                    "type": "string",
+                    "description": "Optional. When omitted: BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model."
+                  },
+                  "async": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "timeout_seconds": {
+                    "type": "integer",
+                    "default": 300,
+                    "minimum": 10,
+                    "maximum": 900
+                  }
+                }
               }
             }
           }
@@ -844,7 +884,56 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "customer_id": {
+                    "type": "string"
+                  },
+                  "login_customer_id": {
+                    "type": "string"
+                  },
+                  "report_level": {
+                    "type": "string",
+                    "enum": [
+                      "campaign",
+                      "ad",
+                      "audience_breakdown"
+                    ],
+                    "default": "campaign"
+                  },
+                  "breakdowns": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "start_date": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD"
+                  },
+                  "end_date": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD"
+                  },
+                  "post_to_discord": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "llm_model": {
+                    "type": "string",
+                    "description": "Optional. When omitted: BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model."
+                  },
+                  "async": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "timeout_seconds": {
+                    "type": "integer",
+                    "default": 300,
+                    "minimum": 10,
+                    "maximum": 900
+                  }
+                }
               }
             }
           }
@@ -878,7 +967,57 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "account_id": {
+                    "type": "string"
+                  },
+                  "report_level": {
+                    "type": "string",
+                    "enum": [
+                      "campaign",
+                      "ad",
+                      "audience_breakdown"
+                    ],
+                    "default": "campaign"
+                  },
+                  "breakdowns": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "include_targeting": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "start_date": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD"
+                  },
+                  "end_date": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD"
+                  },
+                  "post_to_discord": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "llm_model": {
+                    "type": "string",
+                    "description": "Optional. When omitted: BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model."
+                  },
+                  "async": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "timeout_seconds": {
+                    "type": "integer",
+                    "default": 300,
+                    "minimum": 10,
+                    "maximum": 900
+                  }
+                }
               }
             }
           }
