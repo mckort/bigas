@@ -219,7 +219,13 @@ function ObjectiveStripCard({ card, onSwitchView, className = '' }) {
                 <LinkedCardRow key={linked.key || linked.ticket_id} card={linked} onSwitchView={onSwitchView} />
               ))}
               {linkedExtra > 0 && (
-                <p className="text-[10px] text-muted px-0.5">+{linkedExtra} more</p>
+                <button
+                  type="button"
+                  onClick={navigate}
+                  className="text-[10px] text-muted underline underline-offset-2 hover:text-text px-0.5 py-1 text-left self-start min-h-[32px]"
+                >
+                  +{linkedExtra} more
+                </button>
               )}
             </section>
           )}
@@ -233,7 +239,13 @@ function ObjectiveStripCard({ card, onSwitchView, className = '' }) {
                 ))}
               </div>
               {needsExtra > 0 && (
-                <p className="text-[10px] text-muted px-0.5">+{needsExtra} more</p>
+                <button
+                  type="button"
+                  onClick={navigate}
+                  className="text-[10px] text-muted underline underline-offset-2 hover:text-text px-0.5 py-1 text-left self-start min-h-[32px]"
+                >
+                  +{needsExtra} more
+                </button>
               )}
             </section>
           )}
