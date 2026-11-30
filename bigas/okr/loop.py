@@ -400,6 +400,42 @@ def _tool_call_arguments_json(arguments: Any) -> str:
     return json.dumps(arguments or {})
 
 
+def _revenue_section_for_tokens(ev_val: Any, tokens: Sequence[str]) -> Optional[str]:
+    """Which revenue source contains the KR number.
+
+    ``revenue`` and ``revenue_json`` hold store, Stripe, and Accounted together,
+    so the evidence key name alone cannot decide the source.
+    """
+    text = str(ev_val)
+    stripped = text.strip()
+    if stripped.startswith("{"):
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict) and any(name in parsed for name in ("store", "stripe", "accounted")):
+            for name in ("store", "stripe", "accounted"):
+                section = parsed.get(name)
+                if section is None:
+                    continue
+                blob = json.dumps(section, ensure_ascii=False).replace(",", "")
+                if any(token and token in blob for token in tokens):
+                    return name
+            return None
+    for line in text.splitlines():
+        blob = line.replace(",", "")
+        if not any(token and token in blob for token in tokens):
+            continue
+        lowered = line.strip().lower()
+        if lowered.startswith("store"):
+            return "store"
+        if lowered.startswith("stripe"):
+            return "stripe"
+        if lowered.startswith("accounted"):
+            return "accounted"
+    return None
+
+
 def _infer_kr_source(kr: Dict[str, Any], snapshot: GoalSnapshot) -> str:
     raw = str(kr.get("source") or "").strip().lower()
     if raw in _KNOWN_SOURCES and raw != "unknown":
@@ -421,13 +457,18 @@ def _infer_kr_source(kr: Dict[str, Any], snapshot: GoalSnapshot) -> str:
         if not any(token and token in blob for token in tokens):
             continue
         key = ev_key.lower()
+        if key in {"revenue", "revenue_json", "revenue_struct"}:
+            section = _revenue_section_for_tokens(ev_val, tokens)
+            if section:
+                return section
+            continue
         if "ga4" in key or "analytics" in key:
             return "ga4"
         if "stripe" in key:
             return "stripe"
         if "store" in key:
             return "store"
-        if "accounted" in key or "revenue" in key:
+        if "accounted" in key:
             return "accounted"
         if "ad" in key:
             return "ads"

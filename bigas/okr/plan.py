@@ -445,14 +445,21 @@ def heuristic_revenue_currents(
                 return float(stripe.get("mrr") or 0)
             if "customer" in blob or "paying" in blob:
                 return float(stripe.get("customer_count") or 0)
-            if "revenue" in blob or "payment" in blob or blob.strip().endswith("sek"):
+            # Generic revenue and SEK targets are Accounted books, not Stripe.
+            # An explicit stripe source may still read payment volume as revenue.
+            if "payment" in blob or (source == "stripe" and "revenue" in blob):
                 return float(stripe.get("mtd_payments") or 0)
             return None
 
         def _from_accounted() -> Optional[float]:
             if not accounted:
                 return None
-            if "revenue" in blob or "omsätt" in blob or "omsatt" in blob:
+            if (
+                "revenue" in blob
+                or "omsätt" in blob
+                or "omsatt" in blob
+                or re.search(r"\bsek\b", blob)
+            ):
                 return float(accounted.get("mtd_revenue") or 0)
             return None
 
@@ -465,7 +472,7 @@ def heuristic_revenue_currents(
         elif source == "accounted":
             current = _from_accounted()
             applied_source = "accounted"
-        else:
+        elif source in ("", "unknown", "revenue"):
             for name, fn in (
                 ("store", _from_store),
                 ("stripe", _from_stripe),
@@ -493,17 +500,22 @@ def heuristic_okr_currents(
     key_results: Sequence[Dict[str, Any]],
     evidence: Dict[str, str],
 ) -> List[Dict[str, Any]]:
-    """Merge GA4 and revenue heuristic updates (revenue wins on duplicate KR ids)."""
+    """Merge GA4 and revenue heuristic updates.
+
+    A GA4 current already chosen for a KR is kept. Revenue heuristics do not
+    replace it.
+    """
     ga4 = heuristic_ga4_currents(key_results, evidence.get("ga4") or "")
-    revenue = heuristic_revenue_currents(
-        key_results,
-        evidence.get("revenue_json") or evidence.get("revenue_struct") or "",
-    )
+    revenue = heuristic_revenue_currents(key_results, evidence.get("revenue_json") or "")
     merged: Dict[str, Dict[str, Any]] = {item["id"]: item for item in ga4 if item.get("id")}
     for item in revenue:
         kr_id = str(item.get("id") or "")
-        if kr_id:
-            merged[kr_id] = item
+        if not kr_id:
+            continue
+        existing = merged.get(kr_id)
+        if existing and str(existing.get("source") or "").lower() == "ga4":
+            continue
+        merged[kr_id] = item
     return list(merged.values())
 
 

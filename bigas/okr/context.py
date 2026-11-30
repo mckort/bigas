@@ -342,6 +342,7 @@ def gather_okr_evidence(ticket: Dict[str, Any]) -> Dict[str, str]:
         format_revenue_evidence,
         gather_revenue_evidence,
         revenue_evidence_json,
+        revenue_source_lines,
     )
 
     project_key = resolve_project_key(ticket)
@@ -369,6 +370,7 @@ def gather_okr_evidence(ticket: Dict[str, Any]) -> Dict[str, str]:
 
     revenue_block = gather_revenue_evidence(project_key=project_key)
     revenue_text = format_revenue_evidence(revenue_block)
+    source_lines = revenue_source_lines(revenue_block)
 
     return {
         "project_key": project_key or "(none)",
@@ -383,6 +385,9 @@ def gather_okr_evidence(ticket: Dict[str, Any]) -> Dict[str, str]:
         "title": title,
         "brief": brief or "(empty)",
         "ga4": ga4,
+        "store": source_lines["store"],
+        "stripe": source_lines["stripe"],
+        "accounted": source_lines["accounted"],
         "revenue": revenue_text,
         "revenue_json": revenue_evidence_json(revenue_block),
         "website": site,
