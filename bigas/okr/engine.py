@@ -183,7 +183,6 @@ def run_okr_in_progress(
                 key_results=key_results,
                 existing_titles=existing_titles,
                 evidence=evidence,
-                max_total=objective_slots if not wip_at_cap else 0,
             ):
                 title = (spec.get("title") or "").strip()
                 action = title
@@ -510,6 +509,7 @@ def handle_objective_status_change(
                 okr_phase="plan",
                 okr_briefing=briefing,
                 description=description,
+                status=approval,
             )
             _comment(
                 store,
@@ -526,6 +526,7 @@ def handle_objective_status_change(
                 "tasks_created": [],
                 "mechanical_closed": closed,
                 "at_cap": True,
+                "moved_to": approval,
                 "open_card_count": planned.open_card_count,
                 "cap": planned.cap,
                 "summary": ticket.get("title") or key,

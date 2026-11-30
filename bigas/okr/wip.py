@@ -59,6 +59,8 @@ def days_untouched(ticket: Dict[str, Any], *, now: Optional[datetime] = None) ->
         return 9999
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
     delta = current - stamp
     return max(0, delta.days)
 
@@ -171,7 +173,13 @@ def collect_stale_open_cards(
     stale: List[Dict[str, Any]] = []
     seen: set[str] = set()
 
-    def _consider(child: Dict[str, Any], objective_key: str) -> None:
+    def _consider(
+        child: Dict[str, Any],
+        objective_key: str,
+        key_results: Sequence[Dict[str, Any]],
+    ) -> None:
+        if is_mechanical_okr_task(child, key_results):
+            return
         key = str(child.get("key") or "")
         if not key or key in seen:
             return
@@ -200,11 +208,12 @@ def collect_stale_open_cards(
 
     for obj in objectives:
         obj_key = str(obj.get("key") or "")
+        key_results = obj.get("key_results") or []
         for child in obj.get("unlinked_tickets") or []:
-            _consider(child, obj_key)
-        for kr in obj.get("key_results") or []:
+            _consider(child, obj_key, key_results)
+        for kr in key_results:
             for child in kr.get("tickets") or []:
-                _consider(child, obj_key)
+                _consider(child, obj_key, key_results)
     stale.sort(key=lambda item: (-int(item.get("days_untouched") or 0), str(item.get("key") or "")))
     return stale
 

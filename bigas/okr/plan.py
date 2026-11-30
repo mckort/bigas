@@ -582,7 +582,7 @@ def _normalize_plan_tasks(
     out: List[Dict[str, Any]] = []
     per_kr: Dict[str, int] = {}
     total_limit = MAX_TASKS_TOTAL if max_total is None else max(0, int(max_total))
-    if not isinstance(raw_tasks, list):
+    if not isinstance(raw_tasks, list) or total_limit <= 0:
         return out
     for item in raw_tasks:
         if not isinstance(item, dict):
@@ -616,6 +616,8 @@ def _normalize_plan_tasks(
                 }
             )
             per_kr[kr_id] = per_kr.get(kr_id, 0) + 1
+            if len(out) >= total_limit:
+                break
             continue
         if is_duplicate_work(title, seen, evidence=evidence):
             continue
