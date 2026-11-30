@@ -40,7 +40,7 @@ DESIGN_APPROVAL_STATUS = "Design approval (manual)"
 
 
 def _phase_for_status(status: str) -> Optional[str]:
-    from bigas.agents.proactive_engine import goal_phase_for_status
+    from bigas.okr.phases import goal_phase_for_status
 
     return goal_phase_for_status(status)
 
@@ -546,3 +546,10 @@ def handle_objective_status_change(
     result = run_okr_in_progress(ticket)
     result["phase"] = phase
     return result
+
+
+def evaluate_goals(**kwargs: Any) -> Dict[str, Any]:
+    """Epic evaluation for Cloud Scheduler (``POST /api/agents/evaluate-goals``)."""
+    from bigas.okr.epic import evaluate_goals as run_epic_evaluation
+
+    return run_epic_evaluation(**kwargs)

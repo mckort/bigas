@@ -40,7 +40,7 @@ def _child_health_counts(objectives: List[Dict[str, Any]]) -> Dict[str, int]:
 
 
 def _briefing(objectives: List[Dict[str, Any]], stats: Dict[str, int]) -> Dict[str, Any]:
-    from bigas.agents.proactive_engine import goal_phase_for_status
+    from bigas.okr.phases import goal_phase_for_status
 
     risks = []
     unmeasured = []

@@ -171,7 +171,7 @@ def test_research_epic_creates_tasks(monkeypatch):
         return {"ok": True, "key": "BIG-99", "url": "https://x/browse/BIG-99"}
 
     monkeypatch.setattr(
-        "bigas.agents.proactive_engine.CreateJiraIssueService.create",
+        "bigas.okr.epic.CreateJiraIssueService.create",
         lambda self, **kw: fake_create(**kw),
     )
     monkeypatch.setattr(engine, "_post_planning_update", lambda **kw: None)
@@ -208,7 +208,7 @@ def test_research_ai_column_epic_creates_tasks(monkeypatch):
         return {"ok": True, "key": "BIG-99", "url": "https://x/browse/BIG-99"}
 
     monkeypatch.setattr(
-        "bigas.agents.proactive_engine.CreateJiraIssueService.create",
+        "bigas.okr.epic.CreateJiraIssueService.create",
         lambda self, **kw: fake_create(**kw),
     )
     monkeypatch.setattr(engine, "_post_planning_update", lambda **kw: None)
@@ -243,7 +243,7 @@ def test_plan_epic_creates_tasks(monkeypatch):
         return {"ok": True, "key": "BIG-98", "url": "https://x/browse/BIG-98"}
 
     monkeypatch.setattr(
-        "bigas.agents.proactive_engine.CreateJiraIssueService.create",
+        "bigas.okr.epic.CreateJiraIssueService.create",
         lambda self, **kw: fake_create(**kw),
     )
     monkeypatch.setattr(engine, "_post_planning_update", lambda **kw: None)
@@ -310,15 +310,15 @@ def test_in_progress_epic_posts_report_and_skips_duplicates(monkeypatch):
     monkeypatch.setattr(engine, "_post_progress_report", fake_post)
     monkeypatch.setattr(engine, "_delegate_to_expert", lambda agent_id, task: f"{agent_id} says go")
     monkeypatch.setattr(
-        "bigas.agents.proactive_engine.fetch_commits_for_projects",
+        "bigas.okr.epic.fetch_commits_for_projects",
         lambda **kw: {"by_project": {}, "stats": {}, "errors": []},
     )
     monkeypatch.setattr(
-        "bigas.agents.proactive_engine.fetch_merged_pull_requests",
+        "bigas.okr.epic.fetch_merged_pull_requests",
         lambda **kw: [],
     )
     monkeypatch.setattr(
-        "bigas.agents.proactive_engine.fetch_marketing_snapshot",
+        "bigas.okr.epic.fetch_marketing_snapshot",
         lambda **kw: "(skipped)",
     )
 
@@ -329,7 +329,7 @@ def test_in_progress_epic_posts_report_and_skips_duplicates(monkeypatch):
         return {"ok": True, "key": "BIG-30", "url": "https://x/browse/BIG-30"}
 
     monkeypatch.setattr(
-        "bigas.agents.proactive_engine.CreateJiraIssueService.create",
+        "bigas.okr.epic.CreateJiraIssueService.create",
         lambda self, **kw: fake_create(**kw),
     )
 
@@ -488,7 +488,7 @@ def test_engine_reads_internal_epics_when_board_enabled(monkeypatch):
         return {"ok": True, "key": "BIG-99", "url": "/board?ticket=BIG-99"}
 
     monkeypatch.setattr(
-        "bigas.agents.proactive_engine.CreateJiraIssueService.create",
+        "bigas.okr.epic.CreateJiraIssueService.create",
         lambda self, **kw: fake_create(**kw),
     )
     monkeypatch.setattr(engine, "_post_planning_update", lambda **kw: None)
@@ -506,9 +506,6 @@ def test_run_evaluation_loop_entrypoint(monkeypatch):
         def run(self, *, timeframe_days, epic_key=None, status_hint=None):
             return {"ok": True, "epics_found": 0, "results": [], "timeframe_days": timeframe_days}
 
-    monkeypatch.setattr(
-        "bigas.agents.proactive_engine.ProactiveGoalEngine",
-        FakeEngine,
-    )
+    monkeypatch.setattr("bigas.okr.epic.EpicGoalEngine", FakeEngine)
     out = run_evaluation_loop(timeframe_days=3)
     assert out["ok"] is True

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
 
-from bigas.agents.proactive_engine import goal_phase_for_status
+from bigas.okr.phases import goal_phase_for_status
 from bigas.okr.context import _cycle_window
 from bigas.okr.dashboard import build_okr_dashboard
 from bigas.okr.model import OBJECTIVE_TERMINAL_STATUSES, kr_progress
