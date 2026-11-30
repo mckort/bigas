@@ -13,7 +13,12 @@ os.environ.setdefault("CHAT_STORAGE_MODE", "memory")
 os.environ.setdefault("CHAT_AUTH_MODE", "dev")
 os.environ.setdefault("CHAT_DEV_TOKEN", "test-dev-token")
 
-from bigas.okr.strip import build_goals_strip, _pick_primary_kr
+from bigas.okr.strip import (
+    _forecast_at_cycle_end,
+    _pick_primary_kr,
+    build_goals_strip,
+    objective_strip_card,
+)
 from bigas.tickets import store as ticket_store_module
 from bigas.tickets.store import get_ticket_store
 
@@ -145,6 +150,92 @@ def test_build_goals_strip_empty_when_terminal():
         ],
     )
     assert build_goals_strip(store, user_id=USER) is None
+
+
+def test_forecast_rejects_unparseable_numbers():
+    kr = {
+        "measurable": True,
+        "progress": "N/A",
+        "baseline": "1,000",
+        "target": "$500",
+        "direction": "increase",
+    }
+    assert _forecast_at_cycle_end(kr, days_remaining=10, days_total=30) is None
+
+
+def test_forecast_bad_numbers_do_not_drop_the_card():
+    card = objective_strip_card(
+        {
+            "key": "GST-9",
+            "title": "Keep the strip",
+            "status": "In Progress (AI)",
+            "key_results": [
+                {
+                    "id": "kr-bad",
+                    "title": "Revenue",
+                    "measurable": True,
+                    "progress": "N/A",
+                    "baseline": "1,000",
+                    "target": "$500",
+                    "current": "N/A",
+                }
+            ],
+        }
+    )
+    assert card["key"] == "GST-9"
+    assert card["primary_kr"]["cycle_forecast"] is None
+
+
+def test_decrease_forecast_can_pass_the_target():
+    # 50 → 5, full progress halfway through the cycle projects past the target.
+    value = _forecast_at_cycle_end(
+        {
+            "measurable": True,
+            "progress": 1.0,
+            "baseline": 50,
+            "target": 5,
+            "direction": "decrease",
+        },
+        days_remaining=15,
+        days_total=30,
+    )
+    assert value == -40.0
+
+
+def test_primary_kr_without_id_is_not_listed_twice():
+    primary = {"title": "Headline", "measurable": False, "id": None}
+    other = {"title": "Secondary", "measurable": False}
+    card = objective_strip_card(
+        {
+            "key": "GST-2",
+            "title": "Goal",
+            "key_results": [primary, other],
+        }
+    )
+    assert card["primary_kr"]["title"] == "Headline"
+    assert [kr["title"] for kr in card["secondary_krs"]] == ["Secondary"]
+
+
+def test_terminal_statuses_stay_off_the_strip():
+    children = [
+        {"key": "A-1", "title": "Open work", "status": "To Do"},
+        {"key": "A-2", "title": "Closed work", "status": "Closed"},
+        {"key": "A-3", "title": "Resolved work", "status": "Resolved"},
+        {"key": "A-4", "title": "Cancelled work", "status": "Cancelled"},
+        {"key": "A-5", "title": "Canceled work", "status": "Canceled"},
+        {"key": "A-6", "title": "Shipped work", "status": "Shipped"},
+        {"key": "A-7", "title": "Done work", "status": "Done"},
+    ]
+    card = objective_strip_card(
+        {
+            "key": "GST-3",
+            "title": "Goal",
+            "key_results": [{"id": "kr-1", "title": "KR", "measurable": False}],
+        },
+        children=children,
+    )
+    assert [item["title"] for item in card["top_linked_cards"]] == ["Open work"]
+    assert [item["title"] for item in card["needs_you_cards"]] == ["Open work"]
 
 
 def test_load_cockpit_includes_goals_when_objectives_on(monkeypatch):

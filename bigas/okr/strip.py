@@ -16,6 +16,10 @@ _MANUAL_STEPS = {
     "Description approval (manual)": "Description ready",
     "Design approval (manual)": "Plan ready",
 }
+# Closed work must not show up as linked cards or as "Needs you".
+_TERMINAL_CARD_STATUSES = frozenset(
+    {"done", "closed", "resolved", "cancelled", "canceled", "shipped"}
+)
 
 
 def _objective_is_active(obj: Dict[str, Any]) -> bool:
@@ -57,10 +61,13 @@ def _forecast_at_cycle_end(
     if progress is None:
         return None
     elapsed = max(1, days_total - days_remaining)
-    pace = float(progress) / elapsed
+    try:
+        pace = float(progress) / elapsed
+        baseline = float(kr.get("baseline") or 0)
+        target = float(kr.get("target") or 0)
+    except (TypeError, ValueError):
+        return None
     projected = pace * days_total
-    baseline = float(kr.get("baseline") or 0)
-    target = float(kr.get("target") or 0)
     span = target - baseline
     if abs(span) < 1e-9:
         return round(target, 3)
@@ -68,7 +75,7 @@ def _forecast_at_cycle_end(
     if direction == "decrease":
         span = baseline - target
         moved = projected * span
-        return round(max(target, baseline - moved), 3)
+        return round(baseline - moved, 3)
     return round(baseline + projected * span, 3)
 
 
@@ -95,7 +102,7 @@ def _linked_card_summaries(children: Sequence[Dict[str, Any]]) -> List[Dict[str,
     out: List[Dict[str, Any]] = []
     for child in children:
         status = str(child.get("status") or "").strip()
-        if status.lower() == "done":
+        if status.lower() in _TERMINAL_CARD_STATUSES:
             continue
         extra = _card_impact_fields(child)
         out.append(
@@ -123,7 +130,7 @@ def _needs_you_cards(children: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]
     blocking: List[Dict[str, Any]] = []
     for child in children:
         status = str(child.get("status") or "").strip()
-        if status.lower() == "done":
+        if status.lower() in _TERMINAL_CARD_STATUSES:
             continue
         labels = resolve_ticket_labels(child)
         ai_doable = "ai-doable" in labels
@@ -185,7 +192,7 @@ def objective_strip_card(
     secondary = [
         slim
         for kr in key_results
-        if (slim := _slim_kr(kr, primary_id=primary_id))
+        if kr is not primary and (slim := _slim_kr(kr, primary_id=primary_id))
     ]
     child_list = list(children or [])
     if not child_list:
