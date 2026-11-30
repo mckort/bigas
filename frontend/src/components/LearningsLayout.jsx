@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { apiFetch } from '../lib/api'
+import { SettingsButton } from './AgentSettings'
+import ThemeToggle from './ThemeToggle'
 
 function verdictClass(verdict) {
   const v = (verdict || '').toLowerCase()
@@ -20,16 +22,15 @@ function LearningCard({ item, onSaved }) {
     setSaving(true)
     setError('')
     try {
-      const body = {}
-      if (overrideVerdict) body.override_verdict = overrideVerdict
-      if (overrideReason) body.override_reason = overrideReason
-      const res = await apiFetch(`/api/okr/learnings/${item.id}`, {
+      const body = {
+        override_verdict: overrideVerdict,
+        override_reason: overrideReason,
+      }
+      const data = await apiFetch(`/api/okr/learnings/${item.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Update failed')
       onSaved(data.learning)
     } catch (e) {
       setError(e.message || 'Could not save')
@@ -91,7 +92,7 @@ function LearningCard({ item, onSaved }) {
   )
 }
 
-export default function LearningsLayout() {
+export default function LearningsLayout({ onLogout, onSwitchView, onOpenSettings }) {
   const [items, setItems] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -101,9 +102,7 @@ export default function LearningsLayout() {
     setLoading(true)
     setError('')
     try {
-      const res = await apiFetch('/api/okr/learnings')
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Could not load learnings')
+      const data = await apiFetch('/api/okr/learnings')
       setItems(data.learnings || [])
     } catch (e) {
       setError(e.message || 'Failed to load')
@@ -127,36 +126,76 @@ export default function LearningsLayout() {
   })
 
   return (
-    <div className="min-h-0 flex flex-col gap-4 p-4 pb-24 lg:pb-6 max-w-3xl mx-auto w-full">
-      <header className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-text">OKR learnings</h1>
-          <p className="text-sm text-muted max-w-prose">
-            Automated impact reviews after Done cards mature. Override when the metric story is wrong.
-          </p>
+    <div className="min-h-screen-safe bg-bg text-text flex flex-col mobile-nav-offset">
+      <header className="header-bar px-4 py-3 flex items-center gap-2">
+        <SettingsButton onClick={onOpenSettings} />
+        <ThemeToggle />
+        <div className="flex-1 min-w-0">
+          <p className="text-[11px] uppercase tracking-wide text-muted">OKR prototype</p>
+          <h1 className="font-bold truncate">OKR learnings</h1>
         </div>
-        <select
-          className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] w-full sm:w-auto"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          aria-label="Filter by verdict"
+        <button
+          type="button"
+          onClick={() => onSwitchView?.('cockpit')}
+          className="text-sm btn-secondary px-3 py-2 hidden lg:inline-flex"
         >
-          <option value="all">All verdicts</option>
-          <option value="keep">Keep</option>
-          <option value="kill">Kill</option>
-          <option value="unclear">Unclear</option>
-        </select>
+          Cockpit
+        </button>
+        <button
+          type="button"
+          onClick={() => onSwitchView?.('chat')}
+          className="text-sm btn-secondary px-3 py-2 hidden lg:inline-flex"
+        >
+          Chat
+        </button>
+        <button
+          type="button"
+          onClick={() => onSwitchView?.('board')}
+          className="text-sm btn-secondary px-3 py-2 hidden lg:inline-flex"
+        >
+          Board
+        </button>
+        <button
+          type="button"
+          onClick={() => onSwitchView?.('objectives')}
+          className="text-sm btn-secondary px-3 py-2 min-h-[44px]"
+        >
+          Objectives
+        </button>
+        <button type="button" onClick={onLogout} className="text-sm text-muted px-2 min-h-[44px]">
+          Log out
+        </button>
       </header>
-      {loading && <p className="text-sm text-muted">Loading…</p>}
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      {!loading && !error && filtered.length === 0 && (
-        <p className="text-sm text-muted">No learnings yet. Done OKR cards get reviewed after the observation window.</p>
-      )}
-      <div className="grid gap-3">
-        {filtered.map((item) => (
-          <LearningCard key={item.id} item={item} onSaved={onSaved} />
-        ))}
-      </div>
+      <main className="flex-1 overflow-y-auto">
+        <div className="min-h-0 flex flex-col gap-4 p-4 pb-24 lg:pb-6 max-w-3xl mx-auto w-full">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <p className="text-sm text-muted max-w-prose">
+              Automated impact reviews after Done cards mature. Override when the metric story is wrong.
+            </p>
+            <select
+              className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] w-full sm:w-auto"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              aria-label="Filter by verdict"
+            >
+              <option value="all">All verdicts</option>
+              <option value="keep">Keep</option>
+              <option value="kill">Kill</option>
+              <option value="unclear">Unclear</option>
+            </select>
+          </div>
+          {loading && <p className="text-sm text-muted">Loading…</p>}
+          {error && <p className="text-sm text-red-600">{error}</p>}
+          {!loading && !error && filtered.length === 0 && (
+            <p className="text-sm text-muted">No learnings yet. Done OKR cards get reviewed after the observation window.</p>
+          )}
+          <div className="grid gap-3">
+            {filtered.map((item) => (
+              <LearningCard key={item.id} item={item} onSaved={onSaved} />
+            ))}
+          </div>
+        </div>
+      </main>
     </div>
   )
 }

@@ -257,7 +257,11 @@ export default function App() {
           onOpenSettings={openSettings}
         />
       ) : view === 'learnings' ? (
-        <LearningsLayout />
+        <LearningsLayout
+          onLogout={handleLogout}
+          onSwitchView={switchView}
+          onOpenSettings={openSettings}
+        />
       ) : view === 'board' ? (
         <BoardLayout
           user={user}
