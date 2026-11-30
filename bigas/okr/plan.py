@@ -154,6 +154,10 @@ class OkrPlanResult:
     model: str = ""
     used_llm: bool = False
     evidence: Dict[str, str] = field(default_factory=dict)
+    at_cap: bool = False
+    open_card_count: int = 0
+    cap: int = 0
+    wip_message: str = ""
 
 
 def _thinking_budget() -> Optional[int]:
@@ -565,6 +569,7 @@ def _normalize_plan_tasks(
     key_results: Sequence[Dict[str, Any]],
     existing_titles: set[str],
     evidence: Optional[Dict[str, str]] = None,
+    max_total: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     kr_by_id = {str(kr.get("id") or ""): kr for kr in key_results}
     kr_titles = {
@@ -576,6 +581,7 @@ def _normalize_plan_tasks(
     seen_existing_keys: set[str] = set()
     out: List[Dict[str, Any]] = []
     per_kr: Dict[str, int] = {}
+    total_limit = MAX_TASKS_TOTAL if max_total is None else max(0, int(max_total))
     if not isinstance(raw_tasks, list):
         return out
     for item in raw_tasks:
@@ -634,7 +640,7 @@ def _normalize_plan_tasks(
         )
         seen.add(key)
         per_kr[kr_id] = per_kr.get(kr_id, 0) + 1
-        if len(out) >= MAX_TASKS_TOTAL:
+        if len(out) >= total_limit:
             break
     return out
 
@@ -688,6 +694,31 @@ def run_okr_plan(
     pack: Dict[str, str] = dict(evidence) if evidence is not None else {}
     heuristic_updates: List[Dict[str, Any]] = []
 
+    from bigas.okr.wip import (
+        build_at_cap_plan_result,
+        max_open_cards_from_env,
+        open_work_items,
+    )
+
+    wip_cap = max_open_cards_from_env()
+    open_cards = open_work_items(children, krs)
+    open_count = len(open_cards)
+    if open_count >= wip_cap:
+        if evidence is None:
+            try:
+                pack = gather_okr_evidence(ticket)
+            except Exception:
+                pack = {}
+        heuristic_updates = heuristic_okr_currents(krs, pack)
+        return build_at_cap_plan_result(
+            ticket=ticket,
+            open_cards=open_cards,
+            cap=wip_cap,
+            evidence=pack,
+            current_updates=heuristic_updates,
+        )
+    proposal_limit = wip_cap - open_count
+
     try:
         if evidence is None:
             pack = gather_okr_evidence(ticket)
@@ -724,6 +755,7 @@ def run_okr_plan(
                         key_results=krs,
                         existing_titles=existing_titles,
                         evidence=pack,
+                        max_total=proposal_limit,
                     )
                     updates = heuristic_updates + list(looped.current_updates)
                     if tasks:
@@ -767,6 +799,7 @@ def run_okr_plan(
             key_results=krs,
             existing_titles=existing_titles,
             evidence=pack,
+            max_total=proposal_limit,
         )
         llm_updates = parsed.get("key_result_updates")
         updates = heuristic_updates + (
