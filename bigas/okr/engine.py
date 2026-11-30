@@ -18,7 +18,7 @@ from bigas.okr.plan import (
     _normalize_plan_tasks,
     apply_current_updates,
     format_next_step_line,
-    heuristic_ga4_currents,
+    heuristic_okr_currents,
     is_duplicate_work,
     is_mechanical_okr_task,
     is_open_task,
@@ -117,7 +117,7 @@ def run_okr_in_progress(
     heuristic_updates: List[Dict[str, Any]] = []
     try:
         evidence = gather_okr_evidence(ticket)
-        heuristic_updates = heuristic_ga4_currents(key_results, evidence.get("ga4") or "")
+        heuristic_updates = heuristic_okr_currents(key_results, evidence)
     except Exception:
         logger.warning("OKR pulse could not refresh KR currents for %s", key, exc_info=True)
     created: List[Dict[str, str]] = []
