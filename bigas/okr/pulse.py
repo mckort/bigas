@@ -79,6 +79,12 @@ def format_okr_pulse(snapshot: Dict[str, Any]) -> str:
         )
     if len(gates) > 8:
         lines.append(f"- … +{len(gates) - 8} more")
+    stale_cards = snapshot.get("stale_open_cards") or []
+    stale_card_days = int(snapshot.get("stale_card_days") or 21)
+    if stale_cards:
+        from bigas.okr.wip import format_stale_cards_pulse_section
+
+        lines.append(format_stale_cards_pulse_section(stale_cards, stale_days=stale_card_days))
     theater = int(stats.get("activity_without_outcome") or 0)
     lines.append(f"Activity without outcome (shipping while KR stuck): {theater}.")
     lines.append("")
@@ -155,6 +161,30 @@ def _format_work_opened(results: List[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _project_prefix(key: str) -> str:
+    return str(key or "").split("-", 1)[0].strip().upper()
+
+
+def _stale_cards_for_projects(
+    stale_cards: Sequence[Dict[str, Any]],
+    project_keys: Optional[Sequence[str]],
+) -> List[Dict[str, Any]]:
+    """Keep stale nudges inside a scoped job. An unscoped pulse still nudges every card."""
+    if not project_keys:
+        return list(stale_cards)
+    allowed = {str(item).strip().upper() for item in project_keys if str(item).strip()}
+    if not allowed:
+        return list(stale_cards)
+    scoped: List[Dict[str, Any]] = []
+    for card in stale_cards:
+        if not isinstance(card, dict):
+            continue
+        prefix = _project_prefix(str(card.get("key") or card.get("objective_key") or ""))
+        if prefix in allowed:
+            scoped.append(card)
+    return scoped
+
+
 def build_weekly_okr_pulse(
     *,
     user_id: Optional[str] = None,
@@ -171,6 +201,15 @@ def build_weekly_okr_pulse(
         use_cache=False,
     )
     numbers = format_okr_pulse(snapshot)
+    stale_cards = list(snapshot.get("stale_open_cards") or [])
+    cards_to_nudge = _stale_cards_for_projects(stale_cards, project_keys)
+    if cards_to_nudge:
+        from bigas.okr.wip import nudge_stale_open_cards, stale_card_days_from_env
+
+        nudge_stale_open_cards(
+            cards_to_nudge,
+            stale_days=int(snapshot.get("stale_card_days") or stale_card_days_from_env()),
+        )
     comment = comment_on_okr_pulse(numbers) if include_comment else None
     work_results: List[Dict[str, Any]] = []
     work_opened = ""
@@ -213,6 +252,7 @@ def build_weekly_okr_pulse(
             "done_linked": snapshot.get("done_linked"),
             "done_unlinked": snapshot.get("done_unlinked"),
             "stale_count": len(snapshot.get("stale_krs") or []),
+            "stale_open_cards": len(stale_cards),
             "pending_gates": len(snapshot.get("pending_gates") or []),
         },
     }

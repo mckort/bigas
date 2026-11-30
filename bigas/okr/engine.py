@@ -113,6 +113,12 @@ def run_okr_in_progress(
     key_results = normalize_key_results(ticket.get("key_results"))
     children = store.list_tickets_for_parent(key)
     linked = [t for t in children if not is_mechanical_okr_task(t, key_results)]
+    from bigas.okr.wip import max_open_cards_from_env, open_work_items
+
+    objective_wip_cap = max_open_cards_from_env()
+    objective_open = open_work_items(linked, key_results)
+    objective_slots = max(0, objective_wip_cap - len(objective_open))
+    wip_at_cap = objective_slots <= 0
     evidence: Dict[str, str] = {}
     heuristic_updates: List[Dict[str, Any]] = []
     try:
@@ -195,8 +201,14 @@ def run_okr_in_progress(
                 if not create_tasks:
                     next_steps.append(step)
                     continue
+                if wip_at_cap:
+                    next_steps.append({**step, "skipped": "objective_wip_cap"})
+                    continue
                 if card_cap is not None and len(created) >= card_cap:
                     next_steps.append({**step, "skipped": "card_cap"})
+                    continue
+                if len(created) >= objective_slots:
+                    next_steps.append({**step, "skipped": "objective_wip_cap"})
                     continue
                 labels = ["okr"]
                 if spec.get("ai_doable"):
@@ -243,6 +255,13 @@ def run_okr_in_progress(
         f"{len(annotated) - len(risks)}/{len(annotated) or 1} KRs on track vs expected {round(expected * 100)}% of cycle.",
         "No In Progress cards were started — a human moves work from To Do.",
     ]
+    if wip_at_cap and objective_open:
+        briefing_bits.append(
+            f"Finish these first: {len(objective_open)} open card(s) (WIP cap {objective_wip_cap}). "
+            + ", ".join(str(c.get("key") or "?") for c in objective_open[:6])
+            + ("…" if len(objective_open) > 6 else "")
+            + "."
+        )
     if next_steps:
         briefing_bits.append(
             "Next steps: "
@@ -445,8 +464,14 @@ def handle_objective_status_change(
         key_results = apply_current_updates(key_results, planned.current_updates)
         created: List[Dict[str, str]] = []
         existing_titles = linked_work_titles(linked, key_results)
+        from bigas.okr.wip import max_open_cards_from_env, open_work_items
+
+        wip_cap = max_open_cards_from_env()
+        slots_left = max(0, wip_cap - len(open_work_items(linked, key_results)))
         service = TicketService()
         for spec in planned.tasks:
+            if len(created) >= slots_left:
+                break
             title = (spec.get("title") or "").strip()
             if not title or is_duplicate_work(title, existing_titles):
                 continue
@@ -471,6 +496,44 @@ def handle_objective_status_change(
         )
         created_txt = ", ".join(item["key"] for item in created if item["key"]) or "none"
         closed_txt = ", ".join(closed) if closed else "none"
+        if planned.at_cap:
+            briefing = planned.briefing
+            description = upsert_plan_section(
+                ticket.get("description") or "",
+                plan_markdown=planned.plan_markdown,
+                brief_fallback=str(ticket.get("title") or key),
+            )
+            store.update_ticket(
+                ticket_id,
+                key_results=key_results,
+                okr_phase="plan",
+                okr_briefing=briefing,
+                description=description,
+                status=approval,
+            )
+            _comment(
+                store,
+                ticket_id,
+                f"**OKR plan** for {key}: WIP cap reached ({planned.open_card_count}/{planned.cap} open). "
+                f"No new work items (closed mechanical tickets: {closed_txt}). "
+                "Finish or close open cards, then retry Design and plan.",
+            )
+            return {
+                "ok": True,
+                "handler": "okr_plan",
+                "issue_key": key,
+                "phase": phase,
+                "tasks_created": [],
+                "mechanical_closed": closed,
+                "at_cap": True,
+                "moved_to": approval,
+                "open_card_count": planned.open_card_count,
+                "cap": planned.cap,
+                "summary": ticket.get("title") or key,
+                "model": planned.model,
+                "used_llm": planned.used_llm,
+            }
+
         if created:
             briefing = planned.briefing or (
                 f"Committed {len(key_results)} Key Results and opened {len(created)} work items. "

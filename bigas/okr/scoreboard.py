@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from bigas.okr.dashboard import build_okr_dashboard
 from bigas.okr.model import parse_iso
+from bigas.okr.wip import collect_stale_open_cards, stale_card_days_from_env
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,7 @@ def build_okr_scoreboard(
     """Snapshot of Objectives, KR health, stale currents, gates, and Done sample."""
     uid = (user_id or "").strip()
     days_stale = stale_days if stale_days is not None else stale_days_from_env()
+    stale_card_days = stale_card_days_from_env()
     lookback = max(1, min(365, int(lookback_days)))
     cache_key = f"{uid}:{days_stale}:{lookback}"
     if use_cache and uid:
@@ -179,6 +181,12 @@ def build_okr_scoreboard(
                     done_total += 1
                     done_linked += 1
 
+    stale_open_cards = collect_stale_open_cards(
+        objectives,
+        stale_days=stale_card_days,
+        now=current,
+    )
+
     snapshot = {
         "cycle": dashboard.get("cycle") or "",
         "stats": stats,
@@ -186,6 +194,8 @@ def build_okr_scoreboard(
         "objectives": objectives,
         "stale_krs": stale,
         "stale_days": days_stale,
+        "stale_card_days": stale_card_days,
+        "stale_open_cards": stale_open_cards,
         "pending_gates": gates,
         "lookback_days": lookback,
         "done_total": done_total,
@@ -237,6 +247,8 @@ def load_okr_scoreboard(
             "objectives": [],
             "stale_krs": [],
             "stale_days": stale_days_from_env(),
+            "stale_card_days": stale_card_days_from_env(),
+            "stale_open_cards": [],
             "pending_gates": [],
             "lookback_days": lookback_days,
             "done_total": 0,
