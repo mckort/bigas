@@ -685,7 +685,7 @@
                   },
                   "llm_model": {
                     "type": "string",
-                    "default": "gpt-4.1-mini"
+                    "description": "Optional. When omitted: BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model."
                   },
                   "sample_limit": {
                     "type": "integer",

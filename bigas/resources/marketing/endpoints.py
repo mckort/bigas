@@ -11,7 +11,7 @@ from google.analytics.data_v1beta.types import (
     OrderBy,
 )
 import os
-from bigas.llm.factory import get_llm_client
+from bigas.llm.factory import get_llm_client, resolve_marketing_model
 from bigas.portfolio import ga4_hostname_constraint, resolve_ga4_property, scrub_analytics_question
 from datetime import date, datetime, timedelta
 import time
@@ -1604,17 +1604,17 @@ def get_manifest():
             {"name": "reddit_exchange_code", "description": "Exchange a Reddit OAuth authorization code for refresh token (does not log the code).", "path": "/mcp/tools/reddit_exchange_code", "method": "POST"},
             {"name": "fetch_reddit_ad_analytics_report", "description": "Fetch Reddit Ads performance report and store raw + enriched in GCS.", "path": "/mcp/tools/fetch_reddit_ad_analytics_report", "method": "POST"},
             {"name": "fetch_reddit_audience_report", "description": "Fetch Reddit Ads audience report: interests, communities, country, region, or DMA (reach and metrics per segment).", "path": "/mcp/tools/fetch_reddit_audience_report", "method": "POST", "parameters": {"type": "object", "properties": {"account_id": {"type": "string", "description": "Reddit ad account ID. Optional if REDDIT_AD_ACCOUNT_ID is configured."}, "report_type": {"type": "string", "enum": ["interests", "communities", "country", "region", "dma"], "description": "Audience report type (required)."}, "start_date": {"type": "string", "description": "YYYY-MM-DD"}, "end_date": {"type": "string", "description": "YYYY-MM-DD"}, "relative_range": {"type": "string", "enum": ["LAST_7_DAYS", "LAST_30_DAYS"]}, "campaign_id": {"type": "string", "description": "Optional campaign ID for campaign-scoped audience fetch."}, "store_raw": {"type": "boolean", "default": False}, "include_raw_response": {"type": "boolean", "default": False}}, "required": ["report_type"]}},
-            {"name": "summarize_reddit_ad_analytics", "description": "Summarize Reddit ads from enriched GCS blob; post to Discord.", "path": "/mcp/tools/summarize_reddit_ad_analytics", "method": "POST", "parameters": {"type": "object", "properties": {"enriched_storage_path": {"type": "string", "description": "GCS path to Reddit enriched blob (required). Example: raw_ads/reddit/2026-02-19/ad_performance_...enriched.json"}, "webhook_url": {"type": "string", "description": "Optional Discord webhook URL override"}, "llm_model": {"type": "string", "default": "gpt-4.1-mini"}, "sample_limit": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200}}, "required": ["enriched_storage_path"]}},
+            {"name": "summarize_reddit_ad_analytics", "description": "Summarize Reddit ads from enriched GCS blob; post to Discord.", "path": "/mcp/tools/summarize_reddit_ad_analytics", "method": "POST", "parameters": {"type": "object", "properties": {"enriched_storage_path": {"type": "string", "description": "GCS path to Reddit enriched blob (required). Example: raw_ads/reddit/2026-02-19/ad_performance_...enriched.json"}, "webhook_url": {"type": "string", "description": "Optional Discord webhook URL override"}, "llm_model": {"type": "string", "description": "Optional. When omitted: BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model."}, "sample_limit": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200}}, "required": ["enriched_storage_path"]}},
             {"name": "run_reddit_portfolio_report", "description": "One-command Reddit ads: fetch report, summarize, post to Discord. Supports async mode for MCP clients with short timeouts.", "path": "/mcp/tools/run_reddit_portfolio_report", "method": "POST", "parameters": {"type": "object", "properties": {"account_id": {"type": "string"}, "relative_range": {"type": "string", "enum": ["LAST_7_DAYS", "LAST_30_DAYS"], "default": "LAST_7_DAYS"}, "start_date": {"type": "string", "description": "YYYY-MM-DD"}, "end_date": {"type": "string", "description": "YYYY-MM-DD"}, "include_audience": {"type": "boolean", "default": True}, "post_to_discord": {"type": "boolean", "default": True}, "async": {"type": "boolean", "default": False}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
             {"name": "run_reddit_portfolio_report_async", "description": "Async Reddit portfolio report. Returns job_id immediately; poll with get_job_status and get_job_result.", "path": "/mcp/tools/run_reddit_portfolio_report_async", "method": "POST", "parameters": {"type": "object", "properties": {"account_id": {"type": "string"}, "relative_range": {"type": "string", "enum": ["LAST_7_DAYS", "LAST_30_DAYS"], "default": "LAST_7_DAYS"}, "start_date": {"type": "string", "description": "YYYY-MM-DD"}, "end_date": {"type": "string", "description": "YYYY-MM-DD"}, "include_audience": {"type": "boolean", "default": True}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
-            {"name": "run_linkedin_portfolio_report", "description": "One-command LinkedIn portfolio: discover creatives, fetch demographics, summarize, post to Discord. Supports async mode for MCP clients with short timeouts.", "path": "/mcp/tools/run_linkedin_portfolio_report", "method": "POST", "parameters": {"type": "object", "properties": {"account_urn": {"type": "string"}, "discovery_relative_range": {"type": "string", "enum": ["LAST_7_DAYS", "LAST_30_DAYS", "LAST_90_DAYS"], "default": "LAST_30_DAYS"}, "discovery_start_date": {"type": "string", "description": "YYYY-MM-DD"}, "discovery_end_date": {"type": "string", "description": "YYYY-MM-DD"}, "max_creatives_per_run": {"type": "integer", "default": 10}, "llm_model": {"type": "string", "default": "gpt-4.1-mini"}, "async": {"type": "boolean", "default": False}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
-            {"name": "run_linkedin_portfolio_report_async", "description": "Async LinkedIn portfolio report. Returns job_id immediately; poll with get_job_status and get_job_result.", "path": "/mcp/tools/run_linkedin_portfolio_report_async", "method": "POST", "parameters": {"type": "object", "properties": {"account_urn": {"type": "string"}, "discovery_relative_range": {"type": "string", "enum": ["LAST_7_DAYS", "LAST_30_DAYS", "LAST_90_DAYS"], "default": "LAST_30_DAYS"}, "discovery_start_date": {"type": "string", "description": "YYYY-MM-DD"}, "discovery_end_date": {"type": "string", "description": "YYYY-MM-DD"}, "max_creatives_per_run": {"type": "integer", "default": 10}, "llm_model": {"type": "string", "default": "gpt-4.1-mini"}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
+            {"name": "run_linkedin_portfolio_report", "description": "One-command LinkedIn portfolio: discover creatives, fetch demographics, summarize, post to Discord. Supports async mode for MCP clients with short timeouts.", "path": "/mcp/tools/run_linkedin_portfolio_report", "method": "POST", "parameters": {"type": "object", "properties": {"account_urn": {"type": "string"}, "discovery_relative_range": {"type": "string", "enum": ["LAST_7_DAYS", "LAST_30_DAYS", "LAST_90_DAYS"], "default": "LAST_30_DAYS"}, "discovery_start_date": {"type": "string", "description": "YYYY-MM-DD"}, "discovery_end_date": {"type": "string", "description": "YYYY-MM-DD"}, "max_creatives_per_run": {"type": "integer", "default": 10}, "llm_model": {"type": "string", "description": "Optional. When omitted: BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model."}, "async": {"type": "boolean", "default": False}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
+            {"name": "run_linkedin_portfolio_report_async", "description": "Async LinkedIn portfolio report. Returns job_id immediately; poll with get_job_status and get_job_result.", "path": "/mcp/tools/run_linkedin_portfolio_report_async", "method": "POST", "parameters": {"type": "object", "properties": {"account_urn": {"type": "string"}, "discovery_relative_range": {"type": "string", "enum": ["LAST_7_DAYS", "LAST_30_DAYS", "LAST_90_DAYS"], "default": "LAST_30_DAYS"}, "discovery_start_date": {"type": "string", "description": "YYYY-MM-DD"}, "discovery_end_date": {"type": "string", "description": "YYYY-MM-DD"}, "max_creatives_per_run": {"type": "integer", "default": 10}, "llm_model": {"type": "string", "description": "Optional. When omitted: BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model."}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
             {"name": "get_job_status", "description": "Poll async job status for long-running MCP tools.", "path": "/mcp/tools/get_job_status", "method": "POST", "parameters": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}},
             {"name": "get_job_result", "description": "Fetch async job result for long-running MCP tools.", "path": "/mcp/tools/get_job_result", "method": "POST", "parameters": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}},
-            {"name": "run_google_ads_portfolio_report", "description": "One-command Google Ads portfolio: campaign/ad/audience-breakdown performance, summary, optional Discord. Supports async mode for MCP clients with short timeouts.", "path": "/mcp/tools/run_google_ads_portfolio_report", "method": "POST", "parameters": {"type": "object", "properties": {"customer_id": {"type": "string"}, "login_customer_id": {"type": "string"}, "report_level": {"type": "string", "enum": ["campaign", "ad", "audience_breakdown"], "default": "campaign"}, "breakdowns": {"type": "array", "items": {"type": "string"}}, "start_date": {"type": "string", "description": "YYYY-MM-DD"}, "end_date": {"type": "string", "description": "YYYY-MM-DD"}, "post_to_discord": {"type": "boolean", "default": False}, "llm_model": {"type": "string", "default": "gpt-4.1-mini"}, "async": {"type": "boolean", "default": False}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
-            {"name": "run_google_ads_portfolio_report_async", "description": "Async Google Ads portfolio report. Returns job_id immediately; poll with get_job_status and get_job_result.", "path": "/mcp/tools/run_google_ads_portfolio_report_async", "method": "POST", "parameters": {"type": "object", "properties": {"customer_id": {"type": "string"}, "login_customer_id": {"type": "string"}, "report_level": {"type": "string", "enum": ["campaign", "ad", "audience_breakdown"], "default": "campaign"}, "breakdowns": {"type": "array", "items": {"type": "string"}}, "start_date": {"type": "string", "description": "YYYY-MM-DD"}, "end_date": {"type": "string", "description": "YYYY-MM-DD"}, "post_to_discord": {"type": "boolean", "default": False}, "llm_model": {"type": "string", "default": "gpt-4.1-mini"}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
-            {"name": "run_meta_portfolio_report", "description": "One-command Meta (Facebook/Instagram) Ads campaign portfolio: daily performance, summary, optional Discord. Supports async mode for MCP clients with short timeouts.", "path": "/mcp/tools/run_meta_portfolio_report", "method": "POST", "parameters": {"type": "object", "properties": {"account_id": {"type": "string"}, "report_level": {"type": "string", "enum": ["campaign", "ad", "audience_breakdown"], "default": "campaign"}, "breakdowns": {"type": "array", "items": {"type": "string"}}, "include_targeting": {"type": "boolean", "default": False}, "start_date": {"type": "string", "description": "YYYY-MM-DD"}, "end_date": {"type": "string", "description": "YYYY-MM-DD"}, "post_to_discord": {"type": "boolean", "default": False}, "llm_model": {"type": "string", "default": "gpt-4.1-mini"}, "async": {"type": "boolean", "default": False}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
-            {"name": "run_meta_portfolio_report_async", "description": "Async Meta portfolio report. Returns job_id immediately; poll with get_job_status and get_job_result.", "path": "/mcp/tools/run_meta_portfolio_report_async", "method": "POST", "parameters": {"type": "object", "properties": {"account_id": {"type": "string"}, "report_level": {"type": "string", "enum": ["campaign", "ad", "audience_breakdown"], "default": "campaign"}, "breakdowns": {"type": "array", "items": {"type": "string"}}, "include_targeting": {"type": "boolean", "default": False}, "start_date": {"type": "string", "description": "YYYY-MM-DD"}, "end_date": {"type": "string", "description": "YYYY-MM-DD"}, "post_to_discord": {"type": "boolean", "default": False}, "llm_model": {"type": "string", "default": "gpt-4.1-mini"}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
+            {"name": "run_google_ads_portfolio_report", "description": "One-command Google Ads portfolio: campaign/ad/audience-breakdown performance, summary, optional Discord. Supports async mode for MCP clients with short timeouts.", "path": "/mcp/tools/run_google_ads_portfolio_report", "method": "POST", "parameters": {"type": "object", "properties": {"customer_id": {"type": "string"}, "login_customer_id": {"type": "string"}, "report_level": {"type": "string", "enum": ["campaign", "ad", "audience_breakdown"], "default": "campaign"}, "breakdowns": {"type": "array", "items": {"type": "string"}}, "start_date": {"type": "string", "description": "YYYY-MM-DD"}, "end_date": {"type": "string", "description": "YYYY-MM-DD"}, "post_to_discord": {"type": "boolean", "default": False}, "llm_model": {"type": "string", "description": "Optional. When omitted: BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model."}, "async": {"type": "boolean", "default": False}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
+            {"name": "run_google_ads_portfolio_report_async", "description": "Async Google Ads portfolio report. Returns job_id immediately; poll with get_job_status and get_job_result.", "path": "/mcp/tools/run_google_ads_portfolio_report_async", "method": "POST", "parameters": {"type": "object", "properties": {"customer_id": {"type": "string"}, "login_customer_id": {"type": "string"}, "report_level": {"type": "string", "enum": ["campaign", "ad", "audience_breakdown"], "default": "campaign"}, "breakdowns": {"type": "array", "items": {"type": "string"}}, "start_date": {"type": "string", "description": "YYYY-MM-DD"}, "end_date": {"type": "string", "description": "YYYY-MM-DD"}, "post_to_discord": {"type": "boolean", "default": False}, "llm_model": {"type": "string", "description": "Optional. When omitted: BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model."}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
+            {"name": "run_meta_portfolio_report", "description": "One-command Meta (Facebook/Instagram) Ads campaign portfolio: daily performance, summary, optional Discord. Supports async mode for MCP clients with short timeouts.", "path": "/mcp/tools/run_meta_portfolio_report", "method": "POST", "parameters": {"type": "object", "properties": {"account_id": {"type": "string"}, "report_level": {"type": "string", "enum": ["campaign", "ad", "audience_breakdown"], "default": "campaign"}, "breakdowns": {"type": "array", "items": {"type": "string"}}, "include_targeting": {"type": "boolean", "default": False}, "start_date": {"type": "string", "description": "YYYY-MM-DD"}, "end_date": {"type": "string", "description": "YYYY-MM-DD"}, "post_to_discord": {"type": "boolean", "default": False}, "llm_model": {"type": "string", "description": "Optional. When omitted: BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model."}, "async": {"type": "boolean", "default": False}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
+            {"name": "run_meta_portfolio_report_async", "description": "Async Meta portfolio report. Returns job_id immediately; poll with get_job_status and get_job_result.", "path": "/mcp/tools/run_meta_portfolio_report_async", "method": "POST", "parameters": {"type": "object", "properties": {"account_id": {"type": "string"}, "report_level": {"type": "string", "enum": ["campaign", "ad", "audience_breakdown"], "default": "campaign"}, "breakdowns": {"type": "array", "items": {"type": "string"}}, "include_targeting": {"type": "boolean", "default": False}, "start_date": {"type": "string", "description": "YYYY-MM-DD"}, "end_date": {"type": "string", "description": "YYYY-MM-DD"}, "post_to_discord": {"type": "boolean", "default": False}, "llm_model": {"type": "string", "description": "Optional. When omitted: BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model."}, "timeout_seconds": {"type": "integer", "default": 300, "minimum": 10, "maximum": 900}}}},
             {"name": "run_cross_platform_marketing_analysis", "description": "Run LinkedIn, Reddit, Google Ads, and Meta portfolio reports (default last 30 days), then AI comparison: summary, key data, budget recommendation; post to Discord. For long runs use run_cross_platform_marketing_analysis_async or set Cloud Run timeout to 900s.", "path": "/mcp/tools/run_cross_platform_marketing_analysis", "method": "POST"},
             {"name": "run_cross_platform_marketing_analysis_async", "description": "Async cross-platform report. Returns job_id immediately; poll with get_job_status and get_job_result. Use when sync would time out.", "path": "/mcp/tools/run_cross_platform_marketing_analysis_async", "method": "POST", "parameters": {"type": "object", "properties": {"relative_range": {"type": "string", "enum": ["LAST_7_DAYS", "LAST_30_DAYS", "LAST_90_DAYS"], "default": "LAST_30_DAYS"}, "account_urn": {"type": "string"}, "account_id": {"type": "string"}, "customer_id": {"type": "string"}, "meta_account_id": {"type": "string"}, "llm_model": {"type": "string"}, "timeout_seconds": {"type": "integer", "default": 900, "minimum": 60, "maximum": 3600}}}},
             {"name": "reddit_ads_health_check", "description": "Smoke test Reddit Ads API and list ad accounts (verify REDDIT_AD_ACCOUNT_ID).", "path": "/mcp/tools/reddit_ads_health_check", "method": "GET"},
@@ -3703,7 +3703,7 @@ def summarize_linkedin_ad_analytics():
     Request JSON:
       - enriched_storage_path: GCS path to the enriched LinkedIn report JSON
           (e.g. raw_ads/linkedin/2026-02-09/ad_analytics_516183054_MEMBER_JOB_TITLE_xxx.enriched.json)
-      - llm_model: optional OpenAI model name (default: gpt-4)
+      - llm_model: optional model name (when omitted uses BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model)
       - discord_webhook_env: optional env var name for Discord webhook.
           Defaults to DISCORD_WEBHOOK_URL_MARKETING, then DISCORD_WEBHOOK_URL.
 
@@ -3716,9 +3716,6 @@ def summarize_linkedin_ad_analytics():
     enriched_path = (data.get("enriched_storage_path") or "").strip()
     if not enriched_path:
         return jsonify({"error": "enriched_storage_path is required"}), 400
-
-    if not OPENAI_API_KEY:
-        return jsonify({"error": "OPENAI_API_KEY is not configured on the server"}), 500
 
     # Resolve Discord webhook
     webhook_env = (data.get("discord_webhook_env") or "").strip() or "DISCORD_WEBHOOK_URL_MARKETING"
@@ -3804,7 +3801,7 @@ def summarize_linkedin_ad_analytics():
         }
 
         # Use a smaller, more cost‑efficient model by default, and keep prompts compact.
-        model = (data.get("llm_model") or "gpt-4.1-mini").strip()
+        model = resolve_marketing_model(data.get("llm_model"))
 
         prompt_cfg = AD_SUMMARY_PROMPTS.get(("linkedin", "ad_analytics"))
         if not prompt_cfg:
@@ -3859,15 +3856,13 @@ def summarize_reddit_ad_analytics():
     Request JSON:
       - enriched_storage_path: GCS path to enriched blob (required)
       - webhook_url or use DISCORD_WEBHOOK_URL_MARKETING
-      - llm_model: optional (default: gpt-4.1-mini)
+      - llm_model: optional (optional; when omitted uses BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model)
       - sample_limit: optional max rows to send to LLM (default: 50)
     """
     data = request.json or {}
     enriched_path = (data.get("enriched_storage_path") or "").strip()
     if not enriched_path:
         return jsonify({"error": "enriched_storage_path is required"}), 400
-    if not OPENAI_API_KEY:
-        return jsonify({"error": "OPENAI_API_KEY is not configured on the server"}), 500
 
     webhook_url = (
         (data.get("webhook_url") or "").strip()
@@ -4008,7 +4003,7 @@ def summarize_reddit_ad_analytics():
             "note": "Spend in context.spend_currency; do not sum across platforms/currencies.",
         }
 
-        model = (data.get("llm_model") or "gpt-4.1-mini").strip()
+        model = resolve_marketing_model(data.get("llm_model"))
         prompt_cfg = AD_SUMMARY_PROMPTS.get(("reddit", "ad_analytics"))
         if not prompt_cfg:
             return jsonify({"error": "Prompt configuration missing for Reddit ad analytics"}), 500
@@ -4068,7 +4063,7 @@ def summarize_linkedin_creative_portfolio():
           * creative_id: string or int
           * pivot: e.g. MEMBER_JOB_TITLE
           * enriched_storage_path: GCS path to enriched blob
-      - llm_model: optional OpenAI model name (default: gpt-4.1-mini)
+      - llm_model: optional model name (when omitted uses BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model)
 
     Behavior:
       - Aggregates per-creative totals and per-dimension top segments (Top 5 by CTR, with a
@@ -4082,9 +4077,6 @@ def summarize_linkedin_creative_portfolio():
     items = data.get("items") or []
     if not isinstance(items, list) or not items:
         return jsonify({"error": "items is required and must be a non-empty list"}), 400
-
-    if not OPENAI_API_KEY:
-        return jsonify({"error": "OPENAI_API_KEY is not configured on the server"}), 500
 
     webhook_url = os.environ.get("DISCORD_WEBHOOK_URL_MARKETING") or os.environ.get("DISCORD_WEBHOOK_URL")
 
@@ -4300,7 +4292,7 @@ def summarize_linkedin_creative_portfolio():
             "ads": ads_payload,
         }
 
-        model = (data.get("llm_model") or "gpt-4.1-mini").strip()
+        model = resolve_marketing_model(data.get("llm_model"))
 
         prompt_cfg = AD_SUMMARY_PROMPTS.get(("linkedin", "creative_portfolio"))
         if not prompt_cfg:
@@ -4458,7 +4450,7 @@ def run_linkedin_portfolio_report():
       - store_raw, force_refresh: same as list/fetch endpoints (defaults: true, false)
       - include_entity_names: for enriched responses (default: true)
       - max_creatives_per_run: max creatives to fetch demographics for (default: 10)
-      - llm_model: passed to summarizer (default: gpt-4.1-mini)
+      - llm_model: passed to summarizer (optional; when omitted uses BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model)
 
     Response: status, creatives_discovered, had_data, discord_posted, used_model, report_type (portfolio | ad_analytics), and any error.
     """
@@ -4602,7 +4594,7 @@ def run_linkedin_portfolio_report():
             # 3a) Summarize with creative-portfolio summarizer (includes job title, function, country insights)
             summarize_payload = {
                 "items": portfolio_items,
-                "llm_model": (data.get("llm_model") or "gpt-4.1-mini").strip(),
+                "llm_model": resolve_marketing_model(data.get("llm_model")),
             }
             with current_app.test_request_context(
                 path="/mcp/tools/summarize_linkedin_creative_portfolio",
@@ -4708,7 +4700,7 @@ def run_linkedin_portfolio_report():
 
         summarize_payload = {
             "enriched_storage_path": enriched_path,
-            "llm_model": (data.get("llm_model") or "gpt-4.1-mini").strip(),
+            "llm_model": resolve_marketing_model(data.get("llm_model")),
             "sample_limit": int(data.get("sample_limit") or 50),
         }
         with current_app.test_request_context(
@@ -4795,7 +4787,7 @@ def run_google_ads_portfolio_report():
       - store_enriched: optional bool (default: false)
       - post_to_discord: optional bool (default: false)
       - discord_webhook_url: optional override (else DISCORD_WEBHOOK_URL_MARKETING / DISCORD_WEBHOOK_URL)
-      - llm_model: optional model name for AI summary (default: gpt-4.1-mini)
+      - llm_model: optional model name for AI summary (optional; when omitted uses BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model)
     """
     data = request.json or {}
     is_valid, error_msg = validate_request_data(data)
@@ -4847,7 +4839,7 @@ def run_google_ads_portfolio_report():
         or os.environ.get("DISCORD_WEBHOOK_URL_MARKETING")
         or os.environ.get("DISCORD_WEBHOOK_URL")
     )
-    model = (data.get("llm_model") or "gpt-4.1-mini").strip()
+    model = resolve_marketing_model(data.get("llm_model"))
 
     try:
         storage = None
@@ -4934,7 +4926,7 @@ def run_meta_portfolio_report():
       - store_enriched: optional bool (default: false)
       - post_to_discord: optional bool (default: false)
       - discord_webhook_url: optional override
-      - llm_model: optional (default: gpt-4.1-mini)
+      - llm_model: optional (optional; when omitted uses BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model)
     """
     data = request.json or {}
     is_valid, error_msg = validate_request_data(data)
@@ -4988,7 +4980,7 @@ def run_meta_portfolio_report():
         or os.environ.get("DISCORD_WEBHOOK_URL_MARKETING")
         or os.environ.get("DISCORD_WEBHOOK_URL")
     )
-    model = (data.get("llm_model") or "gpt-4.1-mini").strip()
+    model = resolve_marketing_model(data.get("llm_model"))
 
     try:
         storage = None
@@ -5141,7 +5133,7 @@ def run_reddit_portfolio_report():
       - account_id: optional (default: REDDIT_AD_ACCOUNT_ID)
       - relative_range: LAST_7_DAYS | LAST_30_DAYS, or start_date / end_date
       - store_raw, force_refresh: optional
-      - llm_model: optional (default: gpt-4.1-mini)
+      - llm_model: optional (optional; when omitted uses BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model)
       - include_audience: optional (default: true) — fetch interests, communities, country, region, DMA
       - debug_audience: optional (default: false) — if true, response includes troubleshooting with exact
         interest/community payload and raw Reddit API responses so you can compare to the UI (same date range and campaign).
@@ -5391,7 +5383,7 @@ def run_reddit_portfolio_report():
                 }
             )
 
-        model = (data.get("llm_model") or "gpt-4.1-mini").strip()
+        model = resolve_marketing_model(data.get("llm_model"))
         prompt_cfg = AD_SUMMARY_PROMPTS.get(("reddit", "portfolio"))
         if not prompt_cfg:
             return jsonify({"error": "Prompt configuration missing for Reddit portfolio"}), 500
@@ -5524,7 +5516,7 @@ def run_cross_platform_marketing_analysis():
       - account_id: optional Reddit account (default: REDDIT_AD_ACCOUNT_ID)
       - customer_id: optional Google Ads customer (default: GOOGLE_ADS_CUSTOMER_ID); if missing, Google Ads is skipped
       - meta_account_id: optional Meta ad account (default: META_AD_ACCOUNT_ID); if missing, Meta is skipped
-      - llm_model: optional (default: gpt-4.1-mini)
+      - llm_model: optional (optional; when omitted uses BIGAS_MARKETING_LLM_MODEL, then LLM_MODEL, then default Gemini model)
       - sample_limit: optional max rows per platform for comparison (default: 50)
 
     Flow: run LinkedIn, Reddit, Google Ads, and Meta portfolio reports in parallel (each posts its report + progress),
@@ -5559,12 +5551,9 @@ def run_cross_platform_marketing_analysis():
     google_ads_customer_id = (data.get("customer_id") or os.environ.get("GOOGLE_ADS_CUSTOMER_ID") or "").strip()
     meta_account_id = (data.get("meta_account_id") or os.environ.get("META_AD_ACCOUNT_ID") or "").strip()
 
-    if not OPENAI_API_KEY:
-        return jsonify({"error": "OPENAI_API_KEY is not configured on the server"}), 500
-
     webhook_url = os.environ.get("DISCORD_WEBHOOK_URL_MARKETING") or os.environ.get("DISCORD_WEBHOOK_URL")
     sample_limit = int(data.get("sample_limit") or 50)
-    model = (data.get("llm_model") or "gpt-4.1-mini").strip()
+    model = resolve_marketing_model(data.get("llm_model"))
 
     try:
         import concurrent.futures
