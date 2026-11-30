@@ -338,6 +338,18 @@ function ObjectiveCard({ objective, onOpenKr, onOpenBoard, onDiscuss, onDelete }
             </p>
           )}
         </div>
+        {(objective.learning_log || []).length > 0 && (
+          <div className="mt-4 border-t border-border pt-3 space-y-2">
+            <p className="text-xs font-medium">Impact learnings</p>
+            {(objective.learning_log || []).slice(0, 3).map((row) => (
+              <p key={row.id || row.card_key} className="text-[11px] text-muted break-words">
+                <span className="uppercase font-medium text-text">{(row.effective_verdict || row.verdict) || 'unclear'}</span>
+                {' · '}
+                {row.card_title || row.card_key}: {row.override_reason || row.reason}
+              </p>
+            ))}
+          </div>
+        )}
       </div>
       <div className="px-4 sm:px-5 py-3 border-t border-border bg-surface/50 flex flex-wrap gap-2">
         <button
@@ -484,6 +496,13 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
           className="text-sm btn-secondary px-3 py-2 hidden lg:inline-flex"
         >
           Board
+        </button>
+        <button
+          type="button"
+          onClick={() => onSwitchView('learnings')}
+          className="text-sm btn-secondary px-3 py-2 min-h-[44px]"
+        >
+          Learnings
         </button>
         <button type="button" onClick={onLogout} className="text-sm text-muted px-2 min-h-[44px]">
           Log out

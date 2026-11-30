@@ -454,6 +454,91 @@ def okr_dashboard():
     return jsonify(payload)
 
 
+@tickets_bp.route("/api/okr/impact-review/run", methods=["POST"])
+@require_chat_auth
+def okr_impact_review_run():
+    from bigas.okr.impact_review import run_impact_review_batch
+
+    user_id = g.chat_user["uid"]
+    body = request.get_json(silent=True) or {}
+    days = body.get("days_after_done")
+    try:
+        days_int = int(days) if days is not None else None
+    except (TypeError, ValueError):
+        return jsonify({"error": "days_after_done must be an integer"}), 400
+    result = run_impact_review_batch(
+        user_id=user_id,
+        days_after_done=days_int,
+        project_keys=body.get("project_keys"),
+        card_id=(body.get("card_id") or "").strip() or None,
+        force=bool(body.get("force")),
+    )
+    status = 400 if result.get("error") else 200
+    return jsonify(result), status
+
+
+@tickets_bp.route("/api/okr/learnings", methods=["GET"])
+@require_chat_auth
+def okr_learnings_list():
+    from bigas.okr.learning_log import get_learning_store
+    from bigas.tickets.store import get_ticket_store
+
+    user_id = g.chat_user["uid"]
+    store = get_ticket_store()
+    keys_for_user = {
+        str(t.get("key") or "").strip().upper() for t in store.list_tickets_for_user(user_id)
+    }
+    entries = [
+        e
+        for e in get_learning_store().list_all()
+        if e.get("objective_key") in keys_for_user or e.get("card_key") in keys_for_user
+    ]
+    return jsonify({"learnings": entries})
+
+
+@tickets_bp.route("/api/okr/learnings/<entry_id>", methods=["PATCH"])
+@require_chat_auth
+def okr_learnings_patch(entry_id: str):
+    from bigas.okr.learning_log import get_learning_store
+
+    user_id = g.chat_user["uid"]
+    body = request.get_json(silent=True) or {}
+    override_verdict = (body.get("override_verdict") or "").strip().lower()
+    if override_verdict and override_verdict not in {"keep", "kill", "unclear"}:
+        return jsonify({"error": "override_verdict must be keep, kill, or unclear"}), 400
+    from datetime import datetime, timezone
+
+    from bigas.tickets.store import get_ticket_store
+
+    store = get_ticket_store()
+    keys_for_user = {
+        str(t.get("key") or "").strip().upper() for t in store.list_tickets_for_user(user_id)
+    }
+    learning_store = get_learning_store()
+    current = learning_store.get(entry_id)
+    if not current:
+        return jsonify({"error": "Learning not found"}), 404
+    if current.get("objective_key") not in keys_for_user and current.get("card_key") not in keys_for_user:
+        return jsonify({"error": "Forbidden"}), 403
+    fields = {
+        "override_verdict": override_verdict or None,
+        "override_reason": (body.get("override_reason") or "").strip() or None,
+        "override_at": datetime.now(timezone.utc).isoformat(),
+        "override_by": user_id,
+    }
+    updated = learning_store.patch(entry_id, fields)
+    if not updated:
+        return jsonify({"error": "Could not update"}), 400
+    objective_key = (updated.get("objective_key") or "").strip().upper()
+    if objective_key:
+        objective = store.get_ticket_by_key(objective_key)
+        if objective:
+            from bigas.okr.learning_log import append_objective_learning
+
+            append_objective_learning(store, objective=objective, entry=updated)
+    return jsonify({"learning": updated})
+
+
 @tickets_bp.route("/api/objectives/demo", methods=["POST"])
 @require_chat_auth
 def okr_demo_seed():

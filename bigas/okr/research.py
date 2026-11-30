@@ -198,6 +198,22 @@ def _merge_key_results(
     return normalize_key_results(merged[: MAX_KRS + len(committed)])
 
 
+def _learning_context_block(ticket: Dict[str, Any]) -> str:
+    try:
+        from bigas.okr.impact_review import collect_learning_context
+        from bigas.tickets.store import get_ticket_store
+
+        store = get_ticket_store()
+        board = store.get_board(ticket.get("board_id") or "") or {}
+        user_id = str(board.get("user_id") or "").strip()
+        if not user_id:
+            return ""
+        return collect_learning_context(ticket, user_id=user_id, store=store)
+    except Exception:
+        logger.warning("OKR learning context unavailable", exc_info=True)
+        return ""
+
+
 def _build_user_prompt(
     ticket: Dict[str, Any],
     evidence: Dict[str, str],
@@ -285,14 +301,15 @@ def run_okr_research(
             else:
                 logger.warning("Goal loop proposed nothing; falling back to one-shot")
 
+        learning_block = _learning_context_block(ticket)
+        user_prompt = _build_user_prompt(
+            ticket, pack, committed=committed, proposed=proposed
+        )
+        if learning_block:
+            user_prompt = f"{user_prompt}\n\n{learning_block}"
         messages = [
             {"role": "system", "content": OKR_RESEARCH_SYSTEM},
-            {
-                "role": "user",
-                "content": _build_user_prompt(
-                    ticket, pack, committed=committed, proposed=proposed
-                ),
-            },
+            {"role": "user", "content": user_prompt},
         ]
         call_kwargs: Dict[str, Any] = {
             "max_tokens": 12_288,

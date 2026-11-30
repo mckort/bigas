@@ -258,6 +258,7 @@ def create_app():
             or path.startswith("/api/tickets/")
             or path == "/api/objectives"
             or path.startswith("/api/objectives/")
+            or path.startswith("/api/okr/")
             or path == "/api/projects"
             or path.startswith("/api/projects/")
             or path.startswith("/api/agents")

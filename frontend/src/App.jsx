@@ -4,6 +4,7 @@ import Landing from './components/Landing'
 import ChatLayout from './components/ChatLayout'
 import BoardLayout, { BOARD_URL_SYNC_EVENT } from './components/BoardLayout'
 import ObjectivesLayout from './components/ObjectivesLayout'
+import LearningsLayout from './components/LearningsLayout'
 import CockpitLayout from './components/CockpitLayout'
 import AgentSettings from './components/AgentSettings'
 import MobileNav from './components/MobileNav'
@@ -25,6 +26,10 @@ function isObjectivesPath(path) {
   return path === '/objectives' || path.startsWith('/objectives/')
 }
 
+function isLearningsPath(path) {
+  return path === '/learnings' || path.startsWith('/learnings/')
+}
+
 function isCockpitPath(path) {
   return path === '/cockpit' || path.startsWith('/cockpit/')
 }
@@ -38,11 +43,18 @@ function isLoginPath(path) {
 }
 
 function isAppPath(path) {
-  return isBoardPath(path) || isObjectivesPath(path) || isCockpitPath(path) || isChatPath(path)
+  return (
+    isBoardPath(path) ||
+    isObjectivesPath(path) ||
+    isLearningsPath(path) ||
+    isCockpitPath(path) ||
+    isChatPath(path)
+  )
 }
 
 function initialView(path = currentPath()) {
   if (isBoardPath(path)) return 'board'
+  if (isLearningsPath(path)) return featureEnabled('objectives') ? 'learnings' : 'cockpit'
   if (isObjectivesPath(path)) return featureEnabled('objectives') ? 'objectives' : 'cockpit'
   if (isChatPath(path)) return 'chat'
   // Signed in, `/` and anything unknown open the cockpit (signed out, `/` is the landing page).
@@ -97,7 +109,11 @@ export default function App() {
   }, [ready, user, locationPath])
 
   useEffect(() => {
-    if (user && isObjectivesPath(locationPath) && !featureEnabled('objectives')) {
+    if (
+      user &&
+      (isObjectivesPath(locationPath) || isLearningsPath(locationPath)) &&
+      !featureEnabled('objectives')
+    ) {
       syncPath('/cockpit', { replace: true })
       setView('cockpit')
     }
@@ -121,9 +137,11 @@ export default function App() {
         ? '/board'
         : next === 'objectives'
           ? '/objectives'
-          : next === 'cockpit'
-            ? '/cockpit'
-            : '/chat'
+          : next === 'learnings'
+            ? '/learnings'
+            : next === 'cockpit'
+              ? '/cockpit'
+              : '/chat'
     const search =
       next === 'board' && isBoardPath(window.location.pathname)
         ? window.location.search
@@ -238,6 +256,8 @@ export default function App() {
           onSwitchView={switchView}
           onOpenSettings={openSettings}
         />
+      ) : view === 'learnings' ? (
+        <LearningsLayout />
       ) : view === 'board' ? (
         <BoardLayout
           user={user}

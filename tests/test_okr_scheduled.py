@@ -221,14 +221,14 @@ def test_monthly_impact_review_reports_failures(client, monkeypatch):
         "bigas.okr.scheduled.run_monthly_okr_impact_review_batch",
         lambda **kwargs: {
             "ok": True,
-            "objectives_reviewed": 2,
-            "results": [
+            "reviewed_count": 2,
+            "verdicts": [
                 {
-                    "ok": False,
-                    "issue_key": "GPWW-17",
-                    "error": "impact review failed",
+                    "card_key": "GPWW-17",
+                    "verdict": "unclear",
+                    "reason": "impact review failed",
                 },
-                {"ok": True, "issue_key": "GPWW-18", "briefing": ""},
+                {"card_key": "GPWW-18", "verdict": "keep", "reason": "Lifted signups"},
             ],
         },
     )
@@ -245,9 +245,8 @@ def test_monthly_impact_review_reports_failures(client, monkeypatch):
     )
     assert resp.status_code == 200
     message = resp.get_json()["message"]
-    assert "GPWW-17: failed (impact review failed)" in message
-    assert "GPWW-17: refreshed KR currents" not in message
-    assert "GPWW-18: refreshed KR currents" in message
+    assert "GPWW-17: **unclear**" in message
+    assert "GPWW-18: **keep**" in message
 
 
 def test_monthly_research_matches_research_phase(monkeypatch):

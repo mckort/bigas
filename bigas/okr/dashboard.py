@@ -167,6 +167,7 @@ def serialize_objective(
         "unlinked_tickets": unlinked,
         "jira_epic_key": ticket.get("key") if (ticket.get("issue_type") or "") == "Epic" else None,
         "issue_type": ticket.get("issue_type"),
+        "learning_log": ticket.get("okr_learning_log") or [],
     }
 
 

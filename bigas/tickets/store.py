@@ -240,6 +240,12 @@ def _apply_ticket_field_updates(
         "okr_predicted_effect",
         "verdict",
         "okr_verdict",
+        "impact_review",
+        "okr_metric",
+        "metric",
+        "target_kr",
+        "okr_learning_log",
+        "done_at",
     }
     for key, value in fields.items():
         if key not in allowed:
@@ -318,6 +324,25 @@ def _apply_ticket_field_updates(
             updates[key] = str(value or "").strip()
         elif key in {"verdict", "okr_verdict"}:
             updates[key] = str(value or "").strip().lower()
+        elif key == "impact_review":
+            from bigas.okr.impact_review import normalize_impact_review
+
+            norm = normalize_impact_review(value)
+            if norm:
+                updates["impact_review"] = norm
+        elif key in {"okr_metric", "metric"}:
+            text = str(value or "").strip()[:240]
+            if text:
+                updates["okr_metric"] = text
+        elif key == "target_kr":
+            updates["target_kr"] = (value or "").strip() or None
+        elif key == "okr_learning_log":
+            from bigas.okr.learning_log import normalize_learning_log
+
+            updates["okr_learning_log"] = normalize_learning_log(value)
+        elif key == "done_at":
+            stamp = str(value or "").strip()
+            updates["done_at"] = stamp
         elif key == "issue_type":
             itype = normalize_issue_type(value)
             if itype in _GOAL_ISSUE_TYPES:

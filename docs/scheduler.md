@@ -32,7 +32,7 @@ OKR **research** and **plan** on first entry to AI columns still run when a huma
 | --- | --- | --- | --- | --- | --- |
 | `bigas-monday-okr-pulse` | Weekly | `0 9 * * 1` Europe/Stockholm | `POST /mcp/tools/weekly_okr_pulse` | `{"propose_work": false, "post_to_discord": true}` | Mechanical scoreboard only; **no new cards** |
 | `bigas-monday-okr-plan` | Weekly | `15 9 * * 1` Europe/Stockholm | `POST /mcp/tools/weekly_okr_plan` | `{"card_cap": 3, "project_keys": ["GPWW"]}` | In-progress loop; opens To Do up to cap |
-| `bigas-monthly-okr-impact-review` | Monthly | `0 9 1 * *` Europe/Stockholm | `POST /mcp/tools/monthly_okr_impact_review` | `{"project_keys": ["GPWW"]}` | Refresh KR currents; **no new cards** |
+| `bigas-monthly-okr-impact-review` | Monthly | `0 9 1 * *` Europe/Stockholm | `POST /mcp/tools/monthly_okr_impact_review` | `{"project_keys": ["GPWW"]}` | Impact verdicts on Done OKR cards (`BIGAS_OKR_IMPACT_REVIEW_DAYS`, default 21) |
 | `bigas-monthly-okr-research` | Monthly | `15 9 1 * *` Europe/Stockholm | `POST /mcp/tools/monthly_okr_research` | `{"project_keys": ["GPWW"]}` | Re-research Objectives still in **Research and describe (AI)** |
 | `bigas-evaluate-goals` | Weekly (Epics) | `0 23 * * 0` Europe/Stockholm | `POST /api/agents/evaluate-goals` | `{"timeframe_days": 7}` | Proactive Goal Engine on **Epics**, not Objectives |
 | `bigas-eval-okr-goal-loop` | Monthly (eval) | `0 16 1 * *` Europe/Stockholm | `POST /tasks/eval/okr-goal-loop` | `{"every_n_weeks": 1}` | Model eval only; not production OKR automation |
