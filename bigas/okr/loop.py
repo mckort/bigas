@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
-from bigas.agents.proactive_prompts import (
+from bigas.okr.epic_prompts import (
     IN_PROGRESS_EPIC_SYSTEM_PROMPT,
     PLAN_EPIC_SYSTEM_PROMPT,
     RESEARCH_EPIC_SYSTEM_PROMPT,

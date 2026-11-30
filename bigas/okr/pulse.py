@@ -222,7 +222,7 @@ def publish_weekly_okr_pulse(message: str, *, post_to_discord: bool, post_to_cha
     posted_discord = False
     posted_chat = False
     if post_to_discord:
-        from bigas.agents.proactive_engine import chief_discord_webhook_url
+        from bigas.okr.epic import chief_discord_webhook_url
         from bigas.discord_webhook import post_long_to_discord
 
         webhook = chief_discord_webhook_url()

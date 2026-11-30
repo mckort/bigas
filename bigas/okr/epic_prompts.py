@@ -1,4 +1,4 @@
-"""System prompts for the proactive Goal Engine (BIG-12)."""
+"""Epic-phase rules for the unified OKR goal loop (research / plan / in progress)."""
 
 from __future__ import annotations
 
