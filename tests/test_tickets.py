@@ -82,6 +82,14 @@ def test_board_spa_and_api_bypass_access_key(client, monkeypatch):
     assert page.status_code != 401
     assert page.get_json() is None or "access key" not in str(page.get_json()).lower()
 
+    learnings = client.get("/learnings")
+    assert learnings.status_code != 401
+    learnings_body = learnings.get_json()
+    if isinstance(learnings_body, dict):
+        assert "access key" not in str(learnings_body.get("detail", "")).lower()
+    learnings_child = client.get("/learnings/BIG-1")
+    assert learnings_child.status_code != 401
+
     login = client.get("/login")
     assert login.status_code != 401
 

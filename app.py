@@ -241,6 +241,8 @@ def create_app():
             or path.startswith("/board/")
             or path == "/objectives"
             or path.startswith("/objectives/")
+            or path == "/learnings"
+            or path.startswith("/learnings/")
             or path == "/cockpit"
             or path.startswith("/cockpit/")
             or path == "/chat"

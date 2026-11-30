@@ -29,10 +29,10 @@ def normalize_learning_entry(raw: Any) -> Optional[Dict[str, Any]]:
     return {
         "id": entry_id,
         "card_id": str(raw.get("card_id") or "").strip(),
-        "card_key": str(raw.get("card_key") or "").strip(),
+        "card_key": str(raw.get("card_key") or "").strip().upper(),
         "card_title": str(raw.get("card_title") or "").strip()[:240],
         "objective_id": str(raw.get("objective_id") or "").strip(),
-        "objective_key": str(raw.get("objective_key") or "").strip(),
+        "objective_key": str(raw.get("objective_key") or "").strip().upper(),
         "project_key": str(raw.get("project_key") or "").strip().upper(),
         "target_kr": str(raw.get("target_kr") or raw.get("parent_kr_id") or "").strip(),
         "metric": str(raw.get("metric") or "").strip()[:240],
@@ -236,6 +236,70 @@ def reset_learning_store_for_tests() -> None:
     global _store
     with _store_lock:
         _store = MemoryOkrLearningStore()
+
+
+def ticket_keys_for_user(tickets: Sequence[Dict[str, Any]]) -> set[str]:
+    """Uppercase issue keys owned by the caller. Empty keys are omitted."""
+    keys: set[str] = set()
+    for ticket in tickets:
+        key = str((ticket or {}).get("key") or "").strip().upper()
+        if key:
+            keys.add(key)
+    return keys
+
+
+def learning_matches_ticket_keys(entry: Dict[str, Any], keys: set[str]) -> bool:
+    """True when the learning's objective or card key is one of `keys`."""
+    if not keys or not isinstance(entry, dict):
+        return False
+    for field in ("objective_key", "card_key"):
+        key = str(entry.get(field) or "").strip().upper()
+        if key and key in keys:
+            return True
+    return False
+
+
+def learning_id_for_card(card_id: str) -> str:
+    cid = (card_id or "").strip()
+    if not cid:
+        return ""
+    return f"learning-{cid}"
+
+
+def existing_learning_for_card(
+    card_id: str,
+    *,
+    objective: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Return the learning already stored for this card, if one exists."""
+    cid = (card_id or "").strip()
+    if not cid:
+        return None
+    store = get_learning_store()
+    direct_id = learning_id_for_card(cid)
+    if direct_id:
+        direct = store.get(direct_id)
+        if direct and str(direct.get("card_id") or "").strip() == cid:
+            return direct
+    if objective:
+        for item in objective.get("okr_learning_log") or []:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("card_id") or "").strip() != cid:
+                continue
+            found_id = str(item.get("id") or "").strip()
+            if not found_id:
+                continue
+            stored = store.get(found_id)
+            if stored:
+                return stored
+            norm = normalize_learning_entry(item)
+            if norm:
+                return norm
+    for item in store.list_all():
+        if str(item.get("card_id") or "").strip() == cid:
+            return item
+    return None
 
 
 def append_objective_learning(

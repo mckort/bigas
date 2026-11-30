@@ -11,9 +11,13 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from bigas.okr.context import resolve_project_key
 from bigas.okr.learning_log import (
     append_objective_learning,
+    existing_learning_for_card,
     format_learning_log_for_prompt,
     get_learning_store,
+    learning_id_for_card,
+    learning_matches_ticket_keys,
     normalize_learning_entry,
+    ticket_keys_for_user,
 )
 from bigas.okr.model import key_result_by_id, normalize_key_results, parse_iso
 from bigas.portfolio import ga4_property_for_project
@@ -186,34 +190,36 @@ def compute_verdict(
     change = _relative_change(baseline, measured)
     flat_eps = 0.02
     want_up = direction != "decrease"
-    improved = (measured > baseline * (1 + flat_eps)) if want_up else (
-        measured < baseline * (1 - flat_eps)
-    )
-    worsened = (measured < baseline * (1 - flat_eps)) if want_up else (
-        measured > baseline * (1 + flat_eps)
-    )
+    # Positive when the metric moved in the desired direction.
+    signed = change if want_up else -change
     pred = _predicted_improvement(predicted_effect)
+    target: Optional[float] = None
+    if pred is not None and pred != 0:
+        if want_up and pred > 0:
+            target = pred
+        elif not want_up:
+            target = abs(pred)
     pct = round(change * 100, 1)
-    if improved:
-        if pred is not None and change >= pred:
-            reason = (
-                f"Metric moved {baseline:.2g}→{measured:.2g} ({pct:+}%); "
-                f"meets predicted {predicted_effect}."
-            )
-        else:
-            reason = (
-                f"Metric improved {baseline:.2g}→{measured:.2g} ({pct:+}%) "
-                f"after completion."
-            )
-        return "keep", reason
-    if worsened or abs(change) <= flat_eps:
+    if signed <= flat_eps:
         reason = (
             f"Metric flat or moved wrong way: {baseline:.2g}→{measured:.2g} ({pct:+}%)."
         )
         return "kill", reason
-    if pred is not None and change >= pred * 0.5:
+    if target is not None and signed >= target:
+        reason = (
+            f"Metric moved {baseline:.2g}→{measured:.2g} ({pct:+}%); "
+            f"meets predicted {predicted_effect}."
+        )
+        return "keep", reason
+    if target is not None and signed >= target * 0.5:
         return "keep", f"Partial gain {pct:+}% toward {predicted_effect}."
-    return "unclear", f"Change {pct:+}% vs {predicted_effect} was inconclusive."
+    if target is not None:
+        return "unclear", f"Change {pct:+}% vs {predicted_effect} was inconclusive."
+    reason = (
+        f"Metric improved {baseline:.2g}→{measured:.2g} ({pct:+}%) "
+        f"after completion."
+    )
+    return "keep", reason
 
 
 def review_card(
@@ -228,7 +234,7 @@ def review_card(
     status = str(card.get("status") or "").strip()
     if status != "Done":
         return None
-    done_at = parse_iso(card.get("done_at"))
+    done_at = parse_iso(card.get("done_at") or card.get("updated_at"))
     if done_at is None:
         return None
     current = now or datetime.now(timezone.utc)
@@ -258,8 +264,9 @@ def review_card(
             )
             if kr:
                 direction = str(kr.get("direction") or "increase").lower()
-        baseline_end = done_at
-        baseline_start = done_at - timedelta(days=window)
+        # Completion day is measured only, so GA4 does not count it in both windows.
+        baseline_end = done_at - timedelta(days=1)
+        baseline_start = min(done_at - timedelta(days=window), baseline_end)
         measured_start = done_at
         measured_end = done_at + timedelta(days=window)
         baseline = _metric_totals_ga4(project_key, metric, baseline_start, baseline_end)
@@ -296,31 +303,50 @@ def review_card(
         f"**OKR impact review** — **{norm['verdict']}**\n\n"
         f"{norm['reason']}"
     )
-    store.add_comment(ticket_id, comment, author_name="OKR impact review")
+    current_card = store.get_ticket(ticket_id) or card
+    if not _has_identical_impact_comment(current_card, comment):
+        store.add_comment(ticket_id, comment, author_name="OKR impact review")
 
     if objective:
-        entry = normalize_learning_entry(
-            {
-                "card_id": ticket_id,
-                "card_key": card.get("key") or "",
-                "card_title": card.get("title") or "",
-                "objective_id": objective.get("ticket_id") or "",
-                "objective_key": objective.get("key") or "",
-                "project_key": resolve_project_key(objective) or resolve_project_key(card),
-                "target_kr": fields["target_kr"],
-                "metric": metric,
-                "predicted_effect": fields["predicted_effect"],
-                "verdict": norm["verdict"],
-                "reason": norm["reason"],
-                "reviewed_at": norm["reviewed_at"],
-                "baseline_value": norm.get("baseline_value"),
-                "measured_value": norm.get("measured_value"),
-                "days_window": window,
-            }
-        )
+        existing = existing_learning_for_card(ticket_id, objective=objective) if ticket_id else None
+        payload: Dict[str, Any] = {
+            "id": (existing or {}).get("id") or learning_id_for_card(ticket_id),
+            "card_id": ticket_id,
+            "card_key": card.get("key") or "",
+            "card_title": card.get("title") or "",
+            "objective_id": objective.get("ticket_id") or "",
+            "objective_key": objective.get("key") or "",
+            "project_key": resolve_project_key(objective) or resolve_project_key(card),
+            "target_kr": fields["target_kr"],
+            "metric": metric,
+            "predicted_effect": fields["predicted_effect"],
+            "verdict": norm["verdict"],
+            "reason": norm["reason"],
+            "reviewed_at": norm["reviewed_at"],
+            "baseline_value": norm.get("baseline_value"),
+            "measured_value": norm.get("measured_value"),
+            "days_window": window,
+        }
+        if existing:
+            for key in ("override_verdict", "override_reason", "override_at", "override_by"):
+                if existing.get(key):
+                    payload[key] = existing[key]
+        entry = normalize_learning_entry(payload)
         if entry:
             append_objective_learning(store, objective=objective, entry=entry)
     return norm
+
+
+def _has_identical_impact_comment(card: Dict[str, Any], comment: str) -> bool:
+    target = comment.strip()
+    for item in card.get("comments") or []:
+        if not isinstance(item, dict):
+            continue
+        if (item.get("author_name") or "") != "OKR impact review":
+            continue
+        if str(item.get("body") or "").strip() == target:
+            return True
+    return False
 
 
 def collect_learning_context(
@@ -342,14 +368,9 @@ def collect_learning_context(
     project_key = resolve_project_key(ticket) or (
         resolve_project_key(objective) if objective else ""
     )
-    keys_for_user = {
-        str(t.get("key") or "").strip().upper()
-        for t in store.list_tickets_for_user(user_id)
-    }
+    keys_for_user = ticket_keys_for_user(store.list_tickets_for_user(user_id))
     filtered_global = [
-        e
-        for e in global_entries
-        if e.get("objective_key") in keys_for_user or e.get("card_key") in keys_for_user
+        e for e in global_entries if learning_matches_ticket_keys(e, keys_for_user)
     ]
     combined = {e["id"]: e for e in filtered_global}
     for e in local:
@@ -367,6 +388,16 @@ def normalize_learning_log_entries(objective: Optional[Dict[str, Any]]) -> List[
     from bigas.okr.learning_log import normalize_learning_log
 
     return normalize_learning_log(objective.get("okr_learning_log"))
+
+
+def _card_belongs_to_user(store: Any, card: Dict[str, Any], user_id: str) -> bool:
+    board_id = str(card.get("board_id") or "").strip()
+    if not board_id or not user_id:
+        return False
+    board = store.get_board(board_id)
+    if not board:
+        return False
+    return board.get("user_id") == user_id
 
 
 def run_impact_review_batch(
@@ -391,7 +422,7 @@ def run_impact_review_batch(
     candidates: List[Dict[str, Any]] = []
     if card_id:
         card = store.get_ticket(card_id)
-        if card:
+        if card and _card_belongs_to_user(store, card, user_id):
             candidates = [card]
     else:
         for ticket in store.list_tickets_for_user(user_id):

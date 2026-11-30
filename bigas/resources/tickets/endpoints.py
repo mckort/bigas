@@ -480,18 +480,20 @@ def okr_impact_review_run():
 @tickets_bp.route("/api/okr/learnings", methods=["GET"])
 @require_chat_auth
 def okr_learnings_list():
-    from bigas.okr.learning_log import get_learning_store
+    from bigas.okr.learning_log import (
+        get_learning_store,
+        learning_matches_ticket_keys,
+        ticket_keys_for_user,
+    )
     from bigas.tickets.store import get_ticket_store
 
     user_id = g.chat_user["uid"]
     store = get_ticket_store()
-    keys_for_user = {
-        str(t.get("key") or "").strip().upper() for t in store.list_tickets_for_user(user_id)
-    }
+    keys_for_user = ticket_keys_for_user(store.list_tickets_for_user(user_id))
     entries = [
         e
         for e in get_learning_store().list_all()
-        if e.get("objective_key") in keys_for_user or e.get("card_key") in keys_for_user
+        if learning_matches_ticket_keys(e, keys_for_user)
     ]
     return jsonify({"learnings": entries})
 
@@ -499,33 +501,39 @@ def okr_learnings_list():
 @tickets_bp.route("/api/okr/learnings/<entry_id>", methods=["PATCH"])
 @require_chat_auth
 def okr_learnings_patch(entry_id: str):
-    from bigas.okr.learning_log import get_learning_store
+    from datetime import datetime, timezone
+
+    from bigas.okr.learning_log import (
+        append_objective_learning,
+        get_learning_store,
+        learning_matches_ticket_keys,
+        ticket_keys_for_user,
+    )
+    from bigas.tickets.store import get_ticket_store
 
     user_id = g.chat_user["uid"]
     body = request.get_json(silent=True) or {}
-    override_verdict = (body.get("override_verdict") or "").strip().lower()
-    if override_verdict and override_verdict not in {"keep", "kill", "unclear"}:
-        return jsonify({"error": "override_verdict must be keep, kill, or unclear"}), 400
-    from datetime import datetime, timezone
-
-    from bigas.tickets.store import get_ticket_store
-
     store = get_ticket_store()
-    keys_for_user = {
-        str(t.get("key") or "").strip().upper() for t in store.list_tickets_for_user(user_id)
-    }
+    keys_for_user = ticket_keys_for_user(store.list_tickets_for_user(user_id))
     learning_store = get_learning_store()
     current = learning_store.get(entry_id)
     if not current:
         return jsonify({"error": "Learning not found"}), 404
-    if current.get("objective_key") not in keys_for_user and current.get("card_key") not in keys_for_user:
+    if not learning_matches_ticket_keys(current, keys_for_user):
         return jsonify({"error": "Forbidden"}), 403
-    fields = {
-        "override_verdict": override_verdict or None,
-        "override_reason": (body.get("override_reason") or "").strip() or None,
-        "override_at": datetime.now(timezone.utc).isoformat(),
-        "override_by": user_id,
-    }
+
+    fields = {}
+    if "override_verdict" in body:
+        override_verdict = str(body.get("override_verdict") or "").strip().lower()
+        if override_verdict and override_verdict not in {"keep", "kill", "unclear"}:
+            return jsonify({"error": "override_verdict must be keep, kill, or unclear"}), 400
+        fields["override_verdict"] = override_verdict or None
+    if "override_reason" in body:
+        fields["override_reason"] = str(body.get("override_reason") or "").strip()[:500] or None
+    if not fields:
+        return jsonify({"learning": current})
+    fields["override_at"] = datetime.now(timezone.utc).isoformat()
+    fields["override_by"] = user_id
     updated = learning_store.patch(entry_id, fields)
     if not updated:
         return jsonify({"error": "Could not update"}), 400
@@ -533,8 +541,6 @@ def okr_learnings_patch(entry_id: str):
     if objective_key:
         objective = store.get_ticket_by_key(objective_key)
         if objective:
-            from bigas.okr.learning_log import append_objective_learning
-
             append_objective_learning(store, objective=objective, entry=updated)
     return jsonify({"learning": updated})
 
