@@ -424,9 +424,15 @@ def weekly_okr_plan():
             if item.get("skipped"):
                 lines.append(f"- {key}: skipped ({item.get('reason')})")
                 continue
+            if not item.get("ok", True) or item.get("error"):
+                lines.append(f"- {key}: failed ({item.get('error')})")
+                continue
             created = item.get("tasks_created") or []
-            if created:
-                keys = ", ".join(c["key"] for c in created if c.get("key"))
+            keys = ", ".join(
+                c.get("key") for c in created
+                if isinstance(c, dict) and c.get("key")
+            )
+            if keys:
                 lines.append(f"- {key}: opened {keys}")
             elif key:
                 lines.append(f"- {key}: no new cards")
@@ -476,6 +482,9 @@ def monthly_okr_impact_review():
         ]
         for item in result.get("results") or []:
             key = item.get("issue_key") or ""
+            if not item.get("ok", True) or item.get("error"):
+                lines.append(f"- {key}: failed ({item.get('error')})")
+                continue
             briefing = (item.get("briefing") or "").strip()
             if briefing:
                 lines.append(f"- {key}: {briefing.split(chr(10), 1)[0][:200]}")

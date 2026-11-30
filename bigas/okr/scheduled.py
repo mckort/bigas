@@ -7,7 +7,11 @@ import os
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from bigas.chat.activity import resolve_chat_target_user_id
-from bigas.okr.engine import pulse_in_progress_objectives, run_okr_in_progress
+from bigas.okr.engine import (
+    _phase_for_status,
+    pulse_in_progress_objectives,
+    run_okr_in_progress,
+)
 from bigas.okr.model import is_objective, normalize_key_results
 from bigas.okr.research import run_okr_research
 from bigas.resources.product.jira_automation.description import upsert_research_section
@@ -15,14 +19,12 @@ from bigas.tickets.store import get_ticket_store
 
 logger = logging.getLogger(__name__)
 
-RESEARCH_AI_STATUS = "Research and describe (AI)"
-
 
 def default_weekly_card_cap() -> int:
     raw = (os.environ.get("BIGAS_OKR_WEEKLY_CARD_CAP") or "3").strip()
     try:
         value = int(raw)
-        return value if value > 0 else 3
+        return value if value >= 0 else 3
     except ValueError:
         return 3
 
@@ -53,9 +55,12 @@ def _resolve_user_id(data: Dict[str, Any]) -> str:
 
 
 def _parse_card_cap(data: Dict[str, Any], *, default: Optional[int] = None) -> int:
-    if data.get("card_cap") is not None:
+    val = data.get("card_cap")
+    if val is not None:
+        if isinstance(val, bool) or not isinstance(val, (int, str)):
+            raise ValueError("card_cap must be a non-negative integer")
         try:
-            value = int(data["card_cap"])
+            value = int(val)
             if value < 0:
                 raise ValueError
             return value
@@ -108,8 +113,6 @@ def run_monthly_okr_impact_review_batch(
             continue
         if not _matches_project(ticket, project_keys):
             continue
-        from bigas.okr.engine import _phase_for_status
-
         if _phase_for_status(ticket.get("status") or "") != "in_progress":
             continue
         try:
@@ -152,8 +155,7 @@ def run_monthly_okr_research_batch(
             continue
         if not _matches_project(ticket, project_keys):
             continue
-        status = (ticket.get("status") or "").strip()
-        if status != RESEARCH_AI_STATUS:
+        if _phase_for_status(ticket.get("status") or "") != "research":
             continue
         ticket_id = ticket.get("ticket_id") or ""
         key = ticket.get("key") or ""
