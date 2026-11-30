@@ -30,26 +30,60 @@ function headlineKr(primary) {
   return `${primary.current} / ${primary.target}${unit}${metric}`
 }
 
+function daysLeftLabel(days) {
+  const n = Number(days)
+  if (!Number.isFinite(n)) return ''
+  if (n < 0) {
+    const overdue = Math.abs(n)
+    return `Overdue by ${overdue} day${overdue === 1 ? '' : 's'}`
+  }
+  return `${n} day${n === 1 ? '' : 's'} left`
+}
+
+function openLinkedCard(url, onSwitchView, event) {
+  if (!url || !onSwitchView) return
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  ) {
+    return
+  }
+  event.preventDefault()
+  onSwitchView('board', url)
+}
+
 function openObjective(objective, onSwitchView) {
   const key = encodeURIComponent(objective.key || '')
   window.history.pushState({}, '', key ? `/objectives?objective=${key}` : '/objectives')
   onSwitchView?.('objectives')
 }
 
-function NeedsYouItem({ card }) {
+function NeedsYouItem({ card, onSwitchView }) {
   return (
-    <div className="border border-amber-200 dark:border-amber-800 rounded-xl p-3 bg-amber-50/50 dark:bg-amber-950/20 flex flex-col gap-1 min-h-[44px]">
+    <a
+      href={card.url || undefined}
+      onClick={(event) => openLinkedCard(card.url, onSwitchView, event)}
+      className="border border-amber-200 dark:border-amber-800 rounded-xl p-3 bg-amber-50/50 dark:bg-amber-950/20 flex flex-col gap-1 min-h-[44px] text-inherit no-underline"
+    >
       <p className="text-sm font-medium leading-snug line-clamp-2">{card.title}</p>
       <p className="text-[11px] text-muted">
         {card.key} · {card.blocked_reason}
       </p>
-    </div>
+    </a>
   )
 }
 
-function LinkedCardRow({ card }) {
+function LinkedCardRow({ card, onSwitchView }) {
   return (
-    <div className="border border-border rounded-lg p-2.5 flex flex-col gap-1 min-h-[44px]">
+    <a
+      href={card.url || undefined}
+      onClick={(event) => openLinkedCard(card.url, onSwitchView, event)}
+      className="border border-border rounded-lg p-2.5 flex flex-col gap-1 min-h-[44px] text-inherit no-underline"
+    >
       <p className="text-sm leading-snug line-clamp-2">{card.title}</p>
       <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
         <span className="font-mono text-muted">{card.key}</span>
@@ -61,7 +95,7 @@ function LinkedCardRow({ card }) {
           <span className="text-muted">{card.status}</span>
         )}
       </div>
-    </div>
+    </a>
   )
 }
 
@@ -118,8 +152,8 @@ function ObjectiveStripCard({ card, onSwitchView, className = '' }) {
         label="Pace vs cycle"
         footer={
           forecastFooter
-            ? `${card.days_remaining} day${card.days_remaining === 1 ? '' : 's'} left · ${forecastFooter}`
-            : `${card.days_remaining} day${card.days_remaining === 1 ? '' : 's'} left`
+            ? `${daysLeftLabel(card.days_remaining)} · ${forecastFooter}`
+            : daysLeftLabel(card.days_remaining)
         }
       />
 
@@ -157,7 +191,7 @@ function ObjectiveStripCard({ card, onSwitchView, className = '' }) {
           <section className="space-y-2">
             <p className="text-xs font-medium text-muted">Top linked cards</p>
             {card.top_linked_cards.map((linked) => (
-              <LinkedCardRow key={linked.key || linked.ticket_id} card={linked} />
+              <LinkedCardRow key={linked.key || linked.ticket_id} card={linked} onSwitchView={onSwitchView} />
             ))}
           </section>
         )}
@@ -167,7 +201,7 @@ function ObjectiveStripCard({ card, onSwitchView, className = '' }) {
             <p className="text-xs text-muted">Needs you</p>
             <div className="grid gap-2">
               {card.needs_you_cards.map((need) => (
-                <NeedsYouItem key={need.key || need.ticket_id} card={need} />
+                <NeedsYouItem key={need.key || need.ticket_id} card={need} onSwitchView={onSwitchView} />
               ))}
             </div>
           </section>

@@ -390,9 +390,15 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
   useEffect(() => {
     if (!data?.objectives?.length) return
     const params = new URLSearchParams(window.location.search)
-    const wanted = params.get('objective') || params.get('id')
+    const wanted = (params.get('objective') || params.get('id') || '').trim()
     if (!wanted) return
-    const el = document.getElementById(`objective-${wanted}`)
+    const wantedKey = wanted.toLowerCase()
+    const match = data.objectives.find((item) => {
+      const key = String(item?.key || '')
+      const ticketId = String(item?.ticket_id || '')
+      return key === wanted || key.toLowerCase() === wantedKey || ticketId === wanted
+    })
+    const el = document.getElementById(`objective-${match?.key || wanted}`)
     el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }, [data])
 
