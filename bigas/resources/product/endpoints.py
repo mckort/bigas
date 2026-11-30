@@ -349,6 +349,13 @@ def weekly_okr_pulse():
     )
     propose_work = True if data.get("propose_work") is None else bool(data.get("propose_work"))
     user_id = str(data.get("user_id") or "").strip() or None
+    from bigas.okr.scheduled import _parse_card_cap, parse_project_keys
+
+    project_keys = parse_project_keys(data)
+    try:
+        card_cap = _parse_card_cap(data) if propose_work else None
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     try:
         result = build_weekly_okr_pulse(
@@ -356,6 +363,8 @@ def weekly_okr_pulse():
             lookback_days=days,
             include_comment=include_comment,
             propose_work=propose_work,
+            card_cap=card_cap if propose_work else None,
+            project_keys=project_keys,
         )
         posted = {"posted_to_discord": False, "posted_to_chat": False}
         if post_to_discord or post_to_chat:
@@ -368,6 +377,150 @@ def weekly_okr_pulse():
         return jsonify(result)
     except Exception as e:
         logger.error("Error in weekly_okr_pulse", exc_info=True)
+        return jsonify({"error": sanitize_error_message(str(e))}), 500
+
+
+@product_bp.route("/weekly_okr_plan", methods=["POST"])
+def weekly_okr_plan():
+    """
+    Weekly OKR plan only: run the in-progress loop and open To Do cards (card cap).
+    Does not post the mechanical Monday scoreboard — use weekly_okr_pulse for that.
+    """
+    from bigas.okr.pulse import publish_weekly_okr_pulse
+    from bigas.okr.scheduled import (
+        _parse_card_cap,
+        _resolve_user_id,
+        parse_project_keys,
+        parse_scheduler_body,
+        run_weekly_okr_plan_batch,
+    )
+
+    data = parse_scheduler_body(request.get_json(silent=True) or {})
+    try:
+        card_cap = _parse_card_cap(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    project_keys = parse_project_keys(data)
+    user_id = _resolve_user_id(data)
+    post_to_discord = True if data.get("post_to_discord") is None else bool(data.get("post_to_discord"))
+    post_to_chat = True if data.get("post_to_chat") is None else bool(data.get("post_to_chat"))
+
+    try:
+        result = run_weekly_okr_plan_batch(
+            user_id=user_id,
+            card_cap=card_cap,
+            project_keys=project_keys,
+        )
+        if result.get("error"):
+            return jsonify(result), 400
+        opened = result.get("cards_opened") or 0
+        lines = [
+            f"**Weekly OKR plan** (card cap {card_cap})",
+            f"Objectives processed: {result.get('objectives_processed', 0)}",
+            f"New To Do cards opened: {opened}",
+        ]
+        for item in result.get("results") or []:
+            key = item.get("issue_key") or ""
+            if item.get("skipped"):
+                lines.append(f"- {key}: skipped ({item.get('reason')})")
+                continue
+            created = item.get("tasks_created") or []
+            if created:
+                keys = ", ".join(c["key"] for c in created if c.get("key"))
+                lines.append(f"- {key}: opened {keys}")
+            elif key:
+                lines.append(f"- {key}: no new cards")
+        message = "\n".join(lines)
+        result["message"] = message
+        if post_to_discord or post_to_chat:
+            result.update(
+                publish_weekly_okr_pulse(
+                    message,
+                    post_to_discord=post_to_discord,
+                    post_to_chat=post_to_chat,
+                )
+            )
+        return jsonify(result)
+    except Exception as e:
+        logger.error("Error in weekly_okr_plan", exc_info=True)
+        return jsonify({"error": sanitize_error_message(str(e))}), 500
+
+
+@product_bp.route("/monthly_okr_impact_review", methods=["POST"])
+def monthly_okr_impact_review():
+    """Monthly KR impact review: refresh currents and briefings; no new board cards."""
+    from bigas.okr.pulse import publish_weekly_okr_pulse
+    from bigas.okr.scheduled import (
+        _resolve_user_id,
+        parse_project_keys,
+        parse_scheduler_body,
+        run_monthly_okr_impact_review_batch,
+    )
+
+    data = parse_scheduler_body(request.get_json(silent=True) or {})
+    project_keys = parse_project_keys(data)
+    user_id = _resolve_user_id(data)
+    post_to_discord = True if data.get("post_to_discord") is None else bool(data.get("post_to_discord"))
+    post_to_chat = True if data.get("post_to_chat") is None else bool(data.get("post_to_chat"))
+
+    try:
+        result = run_monthly_okr_impact_review_batch(
+            user_id=user_id,
+            project_keys=project_keys,
+        )
+        if result.get("error"):
+            return jsonify(result), 400
+        lines = [
+            "**Monthly OKR impact review** (no new cards)",
+            f"Objectives reviewed: {result.get('objectives_reviewed', 0)}",
+        ]
+        for item in result.get("results") or []:
+            key = item.get("issue_key") or ""
+            briefing = (item.get("briefing") or "").strip()
+            if briefing:
+                lines.append(f"- {key}: {briefing.split(chr(10), 1)[0][:200]}")
+            elif key:
+                lines.append(f"- {key}: refreshed KR currents")
+        message = "\n".join(lines)
+        result["message"] = message
+        if post_to_discord or post_to_chat:
+            result.update(
+                publish_weekly_okr_pulse(
+                    message,
+                    post_to_discord=post_to_discord,
+                    post_to_chat=post_to_chat,
+                )
+            )
+        return jsonify(result)
+    except Exception as e:
+        logger.error("Error in monthly_okr_impact_review", exc_info=True)
+        return jsonify({"error": sanitize_error_message(str(e))}), 500
+
+
+@product_bp.route("/monthly_okr_research", methods=["POST"])
+def monthly_okr_research():
+    """Monthly OKR research for Objectives still in Research and describe (AI)."""
+    from bigas.okr.scheduled import (
+        _resolve_user_id,
+        parse_project_keys,
+        parse_scheduler_body,
+        run_monthly_okr_research_batch,
+    )
+
+    data = parse_scheduler_body(request.get_json(silent=True) or {})
+    project_keys = parse_project_keys(data)
+    user_id = _resolve_user_id(data)
+
+    try:
+        result = run_monthly_okr_research_batch(
+            user_id=user_id,
+            project_keys=project_keys,
+        )
+        if result.get("error"):
+            return jsonify(result), 400
+        return jsonify(result)
+    except Exception as e:
+        logger.error("Error in monthly_okr_research", exc_info=True)
         return jsonify({"error": sanitize_error_message(str(e))}), 500
 
 
@@ -1007,10 +1160,86 @@ def get_manifest():
                             "type": "boolean",
                             "description": (
                                 "After the numbers, run the In Progress OKR loop and open "
-                                "To Do cards toward off-track KRs. Default true."
+                                "To Do cards toward off-track KRs. Default true. "
+                                "Cloud Scheduler should set false on the pulse-only job; "
+                                "use weekly_okr_plan for card creation."
                             ),
                             "default": True,
                         },
+                        "card_cap": {
+                            "type": "integer",
+                            "description": (
+                                "Max new To Do cards to open across all Objectives when "
+                                "propose_work is true (default from BIGAS_OKR_WEEKLY_CARD_CAP, usually 3)."
+                            ),
+                        },
+                        "project_keys": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Optional board project keys to include (e.g. GPWW, VFA).",
+                        },
+                    },
+                },
+            },
+            {
+                "name": "weekly_okr_plan",
+                "description": (
+                    "Weekly OKR plan: in-progress loop with a board-wide card cap. "
+                    "Does not post the mechanical scoreboard."
+                ),
+                "path": "/mcp/tools/weekly_okr_plan",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "card_cap": {"type": "integer", "default": 3},
+                        "project_keys": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
+                        "post_to_discord": {"type": "boolean", "default": True},
+                        "post_to_chat": {"type": "boolean", "default": True},
+                        "user_id": {"type": "string"},
+                    },
+                },
+            },
+            {
+                "name": "monthly_okr_impact_review",
+                "description": (
+                    "Monthly OKR impact review: refresh KR currents on in-progress "
+                    "Objectives without opening new cards."
+                ),
+                "path": "/mcp/tools/monthly_okr_impact_review",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_keys": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
+                        "post_to_discord": {"type": "boolean", "default": True},
+                        "post_to_chat": {"type": "boolean", "default": True},
+                        "user_id": {"type": "string"},
+                    },
+                },
+            },
+            {
+                "name": "monthly_okr_research",
+                "description": (
+                    "Monthly OKR research refresh for Objectives still in "
+                    "Research and describe (AI)."
+                ),
+                "path": "/mcp/tools/monthly_okr_research",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_keys": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
+                        "user_id": {"type": "string"},
                     },
                 },
             },

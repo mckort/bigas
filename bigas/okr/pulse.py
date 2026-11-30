@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from bigas.chat.activity import post_to_agent_thread, resolve_chat_target_user_id
 from bigas.okr.scoreboard import (
@@ -161,6 +161,8 @@ def build_weekly_okr_pulse(
     lookback_days: int = DEFAULT_LOOKBACK_DAYS,
     include_comment: bool = False,
     propose_work: bool = True,
+    card_cap: Optional[int] = None,
+    project_keys: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     uid = (user_id or "").strip() or (resolve_chat_target_user_id() or "")
     snapshot = load_okr_scoreboard(
@@ -175,7 +177,12 @@ def build_weekly_okr_pulse(
     if propose_work and uid:
         from bigas.okr.engine import pulse_in_progress_objectives
 
-        work_results = pulse_in_progress_objectives(user_id=uid)
+        work_results = pulse_in_progress_objectives(
+            user_id=uid,
+            project_keys=project_keys,
+            card_cap=card_cap,
+            create_tasks=True,
+        )
         work_opened = _format_work_opened(work_results)
     message = numbers
     if work_opened:

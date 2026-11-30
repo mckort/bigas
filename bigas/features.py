@@ -64,7 +64,14 @@ FEATURE_TOOLS: Dict[str, FrozenSet[str]] = {
             "weekly_analytics_report_async",
         }
     ),
-    "objectives": frozenset({"weekly_okr_pulse"}),
+    "objectives": frozenset(
+        {
+            "weekly_okr_pulse",
+            "weekly_okr_plan",
+            "monthly_okr_impact_review",
+            "monthly_okr_research",
+        }
+    ),
     "outreach": frozenset(
         {"draft_marketing_email", "preview_marketing_email", "list_board_recipients"}
     ),

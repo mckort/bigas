@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from bigas.okr.model import (
     annotate_key_result,
@@ -95,8 +95,13 @@ def _retire_mechanical_children(store, children: List[Dict[str, Any]], key_resul
     return closed
 
 
-def run_okr_in_progress(ticket: Dict[str, Any]) -> Dict[str, Any]:
-    """Refresh KR currents and open To Do for gaps. Never moves the Objective."""
+def run_okr_in_progress(
+    ticket: Dict[str, Any],
+    *,
+    create_tasks: bool = True,
+    card_cap: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Refresh KR currents and optionally open To Do for gaps. Never moves the Objective."""
     from bigas.okr.context import gather_okr_evidence
     from bigas.okr.loop import llm_supports_tools, run_goal_loop, snapshot_from_okr
     from bigas.tickets.service import TicketService
@@ -186,6 +191,12 @@ def run_okr_in_progress(ticket: Dict[str, Any]) -> Dict[str, Any]:
                     next_steps.append(step)
                     continue
                 if not title:
+                    continue
+                if not create_tasks:
+                    next_steps.append(step)
+                    continue
+                if card_cap is not None and len(created) >= card_cap:
+                    next_steps.append({**step, "skipped": "card_cap"})
                     continue
                 labels = ["okr"]
                 if spec.get("ai_doable"):
@@ -281,19 +292,54 @@ def run_okr_in_progress(ticket: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def pulse_in_progress_objectives(*, user_id: str) -> List[Dict[str, Any]]:
+def pulse_in_progress_objectives(
+    *,
+    user_id: str,
+    project_keys: Optional[Sequence[str]] = None,
+    card_cap: Optional[int] = None,
+    create_tasks: bool = True,
+) -> List[Dict[str, Any]]:
     """Run the in-progress OKR loop for every Objective still in In Progress."""
     from bigas.tickets.store import get_ticket_store
 
+    allowed: Optional[Set[str]] = None
+    if project_keys:
+        allowed = {str(p).strip().upper() for p in project_keys if str(p).strip()}
+
     store = get_ticket_store()
     results: List[Dict[str, Any]] = []
+    opened_total = 0
     for ticket in store.list_tickets_for_user(user_id):
         if not is_objective(ticket):
             continue
+        if allowed is not None:
+            prefix = (ticket.get("key") or "").split("-", 1)[0].upper()
+            if prefix not in allowed:
+                continue
         if _phase_for_status(ticket.get("status") or "") != "in_progress":
             continue
+        if card_cap is not None and opened_total >= card_cap:
+            results.append(
+                {
+                    "ok": True,
+                    "skipped": True,
+                    "issue_key": ticket.get("key") or "",
+                    "reason": "card_cap_reached",
+                    "tasks_created": [],
+                }
+            )
+            continue
+        remaining: Optional[int] = None
+        if card_cap is not None:
+            remaining = max(0, card_cap - opened_total)
         try:
-            results.append(run_okr_in_progress(ticket))
+            result = run_okr_in_progress(
+                ticket,
+                create_tasks=create_tasks,
+                card_cap=remaining if create_tasks else 0,
+            )
+            results.append(result)
+            opened_total += len(result.get("tasks_created") or [])
         except Exception:
             logger.exception("Weekly OKR loop failed for %s", ticket.get("key"))
             results.append(

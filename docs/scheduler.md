@@ -1,0 +1,65 @@
+# Cloud Scheduler — goals and OKRs
+
+Bigas uses [Google Cloud Scheduler](https://console.cloud.google.com/cloudscheduler) to POST HTTP jobs to Cloud Run. This page is the **canonical reference for goal- and OKR-related jobs**. Marketing, email, and other schedulers are listed in the [README](../README.md#automating-reports-with-cloud-scheduler).
+
+**Timezone:** `Europe/Stockholm` for all jobs below (Monday 09:00 Stockholm ≈ 08:00 UTC in winter — that is when the mechanical pulse is sent, not a monthly research run).
+
+**Auth:** `X-Bigas-Access-Key: …` (or `Authorization: Bearer` with `BIGAS_ACCESS_KEY` / legacy `CRON_SECRET` where noted).
+
+Apply or reconcile jobs with:
+
+```bash
+BIGAS_SERVICE_URL=https://YOUR-SERVICE.a.run.app \
+BIGAS_ACCESS_KEY=your_key \
+./scripts/setup_okr_schedulers.sh --apply
+```
+
+Dry-run prints `gcloud` without executing.
+
+## Terminology
+
+| Concept | What it is | Scheduler |
+| --- | --- | --- |
+| **Objective (OKR)** | Quarterly aim on `/objectives` with Key Results | `weekly_okr_*`, `monthly_okr_*` |
+| **Epic (goal engine)** | Delivery container on `/board` (not an Objective) | `bigas-evaluate-goals` |
+| **OKR goal-loop eval** | LLM benchmark pack (`eval/okr-goal-loop.pack.yaml`) | `bigas-eval-okr-goal-loop` — does **not** open board cards |
+
+OKR **research** and **plan** on first entry to AI columns still run when a human drags an Objective. The monthly/weekly jobs below repeat those phases on a schedule without flooding the board.
+
+## Canonical job table
+
+| Job name | Cadence | Schedule (cron + TZ) | Method and path | Typical body | Purpose |
+| --- | --- | --- | --- | --- | --- |
+| `bigas-monday-okr-pulse` | Weekly | `0 9 * * 1` Europe/Stockholm | `POST /mcp/tools/weekly_okr_pulse` | `{"propose_work": false, "post_to_discord": true}` | Mechanical scoreboard only; **no new cards** |
+| `bigas-monday-okr-plan` | Weekly | `15 9 * * 1` Europe/Stockholm | `POST /mcp/tools/weekly_okr_plan` | `{"card_cap": 3, "project_keys": ["GPWW"]}` | In-progress loop; opens To Do up to cap |
+| `bigas-monthly-okr-impact-review` | Monthly | `0 9 1 * *` Europe/Stockholm | `POST /mcp/tools/monthly_okr_impact_review` | `{"project_keys": ["GPWW"]}` | Refresh KR currents; **no new cards** |
+| `bigas-monthly-okr-research` | Monthly | `15 9 1 * *` Europe/Stockholm | `POST /mcp/tools/monthly_okr_research` | `{"project_keys": ["GPWW"]}` | Re-research Objectives still in **Research and describe (AI)** |
+| `bigas-evaluate-goals` | Weekly (Epics) | `0 23 * * 0` Europe/Stockholm | `POST /api/agents/evaluate-goals` | `{"timeframe_days": 7}` | Proactive Goal Engine on **Epics**, not Objectives |
+| `bigas-eval-okr-goal-loop` | Monthly (eval) | `0 16 1 * *` Europe/Stockholm | `POST /tasks/eval/okr-goal-loop` | `{"every_n_weeks": 1}` | Model eval only; not production OKR automation |
+
+### Card cap
+
+- Scheduler bodies pass `card_cap` (default **3**, overridable with `BIGAS_OKR_WEEKLY_CARD_CAP`).
+- The cap is **across all in-progress Objectives** in one `weekly_okr_plan` run.
+- Omit `project_keys` to include every board; set `["GPWW", "VFA", …]` to scope a job per portfolio project.
+
+### Misconfigurations to remove
+
+If GPWW OKR cards appear **every Monday at 08:00 UTC** but monthly research was intended:
+
+1. Ensure **one** weekly card-creation job exists: `bigas-monday-okr-plan` (not a second pulse with `propose_work: true`).
+2. Delete or retarget any weekly job that calls `monthly_okr_research`, `monthly_okr_impact_review`, or reuses the old combined pulse+plan body without `propose_work: false`.
+3. Move LLM eval off Mondays: `bigas-eval-okr-goal-loop` must use `0 16 1 * *`, not `0 7 * * 1`.
+
+## Related code
+
+| Path | Role |
+| --- | --- |
+| `bigas/okr/pulse.py` | Mechanical Monday scoreboard |
+| `bigas/okr/scheduled.py` | Batch runners for scheduler HTTP targets |
+| `bigas/okr/engine.py` | In-progress loop, `card_cap`, research/plan on drag |
+| `scripts/setup_okr_schedulers.sh` | Idempotent `gcloud scheduler jobs create http` / `update http` |
+
+## Epic goal engine (not OKR)
+
+See README [Proactive Goal Engine](../README.md#proactive-goal-engine-cloud-scheduler). `evaluate-goals` never runs the Objective pipeline; confusing it with OKR automation is a common cause of extra weekly Tasks on Epics.
