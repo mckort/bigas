@@ -55,6 +55,18 @@ def test_versions_to_prune_always_keeps_latest_alias():
     assert {x.version_id for x in destroy} == {"1"}
 
 
+def test_versions_to_prune_tie_breaks_on_numeric_version_id():
+    same = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    versions = [
+        VersionRow("projects/p/secrets/s/versions/2", "2", "ENABLED", same),
+        VersionRow("projects/p/secrets/s/versions/9", "9", "ENABLED", same),
+        VersionRow("projects/p/secrets/s/versions/5", "5", "ENABLED", same),
+    ]
+    kept, destroy = versions_to_prune(versions, keep=1)
+    assert [x.version_id for x in kept] == ["9"]
+    assert {x.version_id for x in destroy} == {"5", "2"}
+
+
 def test_estimate_savings():
     monthly = estimate_monthly_savings(10, replica_count=2)
     assert monthly == pytest.approx(1.2)
@@ -81,6 +93,18 @@ def test_replica_count_user_managed():
     assert "user-managed" in summary
 
 
+def test_replica_count_user_managed_wins_when_automatic_is_default_message():
+    """Unset protobuf oneof arms can still be a non-None empty message."""
+    repl = MagicMock()
+    repl.automatic = MagicMock()
+    rep_a = MagicMock(location="europe-west1")
+    rep_b = MagicMock(location="us-central1")
+    repl.user_managed = MagicMock(replicas=[rep_a, rep_b])
+    n, summary = replica_count_from_replication(repl)
+    assert n == 2
+    assert summary.startswith("user-managed")
+
+
 def test_build_version_rows_skips_destroyed_and_marks_latest():
     ver_old = MagicMock()
     ver_old.state = 1  # ENABLED in proto enum often 1
@@ -98,6 +122,20 @@ def test_build_version_rows_skips_destroyed_and_marks_latest():
     )
     assert len(rows) == 1
     assert rows[0].version_id == "7"
+    assert rows[0].is_latest_alias is True
+
+
+def test_build_version_rows_matches_latest_by_version_id_not_project_prefix():
+    ver = MagicMock()
+    ver.state = 1
+    ver.name = "projects/123456789/secrets/s/versions/7"
+    ver.create_time = datetime(2025, 3, 1, tzinfo=timezone.utc)
+
+    rows = build_version_rows(
+        [ver],
+        latest_version_resource="projects/my-proj/secrets/s/versions/7",
+    )
+    assert len(rows) == 1
     assert rows[0].is_latest_alias is True
 
 
@@ -169,3 +207,84 @@ def test_run_prune_execute_destroys_old_versions():
     client.destroy_secret_version.assert_called_once_with(
         request={"name": "projects/acme/secrets/API_KEY/versions/1"}
     )
+
+
+def test_run_prune_resolves_latest_from_secret_resource_name():
+    client = MagicMock()
+    secret = MagicMock()
+    secret.name = "projects/123456789/secrets/API_KEY"
+    secret.replication = MagicMock(automatic=MagicMock(), user_managed=None)
+
+    ver = MagicMock()
+    ver.state = 1
+    ver.name = "projects/123456789/secrets/API_KEY/versions/4"
+    ver.create_time = datetime(2025, 6, 2, tzinfo=timezone.utc)
+
+    client.list_secrets.return_value = [secret]
+    client.list_secret_versions.return_value = [ver]
+    latest_ver = MagicMock()
+    latest_ver.name = "projects/my-proj/secrets/API_KEY/versions/4"
+    client.get_secret_version.return_value = latest_ver
+
+    code = run_prune("my-proj", keep=1, execute=False, secret_filter=None, client=client)
+    assert code == 0
+    client.get_secret_version.assert_called_once_with(
+        request={"name": "projects/123456789/secrets/API_KEY/versions/latest"}
+    )
+
+
+def test_run_prune_secret_filter_accepts_full_resource_path():
+    client = MagicMock()
+    secret = MagicMock()
+    secret.name = "projects/acme/secrets/API_KEY"
+    secret.replication = MagicMock(automatic=MagicMock(), user_managed=None)
+
+    ver = MagicMock()
+    ver.state = 1
+    ver.name = "projects/acme/secrets/API_KEY/versions/2"
+    ver.create_time = datetime(2025, 6, 2, tzinfo=timezone.utc)
+
+    client.list_secrets.return_value = [secret]
+    client.list_secret_versions.return_value = [ver]
+    client.get_secret_version.side_effect = Exception("no latest")
+
+    code = run_prune(
+        "acme",
+        keep=1,
+        execute=False,
+        secret_filter="projects/acme/secrets/API_KEY",
+        client=client,
+    )
+    assert code == 0
+    client.list_secret_versions.assert_called_once()
+
+
+def test_run_prune_execute_reports_destroy_versions_return_value(capsys, monkeypatch):
+    client = MagicMock()
+    secret = MagicMock()
+    secret.name = "projects/acme/secrets/API_KEY"
+    secret.replication = MagicMock(automatic=MagicMock(), user_managed=None)
+
+    ver_a = MagicMock()
+    ver_a.state = 1
+    ver_a.name = "projects/acme/secrets/API_KEY/versions/2"
+    ver_a.create_time = datetime(2025, 6, 2, tzinfo=timezone.utc)
+    ver_b = MagicMock()
+    ver_b.state = 1
+    ver_b.name = "projects/acme/secrets/API_KEY/versions/1"
+    ver_b.create_time = datetime(2025, 6, 1, tzinfo=timezone.utc)
+
+    client.list_secrets.return_value = [secret]
+    client.list_secret_versions.return_value = [ver_a, ver_b]
+    latest_ver = MagicMock()
+    latest_ver.name = "projects/acme/secrets/API_KEY/versions/2"
+    client.get_secret_version.return_value = latest_ver
+
+    monkeypatch.setattr(
+        "prune_secret_versions.destroy_versions",
+        lambda _client, _destroy, execute: 4 if execute else 0,
+    )
+
+    code = run_prune("acme", keep=1, execute=True, secret_filter=None, client=client)
+    assert code == 0
+    assert "Destroyed 4 secret version(s)." in capsys.readouterr().out

@@ -45,15 +45,17 @@ def replica_count_from_replication(replication) -> tuple[int, str]:
     """Return (replica_count, human-readable replication summary)."""
     if replication is None:
         return 1, "unknown (assume 1 replica)"
-    if replication.automatic is not None:
-        # Automatic replication bills per managed replica; 1 is the usual minimum for costing.
-        return 1, "automatic"
+    # Protobuf may hand back an empty default submessage for an unset oneof arm.
+    # Prefer user-managed replicas when they are present, then fall back to automatic.
     user = replication.user_managed
     if user and user.replicas:
         locations = [r.location for r in user.replicas if r.location]
         n = len(locations) or 1
         locs = ", ".join(sorted(locations)) if locations else "user-managed"
         return n, f"user-managed ({locs})"
+    if replication.automatic is not None:
+        # Automatic replication bills per managed replica; 1 is the usual minimum for costing.
+        return 1, "automatic"
     return 1, "user-managed (no locations listed)"
 
 
@@ -105,7 +107,11 @@ def versions_to_prune(
         raise ValueError("keep must be at least 1")
 
     active = [v for v in versions if v.state != "DESTROYED"]
-    active.sort(key=lambda v: v.create_time, reverse=True)
+    # create_time alone is not unique; the numeric version id keeps the choice stable.
+    active.sort(
+        key=lambda v: (v.create_time, int(v.version_id) if v.version_id.isdigit() else 0),
+        reverse=True,
+    )
 
     kept_ids: set[str] = set()
     kept: list[VersionRow] = []
@@ -134,13 +140,15 @@ def build_version_rows(
     latest_version_resource: str | None,
 ) -> list[VersionRow]:
     rows: list[VersionRow] = []
+    latest_vid = _parse_version_id(latest_version_resource) if latest_version_resource else None
     for ver in raw_versions:
         state = _state_name(ver.state)
         if state == "DESTROYED":
             continue
         resource = ver.name
         vid = _parse_version_id(resource)
-        is_latest = bool(latest_version_resource and resource == latest_version_resource)
+        # Compare version ids. Secret names may use a project id or a project number.
+        is_latest = bool(latest_vid and vid == latest_vid)
         rows.append(
             VersionRow(
                 resource_name=resource,
@@ -153,9 +161,9 @@ def build_version_rows(
     return rows
 
 
-def _resolve_latest_version_name(client, project: str, secret_id: str) -> str | None:
+def _resolve_latest_version_name(client, secret_name: str) -> str | None:
     """Return the resource name of the version aliased as ``latest``, if any."""
-    latest = f"projects/{project}/secrets/{secret_id}/versions/latest"
+    latest = f"{secret_name}/versions/latest"
     try:
         ver = client.get_secret_version(request={"name": latest})
         return ver.name
@@ -163,12 +171,12 @@ def _resolve_latest_version_name(client, project: str, secret_id: str) -> str | 
         return None
 
 
-def audit_secret(client, project: str, secret, keep: int) -> SecretAudit:
+def audit_secret(client, secret, keep: int) -> SecretAudit:
     secret_id = secret.name.rsplit("/", 1)[-1]
     replica_count, repl_summary = replica_count_from_replication(secret.replication)
     parent = secret.name
     raw = list(client.list_secret_versions(request={"parent": parent}))
-    latest_name = _resolve_latest_version_name(client, project, secret_id)
+    latest_name = _resolve_latest_version_name(client, parent)
     rows = build_version_rows(raw, latest_name)
     kept, destroy = versions_to_prune(rows, keep)
     return SecretAudit(
@@ -262,6 +270,7 @@ def run_prune(
     parent = f"projects/{project}"
     secrets = list(client.list_secrets(request={"parent": parent}))
     if secret_filter:
+        secret_filter = secret_filter.rsplit("/", 1)[-1]
         secrets = [s for s in secrets if s.name.rsplit("/", 1)[-1] == secret_filter]
         if not secrets:
             print(f"No secret named {secret_filter!r} in project {project}.", file=sys.stderr)
@@ -269,13 +278,13 @@ def run_prune(
 
     audits: list[SecretAudit] = []
     for secret in sorted(secrets, key=lambda s: s.name):
-        audits.append(audit_secret(client, project, secret, keep))
+        audits.append(audit_secret(client, secret, keep))
 
     print_audit(audits, execute)
-    for a in audits:
-        destroy_versions(client, a.destroy, execute)
     if execute:
-        total = sum(len(a.destroy) for a in audits)
+        total = 0
+        for a in audits:
+            total += destroy_versions(client, a.destroy, execute=True)
         print(f"\nDestroyed {total} secret version(s).")
     return 0
 
