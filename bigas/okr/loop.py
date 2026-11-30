@@ -51,7 +51,7 @@ Key Result title into a ticket. Do not create analytics-wiring tickets
 Rules:
 - Key Results are measurable from→to improvements grounded in evidence.
 - Title shape: Increase <parameter> from <baseline> to <target> (or Decrease).
-- Set source to ga4|stripe|ads|github|jira|manual when you know where the number is.
+- Set source to ga4|stripe|store|accounted|ads|github|jira|manual when you know where the number is.
 - Tasks are concrete actions that would move a KR (or an Epic), scoped to one
   person or AI agent. Prefer fewer, sharper tickets (1–3 per KR, at most 10).
 - ai_doable=true when an AI agent can do the first pass: landing page, site copy,
@@ -87,7 +87,9 @@ _KR_TITLE_RE = re.compile(
     r"^(Increase|Decrease|Öka|Minska)\s+.+\s+(from|från)\s+.+\s+(to|till)\s+.+$",
     re.I,
 )
-_KNOWN_SOURCES = frozenset({"ga4", "stripe", "ads", "github", "jira", "manual", "unknown"})
+_KNOWN_SOURCES = frozenset(
+    {"ga4", "stripe", "store", "accounted", "ads", "github", "jira", "manual", "unknown"}
+)
 
 
 def _normalize_kr_title(title: str) -> str:
@@ -119,7 +121,7 @@ KR_ITEM_SCHEMA = {
         "current": {"type": "number"},
         "source": {
             "type": "string",
-            "description": "ga4|stripe|ads|github|jira|manual|unknown. Use ga4 when the number is in the GA4 evidence.",
+            "description": "ga4|stripe|store|accounted|ads|github|jira|manual|unknown. Use ga4/stripe/store/accounted when the number is in the evidence pack.",
         },
         "measurable": {"type": "boolean"},
         "measurement_gap": {"type": "string"},
@@ -423,6 +425,10 @@ def _infer_kr_source(kr: Dict[str, Any], snapshot: GoalSnapshot) -> str:
             return "ga4"
         if "stripe" in key:
             return "stripe"
+        if "store" in key:
+            return "store"
+        if "accounted" in key or "revenue" in key:
+            return "accounted"
         if "ad" in key:
             return "ads"
         if "git" in key:

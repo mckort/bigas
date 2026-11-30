@@ -304,7 +304,11 @@ def apply_current_updates(
             continue
         try:
             kr["current"] = float(raw["current"])
-            kr["updated_at"] = now
+            ts = str(raw.get("updated_at") or "").strip() or now
+            kr["updated_at"] = ts
+            src = str(raw.get("source") or "").strip().lower()
+            if src:
+                kr["source"] = src
         except (TypeError, ValueError):
             continue
     return key_results
@@ -371,8 +375,136 @@ def heuristic_ga4_currents(
                         current = float(count)
                         break
         if current is not None:
-            updates.append({"id": kr_id, "current": current})
+            updates.append({"id": kr_id, "current": current, "source": "ga4"})
     return updates
+
+
+def _parse_revenue_block(revenue_block: Any) -> Dict[str, Any]:
+    if isinstance(revenue_block, dict):
+        return revenue_block
+    if isinstance(revenue_block, str) and revenue_block.strip():
+        try:
+            import json
+
+            parsed = json.loads(revenue_block)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
+def heuristic_revenue_currents(
+    key_results: Sequence[Dict[str, Any]],
+    revenue_block: Any,
+) -> List[Dict[str, Any]]:
+    """Best-effort currents from store, Stripe, and Accounted evidence."""
+    block = _parse_revenue_block(revenue_block)
+    if not block:
+        return []
+    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+    def _ok(name: str) -> Optional[Dict[str, Any]]:
+        item = block.get(name)
+        if not isinstance(item, dict) or item.get("status") != "ok":
+            return None
+        data = item.get("data")
+        return data if isinstance(data, dict) else None
+
+    store = _ok("store")
+    stripe = _ok("stripe")
+    accounted = _ok("accounted")
+
+    updates: List[Dict[str, Any]] = []
+    for kr in key_results:
+        if not kr.get("measurable"):
+            continue
+        kr_id = str(kr.get("id") or "").strip()
+        if not kr_id:
+            continue
+        source = str(kr.get("source") or "").lower()
+        blob = f"{kr.get('metric') or ''} {kr.get('title') or ''} {kr.get('unit') or ''}".lower()
+        current: Optional[float] = None
+        applied_source = source
+
+        def _from_store() -> Optional[float]:
+            if not store:
+                return None
+            if "paying customer" in blob or "paying customers" in blob or (
+                "customer" in blob and "paying" in blob
+            ):
+                return float(store.get("paying_customers") or 0)
+            if "order" in blob and "customer" not in blob:
+                return float(store.get("paid_orders") or 0)
+            return None
+
+        def _from_stripe() -> Optional[float]:
+            if not stripe:
+                return None
+            if "mrr" in blob or "recurring" in blob:
+                return float(stripe.get("mrr") or 0)
+            if "customer" in blob or "paying" in blob:
+                return float(stripe.get("customer_count") or 0)
+            if "revenue" in blob or "payment" in blob or blob.strip().endswith("sek"):
+                return float(stripe.get("mtd_payments") or 0)
+            return None
+
+        def _from_accounted() -> Optional[float]:
+            if not accounted:
+                return None
+            if "revenue" in blob or "omsätt" in blob or "omsatt" in blob:
+                return float(accounted.get("mtd_revenue") or 0)
+            return None
+
+        if source == "store":
+            current = _from_store()
+            applied_source = "store"
+        elif source == "stripe":
+            current = _from_stripe()
+            applied_source = "stripe"
+        elif source == "accounted":
+            current = _from_accounted()
+            applied_source = "accounted"
+        else:
+            for name, fn in (
+                ("store", _from_store),
+                ("stripe", _from_stripe),
+                ("accounted", _from_accounted),
+            ):
+                value = fn()
+                if value is not None:
+                    current = value
+                    applied_source = name
+                    break
+
+        if current is not None:
+            updates.append(
+                {
+                    "id": kr_id,
+                    "current": current,
+                    "source": applied_source,
+                    "updated_at": now,
+                }
+            )
+    return updates
+
+
+def heuristic_okr_currents(
+    key_results: Sequence[Dict[str, Any]],
+    evidence: Dict[str, str],
+) -> List[Dict[str, Any]]:
+    """Merge GA4 and revenue heuristic updates (revenue wins on duplicate KR ids)."""
+    ga4 = heuristic_ga4_currents(key_results, evidence.get("ga4") or "")
+    revenue = heuristic_revenue_currents(
+        key_results,
+        evidence.get("revenue_json") or evidence.get("revenue_struct") or "",
+    )
+    merged: Dict[str, Dict[str, Any]] = {item["id"]: item for item in ga4 if item.get("id")}
+    for item in revenue:
+        kr_id = str(item.get("id") or "")
+        if kr_id:
+            merged[kr_id] = item
+    return list(merged.values())
 
 
 def format_next_step_line(*, objective_key: str, step: Dict[str, Any]) -> str:
@@ -547,7 +679,7 @@ def run_okr_plan(
     try:
         if evidence is None:
             pack = gather_okr_evidence(ticket)
-        heuristic_updates = heuristic_ga4_currents(krs, pack.get("ga4") or "")
+        heuristic_updates = heuristic_okr_currents(krs, pack)
 
         from bigas.llm.factory import get_llm_client
         from bigas.okr.loop import llm_supports_tools, run_goal_loop, snapshot_from_okr
@@ -646,7 +778,7 @@ def run_okr_plan(
     except Exception as exc:
         logger.warning("OKR plan LLM failed: %s", exc, exc_info=True)
         if not heuristic_updates:
-            heuristic_updates = heuristic_ga4_currents(krs, pack.get("ga4") or "")
+            heuristic_updates = heuristic_okr_currents(krs, pack)
         briefing_fallback = (
             f"Could not finish OKR planning for {(pack.get('brand') or 'this brand')}. "
             "No KR-clone or wiring tickets were created. Re-drag to Design and plan after sources work."

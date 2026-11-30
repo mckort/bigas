@@ -338,6 +338,12 @@ def fetch_repo_snapshot(project_key: str, *, hints: Optional[List[str]] = None) 
 
 def gather_okr_evidence(ticket: Dict[str, Any]) -> Dict[str, str]:
     """Best-effort evidence pack. Never raises — missing sources become explicit notes."""
+    from bigas.okr.revenue import (
+        format_revenue_evidence,
+        gather_revenue_evidence,
+        revenue_evidence_json,
+    )
+
     project_key = resolve_project_key(ticket)
     brand = brand_name(project_key) if project_key else "Unknown brand"
     urls = site_urls_for_project(project_key)
@@ -361,6 +367,9 @@ def gather_okr_evidence(ticket: Dict[str, Any]) -> Dict[str, str]:
     except Exception as exc:
         web = f"(Web search unavailable: {exc})"
 
+    revenue_block = gather_revenue_evidence(project_key=project_key)
+    revenue_text = format_revenue_evidence(revenue_block)
+
     return {
         "project_key": project_key or "(none)",
         "brand": brand,
@@ -374,6 +383,8 @@ def gather_okr_evidence(ticket: Dict[str, Any]) -> Dict[str, str]:
         "title": title,
         "brief": brief or "(empty)",
         "ga4": ga4,
+        "revenue": revenue_text,
+        "revenue_json": revenue_evidence_json(revenue_block),
         "website": site,
         "web_snippets": web,
         "repo_context": fetch_repo_snapshot(project_key, hints=hints),
@@ -400,6 +411,9 @@ Brief:
 
 ## Google Analytics
 {evidence.get('ga4')}
+
+## Revenue (store, Stripe, Accounted)
+{evidence.get('revenue')}
 
 ## Website
 {evidence.get('website')}
