@@ -1057,12 +1057,17 @@ Requires `GOOGLE_ADS_DEVELOPER_TOKEN` plus ADC (Cloud Run SA or local ADC). Gran
 
 ## Automating reports with Cloud Scheduler
 
-Set up scheduled jobs in [Google Cloud Scheduler](https://console.cloud.google.com/cloudscheduler):
+Set up scheduled jobs in [Google Cloud Scheduler](https://console.cloud.google.com/cloudscheduler).
+
+**Goals and OKRs** (canonical schedules, bodies, and the setup script): [docs/scheduler.md](docs/scheduler.md).
 
 | Job | Cron | URL |
 |---|---|---|
 | Weekly analytics | `0 9 * * 1` | `.../weekly_analytics_report` |
-| Monday OKR pulse | `0 9 * * 1` | `.../weekly_okr_pulse` |
+| Monday OKR pulse (counts only) | `0 9 * * 1` | `.../weekly_okr_pulse` |
+| Monday OKR plan (card cap) | `15 9 * * 1` | `.../weekly_okr_plan` |
+| Monthly OKR impact review | `0 9 1 * *` | `.../monthly_okr_impact_review` |
+| Monthly OKR research | `15 9 1 * *` | `.../monthly_okr_research` |
 | Page analysis | `0 10 * * 2` | `.../analyze_underperforming_pages` |
 | LinkedIn portfolio | `0 9 * * 1` | `.../run_linkedin_portfolio_report` |
 | Weekly X post draft | `0 9 * * 1` | `.../generate_weekly_x_post` |
@@ -1074,7 +1079,7 @@ Set up scheduled jobs in [Google Cloud Scheduler](https://console.cloud.google.c
 | Email ingest (COS inbox) | `0 5 * * *` | `.../api/v1/providers/email/sync` |
 | Proactive goal evaluation | `0 23 * * 0` | `.../api/agents/evaluate-goals` |
 | AI model evaluation (VFA pack) | `0 16 1 * *` (1st of month, Europe/Stockholm) | `.../tasks/eval/vfa-living-analysis` |
-| AI model evaluation (OKR loop) | `0 7 * * 1` | `.../tasks/eval/okr-goal-loop` |
+| AI model evaluation (OKR loop) | `0 16 1 * *` (monthly, Europe/Stockholm) | `.../tasks/eval/okr-goal-loop` |
 
 All jobs use **HTTP POST** to your Cloud Run service URL. Since Cloud Run scales to zero between runs, a scheduled job is also a scheduled cold-start — expect the first request after idle time to take a few seconds longer.
 
@@ -1155,27 +1160,22 @@ Returns **200 OK** with the full evaluation result. Runs synchronously so Cloud 
 
 Cloud Scheduler must send `X-Bigas-Access-Key` or `Authorization: Bearer` with a configured `BIGAS_ACCESS_KEY`. Existing jobs that still send `Authorization: Bearer <CRON_SECRET>` continue to work when `CRON_SECRET` is set.
 
-### Monday OKR pulse (Cloud Scheduler)
+### Objectives / OKR schedulers (Cloud Scheduler)
 
-`weekly_okr_pulse` is the scoreboard that cannot flatter: KR health, expected vs actual pace, stale currents, Done tickets in the last N days (linked vs unlinked, with sample size), and cards waiting in `(manual)` columns. The In Progress loop appends reasoned next steps (and any new To Do keys) under the counts. An optional LLM comment (`include_comment: true`) can be appended *under* the counts and is forbidden from replacing them. A week with zero Done is reported as sample size 0, not as a clean week.
-
-Posts to the **Chief of Staff** chat thread (and `DISCORD_WEBHOOK_URL_CHIEF`, falling back to product). Same access key as other `/mcp/tools/*` scheduler jobs.
-
-Optional env: `BIGAS_OKR_STALE_DAYS` (default 7), `BIGAS_OKR_PULSE_MODEL`.
+Use two weekly jobs plus two monthly jobs. Full table: [docs/scheduler.md](docs/scheduler.md). Idempotent provisioner:
 
 ```bash
-gcloud scheduler jobs create http bigas-monday-okr-pulse \
-  --location=europe-west1 \
-  --schedule="0 9 * * 1" \
-  --time-zone="Europe/Stockholm" \
-  --uri="https://YOUR-SERVICE-URL.a.run.app/mcp/tools/weekly_okr_pulse" \
-  --http-method=POST \
-  --headers="Content-Type=application/json,X-Bigas-Access-Key=YOUR_ACCESS_KEY" \
-  --message-body='{"days": 7}' \
-  --attempt-deadline=300s
+BIGAS_SERVICE_URL=https://YOUR-SERVICE-URL.a.run.app \
+BIGAS_ACCESS_KEY=YOUR_ACCESS_KEY \
+./scripts/setup_okr_schedulers.sh --apply
 ```
 
-`0 9 * * 1` = Monday 09:00 Europe/Stockholm.
+- **`weekly_okr_pulse`** — mechanical scoreboard only; set `"propose_work": false` so Monday does not open cards (09:00 Europe/Stockholm).
+- **`weekly_okr_plan`** — in-progress loop with `card_cap` (default 3, `BIGAS_OKR_WEEKLY_CARD_CAP`); optional `project_keys` such as `GPWW`.
+- **`monthly_okr_impact_review`** — refresh KR currents; no new cards (1st of month).
+- **`monthly_okr_research`** — re-run research for Objectives still in **Research and describe (AI)** (1st of month).
+
+Epic **evaluate-goals** stays weekly on Sunday; it is not OKR automation.
 
 ### Pass or Fund → VFA case blog (Cloud Scheduler)
 

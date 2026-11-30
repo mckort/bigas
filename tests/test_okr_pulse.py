@@ -225,7 +225,7 @@ def test_weekly_okr_pulse_appends_opened_work(client, monkeypatch):
     monkeypatch.setattr("bigas.okr.pulse.comment_on_okr_pulse", lambda numbers: None)
     monkeypatch.setattr(
         "bigas.okr.engine.pulse_in_progress_objectives",
-        lambda user_id: [
+        lambda user_id, **kwargs: [
             {
                 "ok": True,
                 "issue_key": "GPWW-17",

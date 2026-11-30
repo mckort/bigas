@@ -74,6 +74,9 @@ TOOL_TIERS: Dict[str, str] = {
     "run_qa": PROPOSE,
     "update_ticket": PROPOSE,
     "weekly_okr_pulse": PROPOSE,
+    "weekly_okr_plan": PROPOSE,
+    "monthly_okr_impact_review": PROPOSE,
+    "monthly_okr_research": PROPOSE,
     # Act: real changes, approval first.
     "cherry_pick_hotfix": ACT,
     "create_release_notes": ACT,  # can create a GitHub release and mark a version released
