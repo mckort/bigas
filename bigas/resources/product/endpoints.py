@@ -1217,8 +1217,8 @@ def get_manifest():
             {
                 "name": "monthly_okr_impact_review",
                 "description": (
-                    "Monthly OKR impact review: refresh KR currents on in-progress "
-                    "Objectives without opening new cards."
+                    "Monthly OKR impact review: compare GA4 before/after Done cards "
+                    "and record keep/kill/unclear verdicts plus learnings."
                 ),
                 "path": "/mcp/tools/monthly_okr_impact_review",
                 "method": "POST",
