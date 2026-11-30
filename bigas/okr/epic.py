@@ -174,12 +174,11 @@ def _epic_timeframe_days(evidence: Optional[Dict[str, str]]) -> int:
 
 
 def _open_issue_titles(open_issues: Sequence[Dict[str, str]]) -> set[str]:
-    titles: set[str] = set()
-    for item in open_issues:
-        summary = (item.get("summary") or "").strip()
-        if summary:
-            titles.add(summary)
-    return titles
+    return {
+        (item.get("summary") or "").strip()
+        for item in open_issues
+        if (item.get("summary") or "").strip()
+    }
 
 
 def fetch_merged_pull_requests(
@@ -321,7 +320,6 @@ def _create_tasks_from_proposals(
             )
             created.append({**result, "summary": summary})
             seen_titles.add(summary)
-            open_issues = list(open_issues) + [{"summary": summary, "key": result.get("key", ""), "status": "To Do"}]
         except CreateJiraIssueError as e:
             logger.warning("Failed to create Jira task %r: %s", summary, e)
     return created
