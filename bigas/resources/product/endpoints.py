@@ -454,7 +454,7 @@ def weekly_okr_plan():
 
 @product_bp.route("/monthly_okr_impact_review", methods=["POST"])
 def monthly_okr_impact_review():
-    """Monthly KR impact review: refresh currents and briefings; no new board cards."""
+    """Monthly OKR impact review: verdicts on Done cards after the observation window."""
     from bigas.okr.pulse import publish_weekly_okr_pulse
     from bigas.okr.scheduled import (
         _resolve_user_id,
@@ -468,28 +468,30 @@ def monthly_okr_impact_review():
     user_id = _resolve_user_id(data)
     post_to_discord = True if data.get("post_to_discord") is None else bool(data.get("post_to_discord"))
     post_to_chat = True if data.get("post_to_chat") is None else bool(data.get("post_to_chat"))
+    days_after_done = data.get("days_after_done")
+    force = bool(data.get("force"))
+    card_id = (data.get("card_id") or "").strip() or None
 
     try:
         result = run_monthly_okr_impact_review_batch(
             user_id=user_id,
             project_keys=project_keys,
+            days_after_done=int(days_after_done) if days_after_done is not None else None,
+            force=force,
+            card_id=card_id,
         )
         if result.get("error"):
             return jsonify(result), 400
         lines = [
-            "**Monthly OKR impact review** (no new cards)",
-            f"Objectives reviewed: {result.get('objectives_reviewed', 0)}",
+            "**Monthly OKR impact review**",
+            f"Cards reviewed: {result.get('reviewed_count', 0)}",
         ]
-        for item in result.get("results") or []:
-            key = item.get("issue_key") or ""
-            if not item.get("ok", True) or item.get("error"):
-                lines.append(f"- {key}: failed ({item.get('error')})")
-                continue
-            briefing = (item.get("briefing") or "").strip()
-            if briefing:
-                lines.append(f"- {key}: {briefing.split(chr(10), 1)[0][:200]}")
-            elif key:
-                lines.append(f"- {key}: refreshed KR currents")
+        for item in result.get("verdicts") or []:
+            key = item.get("card_key") or ""
+            verdict = item.get("verdict") or "unclear"
+            reason = (item.get("reason") or "").strip()
+            if key:
+                lines.append(f"- {key}: **{verdict}** — {reason[:160]}")
         message = "\n".join(lines)
         result["message"] = message
         if post_to_discord or post_to_chat:
@@ -1215,8 +1217,8 @@ def get_manifest():
             {
                 "name": "monthly_okr_impact_review",
                 "description": (
-                    "Monthly OKR impact review: refresh KR currents on in-progress "
-                    "Objectives without opening new cards."
+                    "Monthly OKR impact review: compare GA4 before/after Done cards "
+                    "and record keep/kill/unclear verdicts plus learnings."
                 ),
                 "path": "/mcp/tools/monthly_okr_impact_review",
                 "method": "POST",

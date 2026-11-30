@@ -241,6 +241,8 @@ def create_app():
             or path.startswith("/board/")
             or path == "/objectives"
             or path.startswith("/objectives/")
+            or path == "/learnings"
+            or path.startswith("/learnings/")
             or path == "/cockpit"
             or path.startswith("/cockpit/")
             or path == "/chat"
@@ -258,6 +260,7 @@ def create_app():
             or path.startswith("/api/tickets/")
             or path == "/api/objectives"
             or path.startswith("/api/objectives/")
+            or path.startswith("/api/okr/")
             or path == "/api/projects"
             or path.startswith("/api/projects/")
             or path.startswith("/api/agents")

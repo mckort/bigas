@@ -372,6 +372,10 @@ def gather_okr_evidence(ticket: Dict[str, Any]) -> Dict[str, str]:
     revenue_text = format_revenue_evidence(revenue_block)
     source_lines = revenue_source_lines(revenue_block)
 
+    from bigas.okr.learning_log import format_learning_log_evidence, normalize_learning_log
+
+    learning_text = format_learning_log_evidence(normalize_learning_log(ticket.get("okr_learning_log")))
+
     return {
         "project_key": project_key or "(none)",
         "brand": brand,
@@ -394,6 +398,7 @@ def gather_okr_evidence(ticket: Dict[str, Any]) -> Dict[str, str]:
         "web_snippets": web,
         "repo_context": fetch_repo_snapshot(project_key, hints=hints),
         "board_tickets": fetch_board_snapshot(ticket),
+        "learning_log": learning_text,
     }
 
 
@@ -431,4 +436,7 @@ Brief:
 
 ## Other tickets on this board
 {evidence.get('board_tickets')}
+
+## Impact learnings
+{evidence.get('learning_log')}
 """

@@ -628,6 +628,8 @@ This is the flow that makes Bigas a **goal-oriented engine**: you name what winn
 
 Humans decide. Agents execute the work you put in front of them. The Objective is the shared scoreboard.
 
+6. When a KR-linked task reaches **Done**, set `okr_metric` (or link `parent_kr_id` so the KR metric is used) and optional `predicted_effect`. After `BIGAS_OKR_IMPACT_REVIEW_DAYS` (default 21), the monthly job or `POST /api/okr/impact-review/run` compares GA4 before/after the done date and posts **keep/kill/unclear** on the card. Learnings persist on the Objective and on **`/learnings`** (cross-project); research and plan read them first. Missing metrics → **unclear**, never invented.
+
 ---
 
 ## Walkthrough: from Jira card to merged PR
@@ -1172,7 +1174,7 @@ BIGAS_ACCESS_KEY=YOUR_ACCESS_KEY \
 
 - **`weekly_okr_pulse`** — mechanical scoreboard only; set `"propose_work": false` so Monday does not open cards (09:00 Europe/Stockholm).
 - **`weekly_okr_plan`** — in-progress loop with `card_cap` (default 3, `BIGAS_OKR_WEEKLY_CARD_CAP`); optional `project_keys` such as `GPWW`. Each Objective also enforces `BIGAS_OKR_MAX_OPEN_CARDS` (default 5) on linked open work; stale open cards get advisory comments after `BIGAS_OKR_STALE_CARD_DAYS` (default 21) and appear in the Monday pulse.
-- **`monthly_okr_impact_review`** — refresh KR currents; no new cards (1st of month).
+- **`monthly_okr_impact_review`** — verdict **keep/kill/unclear** on Done OKR cards after `BIGAS_OKR_IMPACT_REVIEW_DAYS` (default 21); writes learnings to the Objective and `/learnings`. On demand: `POST /api/okr/impact-review/run` with optional `card_id`, `force`, `days_after_done`.
 - **`monthly_okr_research`** — re-run research for Objectives still in **Research and describe (AI)** (1st of month).
 
 Epic **evaluate-goals** stays weekly on Sunday; it is not OKR automation.

@@ -7,11 +7,7 @@ import os
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from bigas.chat.activity import resolve_chat_target_user_id
-from bigas.okr.engine import (
-    _phase_for_status,
-    pulse_in_progress_objectives,
-    run_okr_in_progress,
-)
+from bigas.okr.engine import _phase_for_status, pulse_in_progress_objectives
 from bigas.okr.model import is_objective, normalize_key_results
 from bigas.okr.research import run_okr_research
 from bigas.resources.product.jira_automation.description import upsert_research_section
@@ -102,42 +98,20 @@ def run_monthly_okr_impact_review_batch(
     *,
     user_id: str,
     project_keys: Optional[Sequence[str]] = None,
+    days_after_done: Optional[int] = None,
+    force: bool = False,
+    card_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Refresh KR currents and briefings for in-progress Objectives; no new cards."""
-    if not user_id:
-        return {"ok": False, "error": "user_id could not be resolved"}
-    store = get_ticket_store()
-    results: List[Dict[str, Any]] = []
-    for ticket in store.list_tickets_for_user(user_id):
-        if not is_objective(ticket):
-            continue
-        if not _matches_project(ticket, project_keys):
-            continue
-        if _phase_for_status(ticket.get("status") or "") != "in_progress":
-            continue
-        try:
-            results.append(
-                run_okr_in_progress(ticket, create_tasks=False, card_cap=0)
-            )
-        except Exception:
-            logger.exception("Monthly OKR impact review failed for %s", ticket.get("key"))
-            results.append(
-                {
-                    "ok": False,
-                    "issue_key": ticket.get("key") or "",
-                    "tasks_created": [],
-                    "error": "impact review failed",
-                }
-            )
-    return {
-        "ok": True,
-        "cadence": "monthly",
-        "handler": "okr_impact_review",
-        "user_id": user_id,
-        "project_keys": list(project_keys) if project_keys else None,
-        "objectives_reviewed": len(results),
-        "results": results,
-    }
+    """Evaluate Done OKR cards after the observation window; post verdicts and learnings."""
+    from bigas.okr.impact_review import run_impact_review_batch
+
+    return run_impact_review_batch(
+        user_id=user_id,
+        project_keys=project_keys,
+        days_after_done=days_after_done,
+        force=force,
+        card_id=card_id,
+    )
 
 
 def run_monthly_okr_research_batch(
