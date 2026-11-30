@@ -905,6 +905,7 @@ def build_cockpit(
     deploy_freshness: Optional[Dict[str, Dict[str, Any]]] = None,
     tickets_loaded: bool = True,
     staging_live_by_key: Optional[Dict[str, bool]] = None,
+    goals: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Assemble the cockpit payload from already-loaded data (pure function).
 
@@ -968,6 +969,7 @@ def build_cockpit(
         "ship": ship,
         "ship_steps": list(SHIP_STEPS),
         "week": week,
+        "goals": goals,
         "counts": {
             "needs": needs_count,
             "working": len(working),
@@ -1198,6 +1200,17 @@ def load_cockpit(
         finally:
             ticket_pool.shutdown(wait=False)
 
+    goals: Optional[List[Dict[str, Any]]] = None
+    try:
+        from bigas.features import feature_enabled
+        from bigas.okr.strip import build_goals_strip
+        from bigas.tickets.store import get_ticket_store
+
+        if feature_enabled("objectives"):
+            goals = build_goals_strip(get_ticket_store(), user_id=user_id)
+    except Exception:
+        logger.warning("Cockpit could not load goals strip", exc_info=True)
+
     return build_cockpit(
         boards=boards,
         tickets_by_board=tickets_by_board,
@@ -1209,6 +1222,7 @@ def load_cockpit(
         deploy_freshness=freshness,
         tickets_loaded=include_tickets,
         staging_live_by_key=staging_live,
+        goals=goals,
     )
 
 

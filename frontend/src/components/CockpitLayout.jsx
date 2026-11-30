@@ -31,6 +31,7 @@ import { linkify } from '../lib/linkify'
 import { SettingsButton } from './AgentSettings'
 import ThemeToggle from './ThemeToggle'
 import OutsideAgents, { GatewayApprovals, useGateway } from './OutsideAgents'
+import GoalsStrip from './cockpit/GoalsStrip'
 
 const POLL_MS = 15000
 // One blip while a deploy is running should not abandon tracking. After this
@@ -2536,6 +2537,9 @@ export default function CockpitLayout({ user, onSwitchView, onOpenSettings, onOp
         )}
 
         <div className="grid gap-4">
+          {featureEnabled('objectives') && data?.goals?.length > 0 && (
+            <GoalsStrip goals={data.goals} onSwitchView={onSwitchView} />
+          )}
           <Section
             id="week"
             title="This week"
