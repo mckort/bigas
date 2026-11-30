@@ -234,6 +234,12 @@ def _apply_ticket_field_updates(
         "agent_url",
         "agent_id",
         "review",
+        "impact_score",
+        "okr_impact_score",
+        "predicted_effect",
+        "okr_predicted_effect",
+        "verdict",
+        "okr_verdict",
     }
     for key, value in fields.items():
         if key not in allowed:
@@ -303,6 +309,15 @@ def _apply_ticket_field_updates(
             from bigas.tickets.review import normalize_review
 
             updates["review"] = normalize_review(value)
+        elif key in {"impact_score", "okr_impact_score"}:
+            try:
+                updates[key] = float(value)
+            except (TypeError, ValueError):
+                continue
+        elif key in {"predicted_effect", "okr_predicted_effect"}:
+            updates[key] = str(value or "").strip()
+        elif key in {"verdict", "okr_verdict"}:
+            updates[key] = str(value or "").strip().lower()
         elif key == "issue_type":
             itype = normalize_issue_type(value)
             if itype in _GOAL_ISSUE_TYPES:

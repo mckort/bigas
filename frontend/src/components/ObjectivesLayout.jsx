@@ -3,36 +3,13 @@ import { createTicket, deleteTicket, fetchObjectives, fetchTicket, updateTicket 
 import { SettingsButton } from './AgentSettings'
 import ThemeToggle from './ThemeToggle'
 import { healthLabel, percentLabel } from '../lib/okr'
+import ProgressTrack from './okr/ProgressTrack'
 
 function healthClass(health) {
   if (health === 'on_track') return 'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800'
   if (health === 'at_risk') return 'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800'
   if (health === 'off_track') return 'bg-red-50 text-red-800 border-red-200 dark:bg-red-950/40 dark:text-red-200 dark:border-red-800'
   return 'bg-surface text-muted border-border'
-}
-
-function ProgressTrack({ value, expected, label }) {
-  const pct = Math.max(0, Math.min(100, Math.round((value || 0) * 100)))
-  const exp = Math.max(0, Math.min(100, Math.round((expected || 0) * 100)))
-  return (
-    <div>
-      <div className="flex justify-between text-[11px] text-muted mb-1">
-        <span>{label}</span>
-        <span>
-          {percentLabel(value)}
-          {expected != null ? ` · expected ${percentLabel(expected)}` : ''}
-        </span>
-      </div>
-      <div className="progress-track">
-        <div className="progress-fill" style={{ width: `${pct}%` }} />
-        <div
-          className="absolute top-0 bottom-0 w-px bg-black/50"
-          style={{ left: `${exp}%` }}
-          title="Expected pace"
-        />
-      </div>
-    </div>
-  )
 }
 
 function StatusCard({ label, value, tone = 'default' }) {
@@ -293,7 +270,10 @@ function KeyResultPanel({ objective, kr, user, onClose, onReload, onShowOnBoard 
 
 function ObjectiveCard({ objective, onOpenKr, onOpenBoard, onDiscuss, onDelete }) {
   return (
-    <article className="card overflow-hidden flex flex-col h-full min-w-[18rem] transition-all duration-150 hover:shadow-card">
+    <article
+      id={`objective-${objective.key}`}
+      className="card overflow-hidden flex flex-col h-full min-w-[18rem] transition-all duration-150 hover:shadow-card"
+    >
       <div className="p-4 sm:p-5 flex-1">
         <div className="flex flex-wrap items-center gap-2 mb-2">
           <span className="text-[11px] font-mono text-muted">{objective.key}</span>
@@ -406,6 +386,15 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
       .catch((err) => setError(err.message || 'Could not load objectives'))
       .finally(() => setLoading(false))
   }, [])
+
+  useEffect(() => {
+    if (!data?.objectives?.length) return
+    const params = new URLSearchParams(window.location.search)
+    const wanted = params.get('objective') || params.get('id')
+    if (!wanted) return
+    const el = document.getElementById(`objective-${wanted}`)
+    el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }, [data])
 
   const openBoard = (objective, kr) => {
     const params = new URLSearchParams()
