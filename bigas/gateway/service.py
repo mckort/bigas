@@ -25,7 +25,7 @@ from bigas.gateway.tiers import TIER_LABELS, tool_tier
 logger = logging.getLogger(__name__)
 
 TOKEN_PREFIX = "bga_"
-CACHE_SECONDS = 10
+CACHE_SECONDS = 90
 APPROVAL_TTL_SECONDS = 24 * 3600
 SHORT_APPROVAL_TTL_SECONDS = 2 * 3600
 SHORT_TTL_TOOLS = {"trigger_deployment", "cherry_pick_hotfix"}
@@ -118,7 +118,15 @@ def _cached(key: str, load: Callable[[], Any]) -> Any:
     with _cache_lock:
         hit = _cache.get(key)
         if hit and now - hit[0] < CACHE_SECONDS:
+            logger.debug(
+                "firestore_cache hit namespace=gateway_service key=%s cfo-saving-id=optimize-firestore-reads",
+                key,
+            )
             return hit[1]
+    logger.debug(
+        "firestore_cache miss namespace=gateway_service key=%s cfo-saving-id=optimize-firestore-reads",
+        key,
+    )
     value = load()
     with _cache_lock:
         _cache[key] = (now, value)

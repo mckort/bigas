@@ -35,4 +35,7 @@ firebase-admin>=6.5.0
 google-cloud-firestore>=2.16.0
 
 # Board SMTP credential encryption (Fernet)
-cryptography>=42.0.0 
+cryptography>=42.0.0
+
+# Firestore read TTL cache (cfo-saving-id: optimize-firestore-reads)
+cachetools>=5.3.0 

@@ -11,6 +11,7 @@ from bigas.okr.model import normalize_key_results, promote_objective_type
 from bigas.portfolio import ISSUE_KEY_RE as _ISSUE_KEY_RE
 from bigas.portfolio import issue_number_from_key, project_key_from_issue_key
 from bigas.tickets.constants import ISSUE_TYPES, columns_for_board, is_valid_status, normalize_issue_type
+from bigas import firestore_cache as fc
 from bigas.tickets.labels import has_marketing, normalize_labels, resolve_ticket_labels
 
 
@@ -939,6 +940,27 @@ class FirestoreTicketStore:
         self._counters = self._db.collection("ticket_counters")
         self._key_locks = self._db.collection("ticket_key_locks")
 
+    def _invalidate_board_reads(
+        self, board_id: str, *, user_id: Optional[str] = None
+    ) -> None:
+        fc.invalidate_firestore_cache("ticket_board", board_id)
+        fc.invalidate_firestore_prefix("ticket_list", f"{board_id}:")
+        if user_id:
+            fc.invalidate_firestore_cache("ticket_boards_list", user_id)
+
+    def _invalidate_ticket_reads(
+        self,
+        ticket_id: str,
+        *,
+        key: Optional[str] = None,
+        board_id: Optional[str] = None,
+    ) -> None:
+        fc.invalidate_firestore_cache("ticket_doc", ticket_id)
+        if key:
+            fc.invalidate_firestore_cache("ticket_by_key", key.strip().upper())
+        if board_id:
+            fc.invalidate_firestore_prefix("ticket_list", f"{board_id}:")
+
     def _allocate_key(self, board: Dict[str, Any], requested: Optional[str] = None) -> str:
         from google.cloud import firestore
 
@@ -1016,11 +1038,27 @@ class FirestoreTicketStore:
         return _allocate(transaction)
 
     def list_boards(self, user_id: str) -> List[Dict[str, Any]]:
-        docs = self._boards.where("user_id", "==", user_id).stream()
-        boards = [doc.to_dict() for doc in docs if doc.exists]
-        return sorted(boards, key=lambda b: (b.get("project_key") or "ZZZ", b.get("name", "")))
+        def _load() -> List[Dict[str, Any]]:
+            docs = self._boards.where("user_id", "==", user_id).stream()
+            boards = [doc.to_dict() for doc in docs if doc.exists]
+            return sorted(boards, key=lambda b: (b.get("project_key") or "ZZZ", b.get("name", "")))
+
+        return fc.cached_firestore_read(
+            "ticket_boards_list",
+            user_id,
+            _load,
+            ttl=fc.TTL_TICKET_BOARDS_LIST,
+        )
 
     def get_board(self, board_id: str) -> Optional[Dict[str, Any]]:
+        return fc.cached_firestore_read(
+            "ticket_board",
+            board_id,
+            lambda: self._load_board(board_id),
+            ttl=fc.TTL_TICKET_BOARD,
+        )
+
+    def _load_board(self, board_id: str) -> Optional[Dict[str, Any]]:
         snap = self._boards.document(board_id).get()
         return snap.to_dict() if snap.exists else None
 
@@ -1046,15 +1084,18 @@ class FirestoreTicketStore:
             "updated_at": now,
         }
         self._boards.document(board_id).set(board)
+        self._invalidate_board_reads(board_id, user_id=user_id)
         return board
 
     def delete_board(self, board_id: str, *, user_id: str) -> bool:
-        board = self.get_board(board_id)
+        board = self._load_board(board_id)
         if not board or board.get("user_id") != user_id:
             return False
         for doc in self._tickets.where("board_id", "==", board_id).stream():
             doc.reference.delete()
         self._boards.document(board_id).delete()
+        self._invalidate_board_reads(board_id, user_id=user_id)
+        fc.invalidate_firestore_prefix("ticket_list", f"{board_id}:")
         return True
 
     def update_board(
@@ -1077,6 +1118,7 @@ class FirestoreTicketStore:
                 board["name"] = title
         board["updated_at"] = _utcnow_iso()
         ref.set(board)
+        self._invalidate_board_reads(board_id, user_id=user_id)
         return board
 
     def ensure_default_boards(self, user_id: str) -> List[Dict[str, Any]]:
@@ -1135,23 +1177,33 @@ class FirestoreTicketStore:
             return []
         if user_id and board.get("user_id") != user_id:
             return []
-        if updated_since:
-            # board_id + updated_at is a composite index. An idle board matches
-            # no documents (one minimum read) instead of every recent ticket.
-            # The range is on updated_at, so Firestore requires that field as
-            # the first order_by. This query cannot stream pages ordered by
-            # created_at. The result is the change set since the cursor, not
-            # the whole board; created_at order is applied in memory below.
-            docs = (
-                self._tickets.where("board_id", "==", board_id)
-                .where("updated_at", ">", updated_since)
-                .stream()
-            )
-            tickets = [doc.to_dict() for doc in docs if doc.exists]
-        else:
-            docs = self._tickets.where("board_id", "==", board_id).stream()
-            tickets = [doc.to_dict() for doc in docs if doc.exists]
-        return sorted(tickets, key=lambda t: t.get("created_at", ""))
+        cache_key = f"{board_id}:{updated_since or ''}"
+
+        def _load() -> List[Dict[str, Any]]:
+            if updated_since:
+                # board_id + updated_at is a composite index. An idle board matches
+                # no documents (one minimum read) instead of every recent ticket.
+                # The range is on updated_at, so Firestore requires that field as
+                # the first order_by. This query cannot stream pages ordered by
+                # created_at. The result is the change set since the cursor, not
+                # the whole board; created_at order is applied in memory below.
+                docs = (
+                    self._tickets.where("board_id", "==", board_id)
+                    .where("updated_at", ">", updated_since)
+                    .stream()
+                )
+                tickets = [doc.to_dict() for doc in docs if doc.exists]
+            else:
+                docs = self._tickets.where("board_id", "==", board_id).stream()
+                tickets = [doc.to_dict() for doc in docs if doc.exists]
+            return sorted(tickets, key=lambda t: t.get("created_at", ""))
+
+        return fc.cached_firestore_read(
+            "ticket_list",
+            cache_key,
+            _load,
+            ttl=fc.TTL_TICKET_LIST,
+        )
 
     def list_tickets_for_user(self, user_id: str) -> List[Dict[str, Any]]:
         board_ids = [
@@ -1169,15 +1221,34 @@ class FirestoreTicketStore:
         return sorted(tickets, key=lambda t: t.get("created_at", ""))
 
     def get_ticket(self, ticket_id: str) -> Optional[Dict[str, Any]]:
+        return fc.cached_firestore_read(
+            "ticket_doc",
+            ticket_id,
+            lambda: self._load_ticket(ticket_id),
+            ttl=fc.TTL_TICKET_DOC,
+        )
+
+    def _load_ticket(self, ticket_id: str) -> Optional[Dict[str, Any]]:
         snap = self._tickets.document(ticket_id).get()
         return snap.to_dict() if snap.exists else None
 
     def get_ticket_by_key(self, key: str) -> Optional[Dict[str, Any]]:
         display = (key or "").strip().upper()
-        docs = list(self._tickets.where("key", "==", display).limit(1).stream())
-        if not docs:
+        if not display:
             return None
-        return docs[0].to_dict()
+
+        def _load() -> Optional[Dict[str, Any]]:
+            docs = list(self._tickets.where("key", "==", display).limit(1).stream())
+            if not docs:
+                return None
+            return docs[0].to_dict()
+
+        return fc.cached_firestore_read(
+            "ticket_by_key",
+            display,
+            _load,
+            ttl=fc.TTL_TICKET_BY_KEY,
+        )
 
     def create_ticket(
         self,
@@ -1243,6 +1314,9 @@ class FirestoreTicketStore:
                 {"prefix": _board_prefix(board.get("project_key")), "key": display_key, "ticket_id": ticket_id},
                 merge=True,
             )
+        self._invalidate_ticket_reads(
+            ticket_id, key=display_key, board_id=board_id
+        )
         return ticket
 
     def update_ticket(
@@ -1268,6 +1342,12 @@ class FirestoreTicketStore:
         ref.update(updates)
         merged = dict(ticket)
         merged.update(updates)
+        board_id = ticket.get("board_id") or ""
+        self._invalidate_ticket_reads(
+            ticket_id,
+            key=ticket.get("key"),
+            board_id=board_id,
+        )
         return merged
 
     def delete_ticket(self, ticket_id: str, *, user_id: Optional[str] = None) -> bool:
@@ -1280,11 +1360,13 @@ class FirestoreTicketStore:
         if user_id and board and board.get("user_id") != user_id:
             return False
         key = (ticket.get("key") or "").strip().upper()
+        board_id = ticket.get("board_id") or ""
         batch = self._db.batch()
         batch.delete(ref)
         if key:
             batch.delete(self._key_locks.document(key))
         batch.commit()
+        self._invalidate_ticket_reads(ticket_id, key=key or None, board_id=board_id)
         return True
 
     def add_comment(
@@ -1304,7 +1386,13 @@ class FirestoreTicketStore:
         snap = ref.get()
         if not snap.exists:
             return None
+        ticket = snap.to_dict() or {}
         ref.update({"comments": ArrayUnion([comment]), "updated_at": comment["created_at"]})
+        self._invalidate_ticket_reads(
+            ticket_id,
+            key=ticket.get("key"),
+            board_id=ticket.get("board_id"),
+        )
         return comment
 
     def list_comments(self, ticket_id: str) -> List[Dict[str, Any]]:
@@ -1326,8 +1414,14 @@ class FirestoreTicketStore:
         snap = ref.get()
         if not snap.exists:
             return None
+        ticket = snap.to_dict() or {}
         now = _utcnow_iso()
         ref.update({"attachments": ArrayUnion([attachment]), "updated_at": now})
+        self._invalidate_ticket_reads(
+            ticket_id,
+            key=ticket.get("key"),
+            board_id=ticket.get("board_id"),
+        )
         return dict(attachment)
 
     def remove_attachment(
@@ -1356,6 +1450,11 @@ class FirestoreTicketStore:
                 "attachments": ArrayRemove([removed]),
                 "updated_at": _utcnow_iso(),
             }
+        )
+        self._invalidate_ticket_reads(
+            ticket_id,
+            key=ticket.get("key"),
+            board_id=ticket.get("board_id"),
         )
         return dict(removed)
 
@@ -1395,7 +1494,17 @@ class FirestoreTicketStore:
             return dict(updated_item)
 
         transaction = self._db.transaction()
-        return _update(transaction)
+        result = _update(transaction)
+        if result is not None:
+            snap = ref.get()
+            if snap.exists:
+                ticket = snap.to_dict() or {}
+                self._invalidate_ticket_reads(
+                    ticket_id,
+                    key=ticket.get("key"),
+                    board_id=ticket.get("board_id"),
+                )
+        return result
 
     def list_attachments(self, ticket_id: str) -> List[Dict[str, Any]]:
         ticket = self.get_ticket(ticket_id)
@@ -1566,7 +1675,10 @@ class FirestoreTicketStore:
             return True
 
         transaction = self._db.transaction()
-        return _begin(transaction)
+        if _begin(transaction):
+            self._invalidate_board_reads(board_id, user_id=user_id)
+            return True
+        return False
 
     def finish_jira_sync(
         self,
@@ -1597,6 +1709,7 @@ class FirestoreTicketStore:
                 "updated_at": _utcnow_iso(),
             }
         )
+        self._invalidate_board_reads(board_id, user_id=user_id)
 
 
 _store: Optional[Any] = None
