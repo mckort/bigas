@@ -34,14 +34,14 @@ LEVELS: Dict[str, Dict[str, Any]] = {
         "summary": "Reads reports, analytics, tickets and deploy status. Changes nothing.",
         "run": {LOOK},
         "hold": set(),
-        "limits": {"calls_per_hour": 300},
+        "limits": {"calls_per_hour": 300, "approval_requests_per_day": 10},
     },
     "propose": {
         "label": "Propose",
         "summary": "Look, plus creates tickets, PRs and drafts you can review. Never deploys, sends or publishes.",
         "run": {LOOK, PROPOSE},
         "hold": set(),
-        "limits": {"calls_per_hour": 300, "proposals_per_day": 20},
+        "limits": {"calls_per_hour": 300, "proposals_per_day": 20, "approval_requests_per_day": 10},
     },
     "operate": {
         "label": "Operate",
@@ -93,6 +93,11 @@ def _matches(name: str, patterns: Iterable[str]) -> bool:
     return any(fnmatch(name, p) for p in patterns or [])
 
 
+def _configured_counters(limits: Dict[str, int], names: Iterable[str]) -> List[str]:
+    """Limit names this call counts against. Skip limits the level does not set."""
+    return [name for name in names if name in limits]
+
+
 def tool_visible(agent: Dict[str, Any], tool: str) -> bool:
     """Whether the tool shows in this agent's tools/list (it may still be held)."""
     if agent.get("kind") == OWNER:
@@ -101,14 +106,17 @@ def tool_visible(agent: Dict[str, Any], tool: str) -> bool:
     if not level:
         return False
     tier = tool_tier(tool)
-    if tier not in level["run"] and tier not in level["hold"]:
-        if not requires_safety_approval(tool):
-            return False
     if tier == NEVER:
         return False
+    allow = agent.get("allow_tools") or []
+    in_level = tier in level["run"] or tier in level["hold"]
+    if not in_level:
+        # A safety tag does not advertise a higher-tier tool. The owner can
+        # still name it in allow_tools when this agent should see it.
+        if not (requires_safety_approval(tool) and allow and _matches(tool, allow)):
+            return False
     if _matches(tool, agent.get("deny_tools") or []):
         return False
-    allow = agent.get("allow_tools") or []
     if allow and not _matches(tool, allow):
         return False
     return True
@@ -151,7 +159,7 @@ def decide(
     if requires_safety_approval(tool):
         limits = level_limits(agent)
         used = used or {}
-        counters = ["calls_per_hour", "approval_requests_per_day"]
+        counters = _configured_counters(limits, ("calls_per_hour", "approval_requests_per_day"))
         for key in counters:
             cap = limits.get(key)
             if cap is not None and used.get(key, 0) >= cap:
@@ -188,6 +196,7 @@ def decide(
         counters.append("proposals_per_day")
     if tier in level["hold"]:
         counters = ["calls_per_hour", "approval_requests_per_day"]
+    counters = _configured_counters(limits, counters)
     for key in counters:
         cap = limits.get(key)
         if cap is not None and used.get(key, 0) >= cap:

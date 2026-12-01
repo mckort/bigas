@@ -102,11 +102,11 @@ TOOL_TIERS: Dict[str, str] = {
 _LOOK_PREFIXES = ("fetch_", "get_", "lookup_", "search_", "list_", "analyze_", "summarize_")
 
 # Outside agents never run these directly; every gateway level gets a hold + approval.
+# create_github_pr stays Propose: a pull request is reviewable and counts as a proposal.
 IRREVERSIBLE_TOOLS: FrozenSet[str] = frozenset(
     {
         "autofix_pr",
         "cherry_pick_hotfix",
-        "create_github_pr",
         "create_release_notes",
         "fix_failed_deployment",
         "trigger_deployment",
