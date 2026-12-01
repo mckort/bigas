@@ -13,6 +13,8 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from bigas import firestore_cache as fc
+
 logger = logging.getLogger(__name__)
 
 AUDIT_RETENTION_SECONDS = 30 * 24 * 3600
@@ -147,8 +149,17 @@ class FirestoreGatewayStore:
 
     def put_agent(self, agent: dict) -> None:
         self._agents.document(agent["id"]).set(agent)
+        fc.invalidate_firestore_cache("gateway_agent", agent["id"])
 
     def get_agent(self, agent_id: str) -> Optional[dict]:
+        return fc.cached_firestore_read(
+            "gateway_agent",
+            agent_id,
+            lambda: self._load_agent(agent_id),
+            ttl=fc.TTL_GATEWAY_AGENT,
+        )
+
+    def _load_agent(self, agent_id: str) -> Optional[dict]:
         snap = self._agents.document(agent_id).get()
         return snap.to_dict() if snap.exists else None
 
@@ -160,11 +171,22 @@ class FirestoreGatewayStore:
         for row in ref.collection("gateway_audit").limit(500).stream():
             row.reference.delete()
         ref.delete()
+        fc.invalidate_firestore_cache("gateway_agent", agent_id)
 
     def put_token(self, token_hash: str, agent_id: str) -> None:
         self._tokens.document(token_hash).set({"agent_id": agent_id, "created_at": _now()})
+        fc.invalidate_firestore_cache("gateway_token", token_hash)
 
     def get_token(self, token_hash: str) -> Optional[str]:
+        return fc.cached_firestore_read(
+            "gateway_token",
+            token_hash,
+            lambda: self._load_token(token_hash),
+            ttl=fc.TTL_GATEWAY_TOKEN,
+            deep_copy=False,
+        )
+
+    def _load_token(self, token_hash: str) -> Optional[str]:
         snap = self._tokens.document(token_hash).get()
         if not snap.exists:
             return None
@@ -172,11 +194,21 @@ class FirestoreGatewayStore:
 
     def delete_token(self, token_hash: str) -> None:
         self._tokens.document(token_hash).delete()
+        fc.invalidate_firestore_cache("gateway_token", token_hash)
 
     def put_approval(self, approval: dict) -> None:
         self._approvals.document(approval["id"]).set(approval)
+        fc.invalidate_firestore_cache("gateway_approval", approval["id"])
 
     def get_approval(self, approval_id: str) -> Optional[dict]:
+        return fc.cached_firestore_read(
+            "gateway_approval",
+            approval_id,
+            lambda: self._load_approval(approval_id),
+            ttl=fc.TTL_GATEWAY_APPROVAL,
+        )
+
+    def _load_approval(self, approval_id: str) -> Optional[dict]:
         snap = self._approvals.document(approval_id).get()
         return snap.to_dict() if snap.exists else None
 
@@ -231,11 +263,20 @@ class FirestoreGatewayStore:
         return rows
 
     def get_settings(self) -> dict:
+        return fc.cached_firestore_read(
+            "gateway_settings",
+            "global",
+            lambda: self._load_settings(),
+            ttl=fc.TTL_GATEWAY_SETTINGS,
+        )
+
+    def _load_settings(self) -> dict:
         snap = self._settings.get()
         return snap.to_dict() if snap.exists else {}
 
     def put_settings(self, settings: dict) -> None:
         self._settings.set(settings)
+        fc.invalidate_firestore_cache("gateway_settings", "global")
 
 
 _store: Optional[Any] = None
@@ -246,6 +287,7 @@ def reset_gateway_store_for_tests() -> None:
     global _store
     with _store_lock:
         _store = None
+    fc.reset_firestore_caches_for_tests()
 
 
 def get_gateway_store():
