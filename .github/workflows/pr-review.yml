@@ -196,9 +196,11 @@ jobs:
                   prs.append(int(row["pr_number"]))
           # Unique, stable order
           prs = sorted(set(prs))
+          # A matrix dimension cannot be []. [0] keeps fromJson valid when
+          # nothing conflicts; heal_conflicted_pr skips while count is 0.
           out = os.environ["GITHUB_OUTPUT"]
           with open(out, "a", encoding="utf-8") as fh:
-              fh.write(f"prs={json.dumps(prs)}\n")
+              fh.write(f"prs={json.dumps(prs or [0])}\n")
               fh.write(f"count={len(prs)}\n")
               fh.write(f"base_branch={base_branch}\n")
           print(f"Conflicted PRs on {base_branch}: {prs}")
@@ -213,7 +215,9 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        pr_number: ${{ fromJson(needs.list_conflict_heal.outputs.prs) }}
+        # Skipped list_conflict_heal leaves prs empty; fromJson('') fails the
+        # run before the job if can skip it. [0] is never scheduled (count 0).
+        pr_number: ${{ fromJson(needs.list_conflict_heal.outputs.prs || '[0]') }}
     concurrency:
       group: bigas-pr-review-${{ matrix.pr_number }}
       cancel-in-progress: false
