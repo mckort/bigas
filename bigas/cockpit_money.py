@@ -5,24 +5,33 @@ cockpit loads this separately from ``/api/cockpit`` and the result is cached
 for ``CACHE_SECONDS`` (daily). Cards shipped / releases stay on the live week
 stats. Each source fails on its own; the tile shows the error.
 
+The process keeps an L1 memory cache. Production also persists the snapshot in
+Firestore (``bigas_cockpit_money/latest``) so a Cloud Run cold start can serve
+the last fetch without hitting Accounted or usage providers again. Local /
+test mode uses an in-memory store. ``?refresh=1`` bypasses both layers.
+
 Books need ``ACCOUNTED_API_KEY`` and ``ACCOUNTED_CFO_COMPANIES`` (one
 ``Label:company-uuid`` per line). AI spend uses ``BIGAS_USAGE_PROVIDERS``.
 """
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
 CACHE_SECONDS = 24 * 60 * 60
+_DOC_ID = "latest"
 _cache: Dict[str, Any] = {"at": 0.0, "value": None}
 _lock = threading.Lock()
+_store = None
+_store_lock = threading.Lock()
 
 
 def _num(value: Any) -> Optional[float]:
@@ -349,11 +358,124 @@ def _ai_spend() -> Dict[str, Any]:
         return {"configured": True, "error": str(exc)[:160]}
 
 
+class MemoryMoneyCacheStore:
+    """Process-local durable layer for tests and CHAT_STORAGE_MODE=memory."""
+
+    def __init__(self) -> None:
+        self._doc: Optional[Dict[str, Any]] = None
+        self._lock = threading.Lock()
+
+    def load(self) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            return copy.deepcopy(self._doc) if self._doc is not None else None
+
+    def save(self, *, at: float, value: Dict[str, Any]) -> None:
+        with self._lock:
+            self._doc = {
+                "at": float(at),
+                "value": copy.deepcopy(value),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+
+
+class FirestoreMoneyCacheStore:
+    """Collection ``bigas_cockpit_money`` — one document shared across instances."""
+
+    def __init__(self, project_id: str) -> None:
+        from google.cloud import firestore
+
+        self._col = firestore.Client(project=project_id or None).collection("bigas_cockpit_money")
+
+    def load(self) -> Optional[Dict[str, Any]]:
+        snap = self._col.document(_DOC_ID).get()
+        if not snap.exists:
+            return None
+        raw = snap.to_dict() or {}
+        value = raw.get("value")
+        at = raw.get("at")
+        if not isinstance(value, dict) or not isinstance(at, (int, float)):
+            return None
+        return {"at": float(at), "value": value, "updated_at": raw.get("updated_at")}
+
+    def save(self, *, at: float, value: Dict[str, Any]) -> None:
+        self._col.document(_DOC_ID).set(
+            {
+                "at": float(at),
+                "value": value,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+
+
+def get_money_cache_store():
+    global _store
+    with _store_lock:
+        if _store is not None:
+            return _store
+        mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip().lower()
+        project_id = (
+            os.environ.get("FIREBASE_PROJECT_ID") or os.environ.get("GOOGLE_PROJECT_ID") or ""
+        ).strip()
+        if mode == "memory" or (mode != "firestore" and not project_id):
+            _store = MemoryMoneyCacheStore()
+        else:
+            try:
+                _store = FirestoreMoneyCacheStore(project_id)
+            except Exception:
+                logger.warning("Cockpit money Firestore store unavailable; using memory", exc_info=True)
+                _store = MemoryMoneyCacheStore()
+        return _store
+
+
+def _load_persisted() -> Optional[Tuple[float, Dict[str, Any]]]:
+    try:
+        doc = get_money_cache_store().load()
+    except Exception:
+        logger.warning("Cockpit money persisted load failed", exc_info=True)
+        return None
+    if not doc:
+        return None
+    at = doc.get("at")
+    value = doc.get("value")
+    if not isinstance(at, (int, float)) or not isinstance(value, dict):
+        return None
+    return float(at), value
+
+
+def _save_persisted(at: float, value: Dict[str, Any]) -> None:
+    try:
+        get_money_cache_store().save(at=at, value=value)
+    except Exception:
+        logger.warning("Cockpit money persisted save failed", exc_info=True)
+
+
+def _set_l1(at: float, value: Dict[str, Any]) -> None:
+    with _lock:
+        _cache.update(at=at, value=value)
+
+
+def clear_l1_for_tests() -> None:
+    """Drop only the process cache (simulate a cold start; keep L2)."""
+    with _lock:
+        _cache.update(at=0.0, value=None)
+
+
 def money_summary(*, refresh: bool = False, today: Optional[date] = None) -> Dict[str, Any]:
+    now = time.time()
     with _lock:
         cached = _cache["value"]
-        if cached is not None and not refresh and time.time() - _cache["at"] < CACHE_SECONDS:
+        cached_at = _cache["at"]
+        if cached is not None and not refresh and now - cached_at < CACHE_SECONDS:
             return cached
+
+    if not refresh:
+        persisted = _load_persisted()
+        if persisted is not None:
+            at, value = persisted
+            if now - at < CACHE_SECONDS:
+                _set_l1(at, value)
+                return value
+
     day = today or date.today()
     with ThreadPoolExecutor(max_workers=2) as pool:
         books_f = pool.submit(_books, day)
@@ -363,11 +485,15 @@ def money_summary(*, refresh: bool = False, today: Optional[date] = None) -> Dic
             "ai": ai_f.result(),
             "fetched_at": datetime.now(timezone.utc).isoformat(),
         }
-    with _lock:
-        _cache.update(at=time.time(), value=value)
+    at = time.time()
+    _save_persisted(at, value)
+    _set_l1(at, value)
     return value
 
 
 def reset_cache_for_tests() -> None:
+    global _store
     with _lock:
         _cache.update(at=0.0, value=None)
+    with _store_lock:
+        _store = MemoryMoneyCacheStore()

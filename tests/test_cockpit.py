@@ -1161,6 +1161,55 @@ def test_money_summary_reports_each_source_and_caches(monkeypatch):
     cockpit_money.reset_cache_for_tests()
 
 
+def test_money_summary_persisted_cache_survives_l1_cold_start(monkeypatch):
+    from bigas import cockpit_money
+
+    cockpit_money.reset_cache_for_tests()
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    monkeypatch.setenv("ACCOUNTED_API_KEY", "k")
+    monkeypatch.setenv("ACCOUNTED_CFO_COMPANIES", "Green Promo Wear:uuid-1")
+    monkeypatch.setenv("BIGAS_USAGE_PROVIDERS", "cursor")
+    calls = {"books": 0, "ai": 0}
+
+    def fake_books(company_id, *, api_key, today):
+        calls["books"] += 1
+        return {
+            "month_start": today.replace(day=1),
+            "current": {"nettoomsattning": 10, "net_result": 2, "total_expenses": 8},
+            "previous": {"nettoomsattning": 5, "total_expenses": 4, "net_result": 1},
+            "cash_now": 100,
+            "receivables": 0,
+            "payables": 0,
+            "unbooked": 0,
+            "inbox": 0,
+        }
+
+    def fake_ai(days=7):
+        calls["ai"] += 1
+        return {"totals": {"est_cost_usd": 12.0, "by_provider": {"cursor": 12.0}}}
+
+    monkeypatch.setattr("bigas.resources.cto.usage.accounted_books.fetch_company_books", fake_books)
+    monkeypatch.setattr("bigas.resources.cto.usage.service.fetch_ai_usage", fake_ai)
+    monkeypatch.setattr(
+        "bigas.resources.cto.usage.service.enrich_with_prior_period",
+        lambda report: {**report, "prior_period": {"totals": {"est_cost_usd": 10.0}}},
+    )
+
+    first = cockpit_money.money_summary()
+    assert first["ai"]["week"] == 12.0
+    assert calls["books"] == 1 and calls["ai"] == 1
+
+    cockpit_money.clear_l1_for_tests()
+    second = cockpit_money.money_summary()
+    assert second["ai"]["week"] == 12.0
+    assert second["fetched_at"] == first["fetched_at"]
+    assert calls["books"] == 1 and calls["ai"] == 1  # served from L2, no re-fetch
+
+    cockpit_money.money_summary(refresh=True)
+    assert calls["books"] == 2 and calls["ai"] == 2
+    cockpit_money.reset_cache_for_tests()
+
+
 def test_money_summary_bad_shapes_do_not_fail_the_endpoint(monkeypatch):
     from bigas import cockpit_money
 
