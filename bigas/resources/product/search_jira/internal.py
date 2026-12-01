@@ -5,6 +5,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
+from bigas.tickets.actors import actor_matches_filter
 from bigas.tickets.labels import resolve_ticket_labels
 from bigas.tickets.service import ticket_url
 from bigas.tickets.store import get_ticket_store
@@ -44,6 +45,14 @@ _LABEL_IN_RE = re.compile(
     r"""\blabels\s+in\s*\(([^)]+)\)""",
     re.IGNORECASE,
 )
+_ASSIGNEE_RE = re.compile(
+    r"""\bassignee\s*=\s*["']?([^"'\s]+)["']?""",
+    re.IGNORECASE,
+)
+_REPORTER_RE = re.compile(
+    r"""\breporter\s*=\s*["']?([^"'\s]+)["']?""",
+    re.IGNORECASE,
+)
 
 _DONE_STATUSES = frozenset({"done"})
 _TODO_STATUSES = frozenset({"to do", "todo", "backlog"})
@@ -80,6 +89,8 @@ def parse_internal_filters(jql: str) -> Dict[str, Any]:
         "status_category_not": False,
         "since": {},
         "labels": [],
+        "assignee": None,
+        "reporter": None,
         "project_keys": extract_jql_project_keys(body),
     }
     text = _TEXT_RE.search(body)
@@ -111,6 +122,12 @@ def parse_internal_filters(jql: str) -> Dict[str, Any]:
             if token:
                 labels.append(token)
     filters["labels"] = labels
+    assignee = _ASSIGNEE_RE.search(body)
+    if assignee:
+        filters["assignee"] = assignee.group(1).strip()
+    reporter = _REPORTER_RE.search(body)
+    if reporter:
+        filters["reporter"] = reporter.group(1).strip()
     return filters
 
 
@@ -184,6 +201,12 @@ def ticket_matches_filters(ticket: Dict[str, Any], filters: Dict[str, Any]) -> b
         stamp = _ticket_stamp(ticket, field)
         if stamp is None or stamp < cutoff:
             return False
+    assignee = filters.get("assignee")
+    if assignee and not actor_matches_filter(ticket.get("assignee"), assignee):
+        return False
+    reporter = filters.get("reporter")
+    if reporter and not actor_matches_filter(ticket.get("reporter"), reporter):
+        return False
     return True
 
 
@@ -201,6 +224,8 @@ def compact_internal_ticket(ticket: Dict[str, Any], *, project_key: str = "") ->
         "created": _serialize_datetime(ticket.get("created_at")),
         "updated": _serialize_datetime(ticket.get("updated_at")),
         "done_at": _serialize_datetime(ticket.get("done_at")),
+        "reporter": ticket.get("reporter"),
+        "assignee": ticket.get("assignee"),
     }
 
 
@@ -209,8 +234,14 @@ def search_internal_board(
     jql: str,
     allowed_keys: Sequence[str],
     max_results: int,
+    assignee: Optional[str] = None,
+    reporter: Optional[str] = None,
 ) -> Dict[str, Any]:
     filters = parse_internal_filters(jql)
+    if assignee:
+        filters["assignee"] = assignee.strip()
+    if reporter:
+        filters["reporter"] = reporter.strip()
     mentioned = filters.get("project_keys") or []
     allowed = [k.strip().upper() for k in allowed_keys if str(k).strip()]
     if mentioned:

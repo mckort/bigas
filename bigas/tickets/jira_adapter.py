@@ -50,7 +50,29 @@ class TicketJiraAdapter:
         from bigas.tickets.labels import resolve_ticket_labels
 
         labels = resolve_ticket_labels(ticket)
-        assignee = (ticket.get("assignee") or "").strip()
+        from bigas.tickets.actors import (
+            actor_display,
+            jira_assignee_fields,
+            normalize_ticket_actors,
+        )
+
+        normalized = normalize_ticket_actors(ticket)
+        assignee_map = jira_assignee_fields(normalized.get("assignee"))
+        reporter_map = jira_assignee_fields(normalized.get("reporter"))
+        merged_labels = list(labels)
+        for extra in assignee_map.get("extra_labels") or []:
+            if extra and extra not in merged_labels:
+                merged_labels.append(extra)
+        for extra in reporter_map.get("extra_labels") or []:
+            if extra and extra not in merged_labels:
+                merged_labels.append(extra)
+        assignee = assignee_map.get("assignee")
+        if not assignee and normalized.get("assignee"):
+            name = actor_display(normalized.get("assignee"))
+            assignee = {"displayName": name} if name != "Unassigned" else None
+        reporter = reporter_map.get("assignee")
+        if not reporter and normalized.get("reporter"):
+            reporter = {"displayName": actor_display(normalized.get("reporter"))}
         fix_version = (ticket.get("fix_version") or "").strip() or None
         return {
             "key": ticket["key"],
@@ -60,10 +82,11 @@ class TicketJiraAdapter:
                 "status": {"name": ticket.get("status") or "To Do"},
                 "issuetype": {"name": ticket.get("issue_type") or "Task"},
                 "project": {"key": (proj or "PERS").upper()},
-                "labels": labels,
+                "labels": merged_labels,
                 "parent": parent,
                 "issuelinks": [],
-                "assignee": {"displayName": assignee} if assignee else None,
+                "assignee": assignee,
+                "reporter": reporter,
                 "resolutiondate": (ticket.get("done_at") or "").strip() or None,
                 "updated": ticket.get("updated_at") or ticket.get("created_at"),
                 "fixVersions": [{"name": fix_version}] if fix_version else [],

@@ -98,6 +98,8 @@ class SearchJiraService:
         *,
         jql: str,
         max_results: Any = DEFAULT_MAX_RESULTS,
+        assignee: Optional[str] = None,
+        reporter: Optional[str] = None,
     ) -> Dict[str, Any]:
         from bigas.tickets.config import use_internal_board
 
@@ -108,6 +110,8 @@ class SearchJiraService:
                 jql=jql,
                 allowed_keys=allowed_project_keys(),
                 max_results=_clamp_max_results(max_results),
+                assignee=assignee,
+                reporter=reporter,
             )
 
         scoped = scope_jql_to_portfolio(jql)

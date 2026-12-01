@@ -10,6 +10,7 @@ from bigas.portfolio import project_key_from_issue_key
 from bigas.tickets.config import jira_configured, use_internal_board
 from bigas.tickets.constants import columns_for_board
 from bigas.tickets.attachments import AttachmentError
+from bigas.tickets.actors import parse_assignee_input, request_creation_reporter
 from bigas.tickets.service import (
     TicketService,
     comment_author_name,
@@ -104,7 +105,8 @@ def board_tickets(board_id: str):
             description=(body.get("description") or "").strip(),
             status=(body.get("status") or "To Do").strip(),
             issue_type=(body.get("issue_type") or "Task").strip(),
-            assignee=(body.get("assignee") or "").strip() or None,
+            assignee=parse_assignee_input(body.get("assignee")),
+            reporter=request_creation_reporter(body.get("reporter")),
             fix_version=(body.get("fix_version") or "").strip() or None,
             marketing=bool(body.get("marketing")),
             labels=body.get("labels"),

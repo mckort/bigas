@@ -383,6 +383,31 @@ def test_update_ticket_updates_description(client, monkeypatch):
     assert body["status"] == "To Do"
 
 
+def test_update_ticket_assignee_only(client, monkeypatch):
+    monkeypatch.setitem(client.application.config, "BIGAS_ACCESS_MODE", "open")
+    created = client.post(
+        "/mcp/tools/create_ticket",
+        data=json.dumps(
+            {
+                "project_key": "VFA",
+                "summary": "Assign me",
+                "description": "Body",
+            }
+        ),
+        content_type="application/json",
+    )
+    key = created.get_json()["key"]
+    resp = client.post(
+        "/mcp/tools/update_ticket",
+        data=json.dumps({"issue_key": key, "assignee": "grok"}),
+        content_type="application/json",
+    )
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["ok"] is True
+    assert body["assignee"]["id"] == "grok"
+
+
 def test_update_ticket_requires_status_or_description(client, monkeypatch):
     monkeypatch.setitem(client.application.config, "BIGAS_ACCESS_MODE", "open")
     created = client.post(
@@ -404,7 +429,8 @@ def test_update_ticket_requires_status_or_description(client, monkeypatch):
         content_type="application/json",
     )
     assert resp.status_code == 400
-    assert "status or description" in resp.get_json()["error"].lower()
+    assert "status" in resp.get_json()["error"].lower()
+    assert "assignee" in resp.get_json()["error"].lower()
 
 
 def test_lookup_internal_ticket(client):

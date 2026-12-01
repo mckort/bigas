@@ -194,8 +194,10 @@ def comment_author_name(user: Optional[Dict[str, Any]]) -> str:
 
 
 def ticket_to_api(ticket: Dict[str, Any], *, include_comments: bool = True) -> Dict[str, Any]:
+    from bigas.tickets.actors import normalize_ticket_actors
     from bigas.tickets.review import infer_agent_url, normalize_review
 
+    ticket = normalize_ticket_actors(ticket)
     key = ticket.get("key") or ""
     comments = list(ticket.get("comments") or [])
     attachments = list(ticket.get("attachments") or [])
@@ -485,7 +487,8 @@ class TicketService:
         description: str = "",
         status: str = "To Do",
         issue_type: str = "Task",
-        assignee: Optional[str] = None,
+        assignee: Any = None,
+        reporter: Any = None,
         fix_version: Optional[str] = None,
         marketing: bool = False,
         labels: Optional[List[Any]] = None,
@@ -507,6 +510,7 @@ class TicketService:
             status=status,
             issue_type=issue_type,
             assignee=assignee,
+            reporter=reporter,
             fix_version=fix_version,
             marketing=marketing,
             labels=labels,
@@ -561,6 +565,8 @@ class TicketService:
         parent_key: Optional[str] = None,
         parent_kr_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        assignee: Any = None,
+        reporter: Any = None,
         key: Optional[str] = None,
         status: str = "To Do",
         git_ref: Optional[str] = None,
@@ -612,6 +618,8 @@ class TicketService:
             parent_key=parent_key,
             parent_kr_id=parent_kr_id,
             user_id=uid,
+            assignee=assignee,
+            reporter=reporter,
             key=key,
             status=resolved,
             fix_version=fix_version_for_new_ticket(project_key, git_ref=git_ref),
