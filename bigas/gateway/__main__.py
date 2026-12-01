@@ -61,6 +61,13 @@ def main(argv=None) -> int:
     p = sub.add_parser("level", help="Change an agent's level")
     p.add_argument("name")
     p.add_argument("level", choices=policy.LEVEL_ORDER)
+    p = sub.add_parser("budget", help="Set monthly caps for an agent (omit values to leave unchanged)")
+    p.add_argument("name")
+    p.add_argument("--calls", type=int, default=None)
+    p.add_argument("--operate-calls", type=int, default=None)
+    p.add_argument("--spend", type=float, default=None)
+    p.add_argument("--currency", choices=["SEK", "USD"], default=None)
+    p.add_argument("--resume", action="store_true", help="Clear budget pause and resume the agent")
     p = sub.add_parser("limit", help="Override one limit for an agent (omit value to clear)")
     p.add_argument("name")
     p.add_argument("key", choices=sorted(policy.LIMIT_WINDOWS))
@@ -106,6 +113,28 @@ def main(argv=None) -> int:
             print("Runs directly:\n  " + ("\n  ".join(groups["runs"]) or "(none)"))
             print("\nNeeds your approval:\n  " + ("\n  ".join(groups["needs_approval"]) or "(none)"))
             print(f"\nNot available: {len(groups['not_available'])} tools")
+        elif args.cmd == "budget":
+            agent = gw.get_agent(args.name)
+            if not agent:
+                raise gw.GatewayError(f"No agent called {args.name}.")
+            patch = {}
+            if args.calls is not None:
+                patch["monthly_call_limit"] = args.calls
+            if args.operate_calls is not None:
+                patch["monthly_operate_limit"] = args.operate_calls
+            if args.spend is not None:
+                patch["monthly_spend_limit"] = args.spend
+            if args.currency is not None:
+                patch["budget_currency"] = args.currency
+            if args.resume:
+                patch["resume_budget"] = True
+                patch["suspended"] = False
+            if not patch:
+                print(gw.agent_view(agent)["budget"])
+            else:
+                agent = gw.update_agent(args.name, **patch)
+                print(f"Budget updated for {agent['id']}:")
+                print(json.dumps(gw.agent_view(agent)["budget"], indent=2))
         elif args.cmd == "level":
             agent = gw.update_agent(args.name, level=args.level)
             print(f"{agent['id']} now has {policy.LEVELS[agent['level']]['label']} access.")

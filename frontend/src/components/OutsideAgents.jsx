@@ -310,6 +310,172 @@ function ToolGroup({ title, tools, open = false }) {
   )
 }
 
+function pct(used, max) {
+  if (max == null || max <= 0) return 0
+  return Math.min(100, Math.round((Number(used) / Number(max)) * 100))
+}
+
+function BudgetBar({ label, used, max, currency }) {
+  if (max == null) return null
+  const p = pct(used, max)
+  const hot = p >= 80
+  return (
+    <li className="space-y-1">
+      <div className="flex justify-between gap-2 text-xs">
+        <span className="text-muted">{label}</span>
+        <span className="tabular-nums text-muted">
+          {used} / {max}
+          {currency ? ` ${currency}` : ''}
+        </span>
+      </div>
+      <div className="h-1.5 rounded-full bg-surface-muted overflow-hidden" aria-hidden>
+        <div
+          className={`h-full rounded-full ${hot ? 'bg-amber-500' : 'bg-accent'}`}
+          style={{ width: `${p}%` }}
+        />
+      </div>
+    </li>
+  )
+}
+
+function AgentMonthlyBudget({ agent, busy, onSave }) {
+  const b = agent.budget || {}
+  const limits = b.limits || {}
+  const used = b.used || {}
+  const [draft, setDraft] = useState({
+    calls: limits.calls != null ? String(limits.calls) : '',
+    operate: limits.operate != null ? String(limits.operate) : '',
+    spend: limits.spend != null ? String(limits.spend) : '',
+    currency: limits.currency || agent.budget_currency || 'SEK',
+  })
+  const [dirty, setDirty] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    setDraft({
+      calls: limits.calls != null ? String(limits.calls) : '',
+      operate: limits.operate != null ? String(limits.operate) : '',
+      spend: limits.spend != null ? String(limits.spend) : '',
+      currency: limits.currency || agent.budget_currency || 'SEK',
+    })
+    setDirty(false)
+    setError('')
+  }, [agent.id, limits.calls, limits.operate, limits.spend, limits.currency, agent.budget_currency])
+
+  const save = () => {
+    const payload = { budget_currency: draft.currency || 'SEK' }
+    for (const [key, field] of [
+      ['monthly_call_limit', 'calls'],
+      ['monthly_operate_limit', 'operate'],
+      ['monthly_spend_limit', 'spend'],
+    ]) {
+      const raw = (draft[field] ?? '').trim()
+      if (raw === '') {
+        payload[key] = null
+        continue
+      }
+      const n = field === 'spend' ? Number(raw) : Number.parseInt(raw, 10)
+      if (!Number.isFinite(n) || n < 0 || (field !== 'spend' && !Number.isInteger(n))) {
+        setError(`${field} must be a valid number, 0 or more.`)
+        return
+      }
+      payload[key] = n
+    }
+    setError('')
+    onSave(payload)
+  }
+
+  return (
+    <div>
+      <h4 className="text-sm font-medium mb-1">Monthly budget</h4>
+      <p className="text-xs text-muted mb-2">
+        Off by default. Warns in Discord at 80% and auto-pauses at 100%. Bigas cannot see model spend inside your
+        Cursor or Claude IDE — only gateway calls are counted here.
+      </p>
+      {agent.paused_by_budget ? (
+        <p className="text-xs rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 mb-2">
+          Paused: monthly budget exhausted.
+        </p>
+      ) : null}
+      <ul className="space-y-2 mb-3">
+        <BudgetBar label="Tool calls" used={used.calls ?? 0} max={limits.calls} />
+        <BudgetBar label="Operate-tier calls" used={used.operate ?? 0} max={limits.operate} />
+        <BudgetBar label="Spend cap" used={used.spend ?? 0} max={limits.spend} currency={limits.currency} />
+      </ul>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="text-xs">
+          <span className="text-muted block mb-0.5">Monthly call cap</span>
+          <input
+            type="number"
+            min={0}
+            step={1}
+            inputMode="numeric"
+            className="input-field w-full min-h-[44px] text-sm"
+            value={draft.calls}
+            disabled={busy}
+            onChange={(e) => {
+              setDraft((d) => ({ ...d, calls: e.target.value }))
+              setDirty(true)
+            }}
+          />
+        </label>
+        <label className="text-xs">
+          <span className="text-muted block mb-0.5">Operate call cap</span>
+          <input
+            type="number"
+            min={0}
+            step={1}
+            inputMode="numeric"
+            className="input-field w-full min-h-[44px] text-sm"
+            value={draft.operate}
+            disabled={busy}
+            onChange={(e) => {
+              setDraft((d) => ({ ...d, operate: e.target.value }))
+              setDirty(true)
+            }}
+          />
+        </label>
+        <label className="text-xs sm:col-span-2">
+          <span className="text-muted block mb-0.5">Spend cap</span>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="number"
+              min={0}
+              step="any"
+              inputMode="decimal"
+              className="input-field w-full min-h-[44px] text-sm flex-1"
+              value={draft.spend}
+              disabled={busy}
+              onChange={(e) => {
+                setDraft((d) => ({ ...d, spend: e.target.value }))
+                setDirty(true)
+              }}
+            />
+            <select
+              className="input-field min-h-[44px] text-sm w-full sm:w-28"
+              value={draft.currency}
+              disabled={busy}
+              onChange={(e) => {
+                setDraft((d) => ({ ...d, currency: e.target.value }))
+                setDirty(true)
+              }}
+            >
+              <option value="SEK">SEK</option>
+              <option value="USD">USD</option>
+            </select>
+          </div>
+        </label>
+      </div>
+      {error ? <p className="text-sm text-red-600 dark:text-red-400 mt-2">{error}</p> : null}
+      {dirty ? (
+        <button type="button" className="btn-secondary text-sm mt-2 min-h-[44px]" disabled={busy} onClick={save}>
+          Save monthly budget
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
 function AgentLimits({ limits, busy, onSave }) {
   const [draft, setDraft] = useState(() =>
     Object.fromEntries((limits || []).map((l) => [l.key, String(l.max)]))
@@ -454,6 +620,12 @@ function AgentManager({ agentId, levels, onChanged, onRemoved, showToast }) {
         onSave={(limits) => change({ limits }, `Limits updated for ${agent.name}`)}
       />
 
+      <AgentMonthlyBudget
+        agent={agent}
+        busy={busy}
+        onSave={(payload) => change(payload, `Monthly budget updated for ${agent.name}`)}
+      />
+
       <div>
         <h4 className="text-sm font-medium mb-1">What it can do</h4>
         <ToolGroup title="Asks you first" tools={tools.needs_approval} open />
@@ -494,10 +666,20 @@ function AgentManager({ agentId, levels, onChanged, onRemoved, showToast }) {
       ) : null}
 
       <div className="flex flex-wrap gap-2 pt-2 border-t border-border">
+        {agent.paused_by_budget ? (
+          <button
+            type="button"
+            disabled={busy}
+            className="btn-secondary text-sm min-h-[44px]"
+            onClick={() => change({ resume_budget: true, paused: false }, `${agent.name} resumed after budget pause`)}
+          >
+            Unpause budget
+          </button>
+        ) : null}
         <button
           type="button"
           disabled={busy}
-          className="btn-secondary text-sm"
+          className="btn-secondary text-sm min-h-[44px]"
           onClick={() =>
             change({ paused: !agent.paused }, agent.paused ? `${agent.name} resumed` : `${agent.name} paused`)
           }
@@ -723,7 +905,16 @@ export default function OutsideAgents({ gateway, Section, Drawer, mobileTab, sho
                 >
                   <span className="font-medium truncate min-w-0">{a.name}</span>
                   <LevelTag level={a.level} label={a.level_label} />
-                  {a.paused && <span className="text-[11px] text-muted">paused</span>}
+                  {a.paused_by_budget ? (
+                    <span className="text-[11px] text-amber-700 dark:text-amber-300">budget</span>
+                  ) : a.paused ? (
+                    <span className="text-[11px] text-muted">paused</span>
+                  ) : null}
+                  {a.budget?.limits?.calls != null ? (
+                    <span className="text-[11px] text-muted tabular-nums hidden sm:inline">
+                      {a.budget.used?.calls ?? 0}/{a.budget.limits.calls}
+                    </span>
+                  ) : null}
                   <span className="ml-auto text-xs text-muted truncate hidden sm:inline">
                     {a.last_used_at ? `${a.last_tool} · ${ago(a.last_used_at)}` : 'not used yet'}
                   </span>

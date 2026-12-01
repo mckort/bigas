@@ -8,7 +8,7 @@ from __future__ import annotations
 from flask import Blueprint, current_app, g, jsonify, request
 
 from bigas.chat.auth import chat_admin_emails, is_chat_admin, require_chat_auth
-from bigas.gateway import policy
+from bigas.gateway import budget, policy
 from bigas.gateway import service as gw
 from bigas.mcp_urls import mcp_public_base_url
 
@@ -60,6 +60,11 @@ def overview():
             "enabled": True,
             "paused": gw.is_paused(),
             "agents": [gw.agent_view(a) for a in gw.list_agents()],
+            "usage": budget.gateway_usage_summary(),
+            "cursor_cap": {
+                "monthly_runs_limit": budget.get_cursor_runs_limit(),
+                "used": budget.cursor_runs_used(),
+            },
             "approvals": [gw.approval_view(a) for a in gw.pending_approvals()],
             "levels": [
                 {"id": key, "label": policy.LEVELS[key]["label"], "summary": policy.LEVELS[key]["summary"]}
@@ -124,6 +129,11 @@ def change_agent(agent_id: str):
         }
         if "limits" in body:
             kwargs["limits"] = body.get("limits")
+        for key in budget.BUDGET_FIELDS:
+            if key in body:
+                kwargs[key] = body.get(key)
+        if body.get("resume_budget"):
+            kwargs["resume_budget"] = True
         agent = gw.update_agent(agent_id, **kwargs)
     except gw.GatewayError as exc:
         return _err(exc, 404 if "No agent" in str(exc) else 400)
@@ -158,6 +168,92 @@ def rotate(agent_id: str):
             "token": token,
             "mcp_url": f"{mcp_public_base_url()}/mcp",
             "instructions": gw.connect_instructions(token, mcp_public_base_url()),
+        }
+    )
+
+
+@gateway_bp.route("/usage", methods=["GET"])
+@require_chat_auth
+def monthly_usage():
+    err = _owner_error()
+    if err:
+        return err
+    month = (request.args.get("month") or "").strip() or None
+    rows = []
+    for agent in gw.list_agents():
+        view = budget.budget_view(agent)
+        if month:
+            usage = budget.get_monthly_usage(agent["id"], month)
+            view["used"] = {
+                "calls": usage["calls_total"],
+                "operate": usage["calls_operate"],
+                "spend": usage["spend_total"],
+            }
+            view["month"] = month
+        view["id"] = agent["id"]
+        view["name"] = agent.get("name") or agent["id"]
+        rows.append(view)
+    return jsonify({"month": month or budget.current_month(), "agents": rows})
+
+
+@gateway_bp.route("/agents/<agent_id>/budget", methods=["GET", "POST"])
+@require_chat_auth
+def agent_budget(agent_id: str):
+    err = _owner_error()
+    if err:
+        return err
+    agent = gw.get_agent(agent_id)
+    if not agent:
+        return jsonify({"error": "No such agent."}), 404
+    if request.method == "GET":
+        return jsonify({"agent_id": agent_id, "budget": budget.budget_view(agent)})
+    body = request.get_json(silent=True) or {}
+    try:
+        kwargs = {k: body.get(k) for k in budget.BUDGET_FIELDS if k in body}
+        if body.get("resume_budget"):
+            kwargs["resume_budget"] = True
+        agent = gw.update_agent(agent_id, **kwargs)
+    except gw.GatewayError as exc:
+        return _err(exc)
+    return jsonify({"agent_id": agent_id, "budget": budget.budget_view(agent)})
+
+
+@gateway_bp.route("/agents/<agent_id>/resume", methods=["POST"])
+@require_chat_auth
+def resume_budget(agent_id: str):
+    err = _owner_error()
+    if err:
+        return err
+    try:
+        agent = gw.update_agent(agent_id, resume_budget=True, suspended=False)
+    except gw.GatewayError as exc:
+        return _err(exc, 404)
+    return jsonify({"agent": gw.agent_view(agent)})
+
+
+@gateway_bp.route("/settings/cursor-cap", methods=["POST"])
+@require_chat_auth
+def cursor_cap():
+    err = _owner_error()
+    if err:
+        return err
+    body = request.get_json(silent=True) or {}
+    raw = body.get("monthly_cursor_runs_limit")
+    if raw in (None, ""):
+        limit = None
+    else:
+        try:
+            limit = int(raw)
+        except (TypeError, ValueError):
+            return jsonify({"error": "monthly_cursor_runs_limit must be a whole number."}), 400
+        if limit < 0:
+            return jsonify({"error": "monthly_cursor_runs_limit must be 0 or more."}), 400
+    settings = budget.set_cursor_runs_limit(limit)
+    return jsonify(
+        {
+            "monthly_cursor_runs_limit": budget.get_cursor_runs_limit(),
+            "used": budget.cursor_runs_used(),
+            "settings": settings,
         }
     )
 

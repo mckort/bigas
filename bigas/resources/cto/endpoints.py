@@ -2162,6 +2162,14 @@ def fetch_ai_usage_endpoint():
         provider=provider,
         feature_prefix=feature_prefix or None,
     )
+    try:
+        from bigas.gateway import budget as gateway_budget
+        from bigas.gateway import service as gateway_svc
+
+        if gateway_svc.gateway_enabled():
+            report["gateway_agents"] = gateway_budget.gateway_usage_summary()
+    except Exception:
+        logger.warning("Gateway usage summary for CFO failed", exc_info=True)
 
     if post_to_discord:
         publish_weekly_cfo_ai_report(build_weekly_cfo_ai_report(report))
