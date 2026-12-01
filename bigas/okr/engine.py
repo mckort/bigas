@@ -121,11 +121,24 @@ def run_okr_in_progress(
     wip_at_cap = objective_slots <= 0
     evidence: Dict[str, str] = {}
     heuristic_updates: List[Dict[str, Any]] = []
+    ai_updates: List[Dict[str, Any]] = []
     try:
         evidence = gather_okr_evidence(ticket)
         heuristic_updates = heuristic_okr_currents(key_results, evidence)
     except Exception:
         logger.warning("OKR pulse could not refresh KR currents for %s", key, exc_info=True)
+    try:
+        from bigas.okr.ai_estimate import estimate_ai_kr_currents
+
+        ai_updates = estimate_ai_kr_currents(
+            ticket,
+            key_results,
+            evidence,
+            children,
+        )
+    except Exception:
+        logger.warning("OKR pulse could not AI-estimate KR currents for %s", key, exc_info=True)
+    refresh_updates = heuristic_updates + ai_updates
     created: List[Dict[str, str]] = []
     next_steps: List[Dict[str, Any]] = []
     extra_briefing = ""
@@ -139,7 +152,7 @@ def run_okr_in_progress(
             expected=expected,
             child_tickets=[c for c in children if (c.get("parent_kr_id") or "") == kr.get("id")],
         )
-        for kr in apply_current_updates([dict(kr) for kr in key_results], heuristic_updates)
+        for kr in apply_current_updates([dict(kr) for kr in key_results], refresh_updates)
     ]
     at_risk_krs = [
         {
@@ -158,7 +171,7 @@ def run_okr_in_progress(
         if llm_supports_tools(client):
             snapshot_krs = apply_current_updates(
                 [dict(kr) for kr in key_results],
-                heuristic_updates,
+                refresh_updates,
             )
             looped = run_goal_loop(
                 client,
@@ -174,7 +187,7 @@ def run_okr_in_progress(
             )
             key_results = apply_current_updates(
                 key_results,
-                heuristic_updates + list(looped.current_updates),
+                refresh_updates + list(looped.current_updates),
             )
             existing_titles = linked_work_titles(linked, key_results)
             service = TicketService()
@@ -231,11 +244,11 @@ def run_okr_in_progress(
                 existing_titles.add(title)
             extra_briefing = looped.briefing or ""
         else:
-            key_results = apply_current_updates(key_results, heuristic_updates)
+            key_results = apply_current_updates(key_results, refresh_updates)
     except Exception:
         logger.warning("OKR in-progress goal loop failed for %s", key, exc_info=True)
         extra_briefing = ""
-        key_results = apply_current_updates(key_results, heuristic_updates)
+        key_results = apply_current_updates(key_results, refresh_updates)
     expected = expected_progress(
         created_at=ticket.get("created_at"),
         cycle_end=cycle_end_for(ticket.get("okr_cycle") or "", created_at=ticket.get("created_at")),

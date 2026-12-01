@@ -17,6 +17,7 @@ KR_SOURCES = (
     "jira",
     "board",
     "manual",
+    "ai",
     "stripe",
     "store",
     "accounted",
