@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import pytest
 
@@ -66,7 +66,7 @@ class ExternalMcpClient:
         params: Optional[Dict[str, Any]] = None,
         *,
         rpc_id: int = 1,
-        token: Optional[str] = None,
+        token: Optional[Union[str, bool]] = None,
     ):
         body = {"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": params or {}}
         self.trace.append(json.dumps(body, ensure_ascii=False))
