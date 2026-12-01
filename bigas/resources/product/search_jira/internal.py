@@ -45,17 +45,28 @@ _LABEL_IN_RE = re.compile(
     r"""\blabels\s+in\s*\(([^)]+)\)""",
     re.IGNORECASE,
 )
+# Quoted names keep their spaces; a bare value is one token.
 _ASSIGNEE_RE = re.compile(
-    r"""\bassignee\s*=\s*["']?([^"'\s]+)["']?""",
+    r"""\bassignee\s*=\s*(?:"([^"]+)"|'([^']+)'|(\S+))""",
     re.IGNORECASE,
 )
 _REPORTER_RE = re.compile(
-    r"""\breporter\s*=\s*["']?([^"'\s]+)["']?""",
+    r"""\breporter\s*=\s*(?:"([^"]+)"|'([^']+)'|(\S+))""",
     re.IGNORECASE,
 )
 
 _DONE_STATUSES = frozenset({"done"})
 _TODO_STATUSES = frozenset({"to do", "todo", "backlog"})
+
+
+def _actor_clause_value(match: Optional[re.Match]) -> Optional[str]:
+    """Return the quoted or bare value from an assignee/reporter clause."""
+    if match is None:
+        return None
+    for group in match.groups():
+        if group and group.strip():
+            return group.strip()
+    return None
 
 
 def _strip_order_by(jql: str) -> str:
@@ -122,12 +133,8 @@ def parse_internal_filters(jql: str) -> Dict[str, Any]:
             if token:
                 labels.append(token)
     filters["labels"] = labels
-    assignee = _ASSIGNEE_RE.search(body)
-    if assignee:
-        filters["assignee"] = assignee.group(1).strip()
-    reporter = _REPORTER_RE.search(body)
-    if reporter:
-        filters["reporter"] = reporter.group(1).strip()
+    filters["assignee"] = _actor_clause_value(_ASSIGNEE_RE.search(body))
+    filters["reporter"] = _actor_clause_value(_REPORTER_RE.search(body))
     return filters
 
 

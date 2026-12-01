@@ -82,6 +82,25 @@ def scope_jql_to_portfolio(
     return f"({query}) AND project in ({clause})"
 
 
+def _quote_jql_value(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _append_jql_equality(jql: str, field: str, value: Optional[str]) -> str:
+    """Insert ``field = "value"`` before ORDER BY."""
+    token = " ".join((value or "").split())
+    if not token:
+        return jql
+    clause = f"{field} = {_quote_jql_value(token)}"
+    order_match = _ORDER_BY_RE.search(jql)
+    if order_match:
+        body = jql[: order_match.start()].rstrip()
+        order = jql[order_match.start() :].strip()
+        return f"{body} AND {clause} {order}"
+    return f"{jql.rstrip()} AND {clause}"
+
+
 def _clamp_max_results(max_results: Any) -> int:
     try:
         value = int(max_results)
@@ -115,6 +134,8 @@ class SearchJiraService:
             )
 
         scoped = scope_jql_to_portfolio(jql)
+        scoped = _append_jql_equality(scoped, "assignee", assignee)
+        scoped = _append_jql_equality(scoped, "reporter", reporter)
         limit = _clamp_max_results(max_results)
         try:
             client = JiraClient(JiraConfig.from_env())
