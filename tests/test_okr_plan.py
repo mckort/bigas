@@ -9,11 +9,16 @@ from bigas.okr.plan import (
     _normalize_plan_tasks,
     already_in_evidence,
     apply_current_updates,
+    ensure_plan_markdown_structure,
     heuristic_ga4_currents,
     is_duplicate_work,
     is_mechanical_okr_task,
+    plan_includes_funnel_sections,
+    proposal_impact_score,
     run_okr_plan,
+    sort_proposals_by_impact,
     titles_are_same_work,
+    traffic_bottleneck_plan_has_acquisition_work,
 )
 
 
@@ -67,6 +72,101 @@ def test_plan_prompt_forbids_kr_clones_and_wiring():
     assert "wire weekly" in text
     assert "do not invent currents" in text
     assert "ai_doable" in text
+    assert "bottleneck" in text
+    assert "ranked proposals" in text
+    assert "metadata only" in text or "label only" in text
+    assert "expected_effect" in text
+    assert "confidence" in text
+
+
+def test_plan_prompt_scores_by_impact_not_ai_doable():
+    text = OKR_PLAN_SYSTEM.lower()
+    assert "expected_effect" in text and "confidence" in text and "effort" in text
+    assert "rank" in text
+    assert "not" in text and "filter" in text or "never use" in text
+
+
+def test_proposal_impact_score_and_ranking():
+    high_human = {
+        "title": "Launch LinkedIn ads for wholesale kits",
+        "description": "Paid social test.",
+        "kr_id": "kr-sess",
+        "funnel_step": "traffic",
+        "expected_effect": 300,
+        "confidence": 0.7,
+        "effort": 3,
+        "execution_mode": "needs Marcus",
+        "ai_doable": False,
+    }
+    low_cta = {
+        "title": "Add homepage CTA banner for samples",
+        "description": "Small tweak.",
+        "kr_id": "kr-sess",
+        "funnel_step": "store_visit",
+        "expected_effect": 5,
+        "confidence": 0.4,
+        "effort": 1,
+        "ai_doable": True,
+    }
+    ranked = sort_proposals_by_impact([low_cta, high_human])
+    assert ranked[0]["title"].startswith("Launch LinkedIn")
+    assert ranked[0]["execution_mode"].startswith("needs ")
+    assert proposal_impact_score(300, 0.7, 3) > proposal_impact_score(5, 0.4, 1)
+
+
+def test_traffic_bottleneck_fixture_not_cta_only():
+    """When traffic is starved, ranked work must include acquisition, not only CTA tweaks."""
+    krs = [{"id": "kr-sess", "title": "Increase website sessions from 12 to 500"}]
+    tasks = _normalize_plan_tasks(
+        [
+            {
+                "title": "Add hero CTA banner on homepage",
+                "description": "Copy tweak.",
+                "kr_id": "kr-sess",
+                "funnel_step": "store_visit",
+                "expected_effect": 3,
+                "confidence": 0.3,
+                "effort": 1,
+                "ai_doable": True,
+            },
+            {
+                "title": "Launch cold email outreach to 50 wholesale leads",
+                "description": "Top-of-funnel.",
+                "kr_id": "kr-sess",
+                "funnel_step": "traffic",
+                "expected_effect": 80,
+                "confidence": 0.55,
+                "effort": 4,
+                "execution_mode": "needs Marcus",
+                "ai_doable": False,
+            },
+            {
+                "title": "Start Google Ads search campaign for kit keywords",
+                "description": "Paid search.",
+                "kr_id": "kr-sess",
+                "funnel_step": "traffic",
+                "expected_effect": 120,
+                "confidence": 0.5,
+                "effort": 3,
+                "execution_mode": "needs Marcus",
+                "ai_doable": False,
+            },
+        ],
+        key_results=krs,
+        existing_titles=set(),
+    )
+    assert traffic_bottleneck_plan_has_acquisition_work(tasks)
+    assert "cold email" in tasks[0]["title"].lower() or "google ads" in tasks[0]["title"].lower()
+    md = ensure_plan_markdown_structure(
+        "",
+        tasks,
+        funnel_diagnosis={
+            "bottleneck": "traffic",
+            "stages": [{"step": "traffic", "metric": "sessions", "value": 12, "note": "GA4"}],
+        },
+    )
+    assert plan_includes_funnel_sections(md)
+    assert "traffic" in md.lower()
 
 
 def test_titles_are_same_work_catches_near_duplicates():

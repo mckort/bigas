@@ -27,6 +27,7 @@ from bigas.okr.plan import (
     OKR_IN_PROGRESS_SYSTEM,
     OKR_PLAN_SYSTEM,
     _normalize_plan_tasks,
+    founder_execution_label,
     is_duplicate_work,
     is_mechanical_okr_task,
 )
@@ -43,7 +44,7 @@ PHASE_RESEARCH = "research"
 PHASE_PLAN = "plan"
 PHASE_IN_PROGRESS = "in_progress"
 
-LOOP_SYSTEM = """You are the Chief of Staff. Use tools to inspect the goal, evidence, and
+LOOP_SYSTEM = f"""You are the Chief of Staff. Use tools to inspect the goal, evidence, and
 open work before you propose anything. Do not invent numbers. Do not clone a
 Key Result title into a ticket. Do not create analytics-wiring tickets
 ("wire weekly snapshot", "Instrument: …"). Call done when you are finished.
@@ -54,9 +55,12 @@ Rules:
 - Set source to ga4|stripe|store|accounted|ads|github|jira|manual when you know where the number is.
 - Tasks are concrete actions that would move a KR (or an Epic), scoped to one
   person or AI agent. Prefer fewer, sharper tickets (1–3 per KR, at most 10).
-- ai_doable=true when an AI agent can do the first pass: landing page, site copy,
-  tracking snippet, small UI change, draft outreach. Human-only work (partnerships,
-  pricing calls, budget, legal) is ai_doable=false.
+- During plan: reconstruct the funnel (traffic → store visit → signup → paying),
+  name the bottleneck, score each proposal (expected_effect, confidence 0.1–1.0,
+  effort 1–5), rank by (expected_effect × confidence) ÷ effort, and set_notes with
+  funnel + ranked table before propose_tasks.
+- execution_mode is ai_doable or {founder_execution_label()}: metadata only.
+  Never rank lower, skip, or delay human-only work because of it.
 - Off-track KRs get proposed To Do work. Never auto-start or auto-advance cards.
 - Do not recreate Done work or a near-duplicate title. Do not propose work
   already visible in site/repo evidence (live CTA, badge, page, or guide).
@@ -138,13 +142,25 @@ TASK_ITEM_SCHEMA = {
         "summary": {"type": "string"},
         "description": {"type": "string"},
         "kr_id": {"type": "string"},
+        "funnel_step": {
+            "type": "string",
+            "description": "traffic | store_visit | signup | paying — stage this proposal moves.",
+        },
+        "expected_effect": {
+            "type": "number",
+            "description": "Expected magnitude on the target metric (same scale across proposals).",
+        },
+        "confidence": {"type": "number", "description": "0.1–1.0"},
+        "effort": {"type": "number", "description": "1–5 (higher = more work)."},
+        "execution_mode": {
+            "type": "string",
+            "description": f"ai_doable or {founder_execution_label()} (label only, not rank bias).",
+        },
         "ai_doable": {
             "type": "boolean",
             "description": (
-                "true if an AI agent can do the first pass in the mapped repo or with "
-                "existing tools: landing page, first-pass site copy, tracking snippet, "
-                "small UI/copy change, draft outreach. false for partnerships, pricing "
-                "calls, budget, legal, in-person sales."
+                "true if an AI agent can do the first pass. false for founder-only execution. "
+                "Label only — rank by impact score, not this flag."
             ),
         },
         "issue_type": {"type": "string"},
@@ -183,7 +199,8 @@ WRITE_TOOLS = [
     ),
     _fn(
         "propose_tasks",
-        "Propose To Do tasks. Not KR titles. Not analytics wiring. "
+        "Propose To Do tasks in impact-score order (not ai_doable order). "
+        "Not KR titles. Not analytics wiring. "
         "Empty list is allowed only with reason (or after set_notes).",
         {
             "tasks": {"type": "array", "items": TASK_ITEM_SCHEMA},
