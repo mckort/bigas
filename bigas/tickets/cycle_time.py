@@ -77,6 +77,8 @@ def aggregate_cycle_stats(
     since: datetime,
 ) -> Dict[str, Any]:
     """Averages for cards whose PR merge stamp falls in [since, …]."""
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
     to_pr: List[float] = []
     to_merge: List[float] = []
     for ticket in tickets:

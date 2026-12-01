@@ -18,8 +18,8 @@ export function formatHours(hours) {
   return `${days}d ${rem}h`
 }
 
-export function hoursBetween(startIso, endIso = new Date().toISOString()) {
-  if (!startIso) return null
+export function hoursBetween(startIso, endIso) {
+  if (!startIso || !endIso) return null
   const start = Date.parse(startIso)
   const end = Date.parse(endIso)
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null
@@ -28,8 +28,12 @@ export function hoursBetween(startIso, endIso = new Date().toISOString()) {
 
 function resolveHours(ticket, field, endIso) {
   if (ticket?.[field] != null) return Number(ticket[field])
+  if (!endIso) return null
   return hoursBetween(ticket?.in_progress_at, endIso)
 }
+
+/** Statuses that are not an open In Progress stretch, even if the stamp remains. */
+const IDLE_CYCLE_STATUSES = new Set(['Done', 'To Do', 'Backlog'])
 
 /** One-line summary for a card: to PR and/or to merge (or elapsed while open). */
 export function cycleTimeLabel(ticket, { nowIso } = {}) {
@@ -39,8 +43,13 @@ export function cycleTimeLabel(ticket, { nowIso } = {}) {
   if (toPr && toMerge) return `PR ${toPr} · done ${toMerge}`
   if (toMerge) return `Done ${toMerge}`
   if (toPr) return `PR ${toPr}`
-  if (ticket.in_progress_at && !ticket.pr_merged_at) {
-    const elapsed = formatHours(hoursBetween(ticket.in_progress_at, nowIso))
+  if (
+    ticket.in_progress_at &&
+    !ticket.pr_merged_at &&
+    !ticket.done_at &&
+    !IDLE_CYCLE_STATUSES.has(ticket.status)
+  ) {
+    const elapsed = formatHours(hoursBetween(ticket.in_progress_at, nowIso || new Date().toISOString()))
     return elapsed ? `In progress ${elapsed}` : ''
   }
   return ''

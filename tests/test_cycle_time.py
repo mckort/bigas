@@ -203,6 +203,67 @@ def test_week_stats_include_cycle_averages():
     }
 
 
+def test_aggregate_treats_naive_since_as_utc():
+    merged = datetime(2026, 11, 10, 12, tzinfo=timezone.utc)
+    started = merged - timedelta(hours=5)
+    stats = aggregate_cycle_stats(
+        [
+            {
+                "issue_type": "Task",
+                "in_progress_at": started.isoformat(),
+                "pr_created_at": (started + timedelta(hours=2)).isoformat(),
+                "pr_merged_at": merged.isoformat(),
+            }
+        ],
+        since=datetime(2026, 11, 9, 0, 0, 0),
+    )
+    assert stats["cycle_sample_count"] == 1
+    assert stats["avg_hours_to_merge"] == 5.0
+    assert stats["avg_hours_to_pr"] == 2.0
+
+
+def test_week_stats_count_a_shared_card_once():
+    now = datetime(2026, 11, 11, 12, tzinfo=timezone.utc)
+    merged = (now - timedelta(hours=2)).isoformat()
+    shared = {
+        "ticket_id": "1",
+        "key": "VFA-1",
+        "title": "Shared",
+        "status": "Done",
+        "issue_type": "Task",
+        "updated_at": merged,
+        "in_progress_at": (now - timedelta(hours=20)).isoformat(),
+        "pr_created_at": (now - timedelta(hours=10)).isoformat(),
+        "pr_merged_at": merged,
+    }
+    key_only = {
+        "key": "VFA-9",
+        "title": "Key only",
+        "status": "Done",
+        "issue_type": "Task",
+        "updated_at": merged,
+        "in_progress_at": (now - timedelta(hours=8)).isoformat(),
+        "pr_merged_at": merged,
+    }
+    payload = build_cockpit(
+        boards=[
+            {"board_id": "b1", "project_key": "VFA", "name": "Board A"},
+            {"board_id": "b2", "project_key": "VFA", "name": "Board B"},
+        ],
+        tickets_by_board={
+            "b1": [shared, key_only],
+            "b2": [dict(shared), dict(key_only)],
+        },
+        threads=[],
+        now=now,
+    )
+    week = payload["week"]
+    assert week["cycle_sample_count"] == 2
+    assert week["cycle_pr_sample_count"] == 1
+    assert week["avg_hours_to_pr"] == 10.0
+    assert week["avg_hours_to_merge"] == 12.0  # (18 + 6) / 2
+
+
 def test_aggregate_ignores_old_merges():
     now = datetime(2026, 11, 11, 12, tzinfo=timezone.utc)
     since = now - timedelta(days=7)

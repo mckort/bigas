@@ -847,6 +847,20 @@ def _issues_on_version(
     return issues
 
 
+def _unique_tickets(tickets: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """One row per card when the same issue is listed on more than one board."""
+    seen = set()
+    unique: List[Dict[str, Any]] = []
+    for ticket in tickets:
+        identity = str(ticket.get("ticket_id") or ticket.get("key") or "").strip()
+        if identity:
+            if identity in seen:
+                continue
+            seen.add(identity)
+        unique.append(ticket)
+    return unique
+
+
 def _week_stats(
     boards: Iterable[Dict[str, Any]],
     tickets_by_board: Dict[str, List[Dict[str, Any]]],
@@ -896,7 +910,7 @@ def _week_stats(
                 )
     cards.sort(key=lambda card: str(card.get("updated_at") or ""), reverse=True)
     releases.sort(key=lambda item: str(item.get("released_at") or ""), reverse=True)
-    cycle = aggregate_cycle_stats(all_project_tickets, since=since)
+    cycle = aggregate_cycle_stats(_unique_tickets(all_project_tickets), since=since)
     return {
         "shipped": sum(shipped.values()),
         "shipped_by_project": shipped,
