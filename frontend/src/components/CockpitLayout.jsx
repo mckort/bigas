@@ -26,6 +26,7 @@ import {
   shipConfirmPrompt,
 } from '../lib/deployProgress'
 import { WEEKLY_ACTIONS, cursorPrompt, openAgentThread, sendToAgent, timeAgo } from '../lib/cockpit'
+import { cycleTimeLabel, formatHours } from '../lib/cycleTime'
 import { featureEnabled } from '../lib/features'
 import { linkify } from '../lib/linkify'
 import { SettingsButton } from './AgentSettings'
@@ -802,7 +803,12 @@ function CardLink({ card, onOpen }) {
       className="w-full text-left py-1.5 px-1 -mx-1 rounded flex gap-2 items-baseline hover:bg-surface disabled:cursor-default"
     >
       <span className="font-mono text-xs flex-none">{card.key}</span>
-      <span className="text-sm truncate flex-1">{card.title || 'Untitled'}</span>
+      <span className="text-sm truncate flex-1 min-w-0">
+        <span className="truncate block">{card.title || 'Untitled'}</span>
+        {cycleTimeLabel(card) && (
+          <span className="text-[11px] text-muted block truncate">{cycleTimeLabel(card)}</span>
+        )}
+      </span>
       <span className="text-[11px] text-muted flex-none">{statusLabel(card.status)}</span>
     </button>
   )
@@ -1076,6 +1082,37 @@ function WeekTiles({ week, money, moneyError, onOpen }) {
         value={(week.releases || []).length}
         sub={releaseSub || 'None'}
         onClick={() => onOpen('releases')}
+      />,
+    )
+    const avgPr = formatHours(week.avg_hours_to_pr)
+    const avgMerge = formatHours(week.avg_hours_to_merge)
+    const cycleLoading = week.cycle_sample_count == null && week.shipped == null
+    tiles.push(
+      <Tile
+        key="cycle-pr"
+        label="Avg to PR, 7 days"
+        value={cycleLoading ? '…' : avgPr || '—'}
+        sub={
+          cycleLoading
+            ? 'Loading…'
+            : week.cycle_pr_sample_count
+              ? `${week.cycle_pr_sample_count} card${week.cycle_pr_sample_count === 1 ? '' : 's'} with stamps`
+              : 'Needs In Progress → PR stamps'
+        }
+      />,
+    )
+    tiles.push(
+      <Tile
+        key="cycle-merge"
+        label="Avg to merge, 7 days"
+        value={cycleLoading ? '…' : avgMerge || '—'}
+        sub={
+          cycleLoading
+            ? 'Loading…'
+            : week.cycle_sample_count
+              ? `${week.cycle_sample_count} card${week.cycle_sample_count === 1 ? '' : 's'} with stamps`
+              : 'Needs In Progress → merge stamps'
+        }
       />,
     )
   }
@@ -1379,6 +1416,9 @@ function TicketDetail({ item, comment, setComment, reloadKey = 0 }) {
           </a>
         )}
       </div>
+      {cycleTimeLabel(full || item.ticket) && (
+        <p className="text-xs text-muted">{cycleTimeLabel(full || item.ticket)}</p>
+      )}
       {error && <p className="text-sm text-red-600">{error}</p>}
       {!full && !error && <p className="text-sm text-muted">Loading the card…</p>}
       {full && (

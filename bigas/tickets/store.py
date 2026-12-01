@@ -11,6 +11,7 @@ from bigas.okr.model import normalize_key_results, promote_objective_type
 from bigas.portfolio import ISSUE_KEY_RE as _ISSUE_KEY_RE
 from bigas.portfolio import issue_number_from_key, project_key_from_issue_key
 from bigas.tickets.constants import ISSUE_TYPES, columns_for_board, is_valid_status, normalize_issue_type
+from bigas.tickets.cycle_time import is_final_approval_status, is_in_progress_status
 from bigas import firestore_cache as fc
 from bigas.tickets.labels import has_marketing, normalize_labels, resolve_ticket_labels
 
@@ -145,6 +146,9 @@ def _compose_ticket(
         "created_at": now,
         "updated_at": now,
         "done_at": now if status == "Done" else "",
+        "in_progress_at": now if is_in_progress_status(status) else "",
+        "pr_created_at": "",
+        "pr_merged_at": "",
     }
 
 
@@ -247,6 +251,9 @@ def _apply_ticket_field_updates(
         "target_kr",
         "okr_learning_log",
         "done_at",
+        "in_progress_at",
+        "pr_created_at",
+        "pr_merged_at",
     }
     for key, value in fields.items():
         if key not in allowed:
@@ -271,6 +278,21 @@ def _apply_ticket_field_updates(
                 updates["done_at"] = _utcnow_iso()
             elif st != "Done" and old_status == "Done":
                 updates["done_at"] = ""
+            # First entry into In Progress wins; re-entry does not reset the stamp.
+            if (
+                is_in_progress_status(st)
+                and not is_in_progress_status(old_status)
+                and not str(ticket.get("in_progress_at") or "").strip()
+                and "in_progress_at" not in fields
+            ):
+                updates["in_progress_at"] = _utcnow_iso()
+            if (
+                is_final_approval_status(st)
+                and not is_final_approval_status(old_status)
+                and not str(ticket.get("pr_merged_at") or "").strip()
+                and "pr_merged_at" not in fields
+            ):
+                updates["pr_merged_at"] = _utcnow_iso()
         elif key == "title":
             title = (value or "").strip()
             if title:
@@ -344,6 +366,9 @@ def _apply_ticket_field_updates(
         elif key == "done_at":
             stamp = str(value or "").strip()
             updates["done_at"] = stamp
+        elif key in {"in_progress_at", "pr_created_at", "pr_merged_at"}:
+            # Explicit writes win (tests / rare backfills). Empty clears.
+            updates[key] = str(value or "").strip()
         elif key == "issue_type":
             itype = normalize_issue_type(value)
             if itype in _GOAL_ISSUE_TYPES:

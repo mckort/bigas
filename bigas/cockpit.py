@@ -35,6 +35,7 @@ from bigas.tickets.constants import (
     is_in_release_cut,
     resolve_column_status,
 )
+from bigas.tickets.cycle_time import aggregate_cycle_stats, ticket_cycle_metrics
 from bigas.tickets.semver import versions_match
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,7 @@ _GPW_PHASE_LABELS = {
 
 def _slim_ticket(ticket: Dict[str, Any], board: Dict[str, Any]) -> Dict[str, Any]:
     review = ticket.get("review") if isinstance(ticket.get("review"), dict) else {}
+    cycle = ticket_cycle_metrics(ticket)
     return {
         "ticket_id": ticket.get("ticket_id"),
         "board_id": ticket.get("board_id") or board.get("board_id"),
@@ -105,6 +107,11 @@ def _slim_ticket(ticket: Dict[str, Any], board: Dict[str, Any]) -> Dict[str, Any
         "agent_url": ticket.get("agent_url") or "",
         "pr_url": str(review.get("pr_url") or ""),
         "comment_count": ticket.get("comment_count") or 0,
+        "in_progress_at": cycle["in_progress_at"],
+        "pr_created_at": cycle["pr_created_at"],
+        "pr_merged_at": cycle["pr_merged_at"],
+        "hours_to_pr": cycle["hours_to_pr"],
+        "hours_to_merge": cycle["hours_to_merge"],
     }
 
 
@@ -787,12 +794,18 @@ _WEEK_SKIP_TYPES = ("Epic", "Objective")
 
 def _week_card(ticket: Dict[str, Any], project: str) -> Dict[str, Any]:
     status = ticket.get("status") or ""
+    cycle = ticket_cycle_metrics(ticket)
     return {
         "key": ticket.get("key") or "",
         "title": ticket.get("title") or ticket.get("summary") or "",
         "project_key": project,
         "status": resolve_column_status(status, project_key=project) or status,
         "updated_at": ticket.get("updated_at") or "",
+        "in_progress_at": cycle["in_progress_at"],
+        "pr_created_at": cycle["pr_created_at"],
+        "pr_merged_at": cycle["pr_merged_at"],
+        "hours_to_pr": cycle["hours_to_pr"],
+        "hours_to_merge": cycle["hours_to_merge"],
     }
 
 
@@ -842,20 +855,23 @@ def _week_stats(
 ) -> Dict[str, Any]:
     """Cards that reached Final approval or Done, and releases shipped, in the last 7 days.
 
-    Tickets carry no status history, so a card counts by its last update while
-    in a shipped column. Good enough for a weekly glance. Each release also
-    lists the cards tagged with that version, including ones last touched earlier.
+    Shipped count still uses last update while in a shipped column (no full
+    status history). Cycle-time averages use ``pr_merged_at`` + ``in_progress_at``
+    when those stamps exist. Each release also lists the cards tagged with that
+    version, including ones last touched earlier.
     """
     since = now - WEEK
     shipped: Dict[str, int] = {}
     cards: List[Dict[str, Any]] = []
     tickets_by_project: Dict[str, List[Dict[str, Any]]] = {}
+    all_project_tickets: List[Dict[str, Any]] = []
     for board in boards:
         key = (board.get("project_key") or "").strip().upper()
         if not key:
             continue
         tickets = list(tickets_by_board.get(board.get("board_id") or "", []) or [])
         tickets_by_project.setdefault(key, []).extend(tickets)
+        all_project_tickets.extend(tickets)
         for t in tickets:
             if (t.get("issue_type") or "") in _WEEK_SKIP_TYPES:
                 continue
@@ -880,11 +896,13 @@ def _week_stats(
                 )
     cards.sort(key=lambda card: str(card.get("updated_at") or ""), reverse=True)
     releases.sort(key=lambda item: str(item.get("released_at") or ""), reverse=True)
+    cycle = aggregate_cycle_stats(all_project_tickets, since=since)
     return {
         "shipped": sum(shipped.values()),
         "shipped_by_project": shipped,
         "cards": cards,
         "releases": releases,
+        **cycle,
     }
 
 
@@ -949,6 +967,12 @@ def build_cockpit(
             "shipped": None,
             "shipped_by_project": None,
             "cards": None,
+            "avg_hours_to_pr": None,
+            "median_hours_to_pr": None,
+            "avg_hours_to_merge": None,
+            "median_hours_to_merge": None,
+            "cycle_sample_count": None,
+            "cycle_pr_sample_count": None,
             "releases": [{**item, "issues": None} for item in (week.get("releases") or [])],
         }
         needs_out = None
