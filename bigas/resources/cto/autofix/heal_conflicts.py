@@ -38,7 +38,13 @@ def _refresh_until_mergeable_known(
     *,
     initial: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
-    pr = initial if isinstance(initial, dict) else {}
+    # List-PR payloads omit mergeable. Treating them as populated sleeps 1.5s
+    # before the first GET. Keep initial only when merge status is already set.
+    pr = (
+        initial
+        if isinstance(initial, dict) and initial.get("mergeable") is not None
+        else {}
+    )
     for attempt in range(_MERGEABLE_RETRIES):
         if not pr:
             pr = gh.get_pull_request(owner, repo, pr_number)

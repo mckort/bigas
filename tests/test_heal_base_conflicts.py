@@ -16,12 +16,14 @@ class FakeGH:
         self.opens = list(opens or [])
         self.details = dict(details or {})
         self.listed = []
+        self.gets = []
 
     def list_open_pull_requests(self, owner, repo, *, base=None, **kwargs):
         self.listed.append((owner, repo, base))
         return list(self.opens)
 
     def get_pull_request(self, owner, repo, pr_number):
+        self.gets.append(pr_number)
         if pr_number in self.details:
             return dict(self.details[pr_number])
         for row in self.opens:
@@ -83,6 +85,42 @@ def test_list_conflicted_open_prs_filters_drafts_and_clean(monkeypatch):
     assert reasons[11] == "draft"
     assert reasons[12] == "not_conflicted"
     assert reasons[13] == "excluded"
+    # List rows that already include mergeable are not refetched.
+    assert gh.gets == []
+
+
+def test_list_rows_without_mergeable_fetch_before_sleep(monkeypatch):
+    sleeps = []
+    gh = FakeGH(
+        opens=[{"number": 10, "draft": False, "title": "Feature A"}],
+        details={
+            10: {
+                "number": 10,
+                "title": "Feature A",
+                "html_url": "https://github.com/acme/app/pull/10",
+                "mergeable": False,
+                "mergeable_state": "dirty",
+                "head": {"ref": "feat-a"},
+            }
+        },
+    )
+    monkeypatch.setattr(
+        "bigas.resources.cto.autofix.heal_conflicts.GitHubPRCommentClient",
+        lambda token: gh,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.cto.autofix.heal_conflicts.time.sleep",
+        lambda seconds: sleeps.append(seconds),
+    )
+    result = list_conflicted_open_prs(
+        repo="acme/app",
+        base_branch="main",
+        github_token="t",
+    )
+    assert gh.gets == [10]
+    assert sleeps == []
+    assert result["conflicted_count"] == 1
+    assert result["conflicted"][0]["pr_number"] == 10
 
 
 def test_summarize_heal_base_conflicts_result():
