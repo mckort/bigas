@@ -68,6 +68,10 @@ function isTodoColumn(col) {
   return String(col || '').trim().toLowerCase() === 'to do'
 }
 
+function isFinalApprovalStatus(status) {
+  return String(status || '').trim() === 'Final approval (manual)'
+}
+
 function ColumnHeading({ col, visibleCount, hiddenDoneCount, showOlderDone, searchActive, onToggleOlder }) {
   const showOlderToggle = isDoneStatus(col) && !searchActive && (hiddenDoneCount > 0 || showOlderDone)
   return (
@@ -375,7 +379,22 @@ function TicketLinks({ ticket, className = '' }) {
   )
 }
 
-function TicketCard({ ticket, parentEpic, parentKr, columns, onEdit, onStatusChange, onDiscuss, onFilterEpic, onFilterVersion, dragging, onDragStart, onDragEnd }) {
+function TicketCard({
+  ticket,
+  parentEpic,
+  parentKr,
+  columns,
+  onEdit,
+  onStatusChange,
+  onDiscuss,
+  onUpNextChange,
+  onFilterEpic,
+  onFilterVersion,
+  dragging,
+  onDragStart,
+  onDragEnd,
+  showUpNext = false,
+}) {
   const results = keyResultsOf(ticket)
   const fixVersion = ticketFixVersion(ticket)
   const cycleLabel = cycleTimeLabel(ticket)
@@ -492,7 +511,7 @@ function TicketCard({ ticket, parentEpic, parentKr, columns, onEdit, onStatusCha
       <div className="mt-2 flex justify-end">
         <ActorBadge actor={ticket.assignee} compact />
       </div>
-      <div className="flex gap-2 mt-3">
+      <div className="flex items-center justify-between gap-2 mt-3">
         <button
           type="button"
           onClick={() => onDiscuss(ticket)}
@@ -500,6 +519,25 @@ function TicketCard({ ticket, parentEpic, parentKr, columns, onEdit, onStatusCha
         >
           Discuss
         </button>
+        {showUpNext && !isDoneStatus(ticket.status) && !isFinalApprovalStatus(ticket.status) && (
+          <label
+            className="inline-flex items-center gap-1.5 text-xs text-muted select-none cursor-pointer min-h-[32px]"
+            onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <input
+              type="checkbox"
+              className="rounded border-border"
+              checked={Boolean(ticket.up_next)}
+              onChange={(e) => {
+                e.stopPropagation()
+                onUpNextChange?.(ticket, e.target.checked)
+              }}
+              onMouseDown={(e) => e.stopPropagation()}
+            />
+            <span>Up next</span>
+          </label>
+        )}
       </div>
     </div>
   )
@@ -1929,6 +1967,27 @@ export default function BoardLayout({ user, onLogout, onDiscussTicket, onSwitchV
     }
   }
 
+  const handleUpNextChange = async (ticket, upNext) => {
+    setBoardError('')
+    const previous = Boolean(ticket.up_next)
+    setTickets((current) =>
+      current.map((row) =>
+        row.ticket_id === ticket.ticket_id ? { ...row, up_next: upNext } : row
+      )
+    )
+    try {
+      await updateTicket(ticket.ticket_id, { up_next: upNext })
+      trackWeeklyActiveFounder('board')
+    } catch (err) {
+      setTickets((current) =>
+        current.map((row) =>
+          row.ticket_id === ticket.ticket_id ? { ...row, up_next: previous } : row
+        )
+      )
+      setBoardError(err.message || 'Could not update Up next')
+    }
+  }
+
   const handleSearchKeyDown = async (event) => {
     if (event.key !== 'Enter') return
     const key = ticketSearchKey(ticketSearch)
@@ -2321,6 +2380,8 @@ export default function BoardLayout({ user, onLogout, onDiscussTicket, onSwitchV
                       onEdit={openEditTicket}
                       onStatusChange={handleStatusChange}
                       onDiscuss={onDiscussTicket}
+                      onUpNextChange={handleUpNextChange}
+                      showUpNext={Boolean(activeBoard?.workflow_enabled)}
                       onFilterEpic={setEpicFilter}
                       onFilterVersion={setVersionFilter}
                       dragging={dragTicket?.ticket_id === ticket.ticket_id}
@@ -2367,6 +2428,8 @@ export default function BoardLayout({ user, onLogout, onDiscussTicket, onSwitchV
                       onEdit={openEditTicket}
                       onStatusChange={handleStatusChange}
                       onDiscuss={onDiscussTicket}
+                      onUpNextChange={handleUpNextChange}
+                      showUpNext={Boolean(activeBoard?.workflow_enabled)}
                       onFilterEpic={setEpicFilter}
                       onFilterVersion={setVersionFilter}
                       dragging={dragTicket?.ticket_id === ticket.ticket_id}

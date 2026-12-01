@@ -76,6 +76,7 @@ TOOL_TIERS: Dict[str, str] = {
     "publish_passorfund_case_blog": PROPOSE,  # opens reviewable VFA + PoF content PRs; Discord notify
     "review_and_comment_pr": PROPOSE,
     "run_qa": PROPOSE,
+    "run_up_next": PROPOSE,
     "update_ticket": PROPOSE,
     "weekly_okr_pulse": PROPOSE,
     "weekly_okr_plan": PROPOSE,

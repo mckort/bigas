@@ -42,6 +42,7 @@ def _result_from_ticket(updated: Dict[str, Any], *, key: str) -> Dict[str, Any]:
         "description": updated.get("description") or "",
         "reporter": updated.get("reporter"),
         "assignee": updated.get("assignee"),
+        "up_next": bool(updated.get("up_next")),
         "source": "internal_board",
     }
 
@@ -118,6 +119,8 @@ class UpdateTicketService:
         description: Optional[str] = None,
         assignee: Any = None,
         assignee_set: bool = False,
+        up_next: Optional[bool] = None,
+        up_next_set: bool = False,
         user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         key = normalize_issue_key(issue_key)
@@ -125,8 +128,10 @@ class UpdateTicketService:
             raise UpdateTicketError("issue_key is required")
         raw_status = str(status or "").strip()
         has_description = description is not None
-        if not raw_status and not has_description and not assignee_set:
-            raise UpdateTicketError("status, description, or assignee is required")
+        if not raw_status and not has_description and not assignee_set and not up_next_set:
+            raise UpdateTicketError(
+                "status, description, assignee, or up_next is required"
+            )
 
         from bigas.tickets.config import use_internal_board
         from bigas.tickets.store import get_ticket_store
@@ -146,21 +151,29 @@ class UpdateTicketService:
                         str(description or ""),
                         user_id=user_id,
                     )
-                if assignee_set and ticket:
+                if (assignee_set or up_next_set) and ticket:
                     board = svc._store.get_board(ticket.get("board_id") or "")
                     from bigas.tickets.service import _sync_user_id
 
                     owner_id = user_id or (board or {}).get("user_id") or _sync_user_id()
+                    fields: Dict[str, Any] = {}
+                    if assignee_set:
+                        fields["assignee"] = assignee
+                    if up_next_set:
+                        fields["up_next"] = bool(up_next)
                     updated = svc.update_ticket(
                         ticket["ticket_id"],
                         user_id=owner_id,
-                        assignee=assignee,
+                        **fields,
                     )
             except ValueError as exc:
                 raise UpdateTicketError(str(exc)) from exc
             if not updated:
                 raise UpdateTicketError(f"Ticket {key} not found")
             return _result_from_ticket(updated, key=key)
+
+        if up_next_set:
+            raise UpdateTicketError("up_next is only supported on the internal board")
 
         from bigas.portfolio import project_key_from_issue_key
 

@@ -116,6 +116,12 @@ class InternalTicketAutomation:
                     approval_status=self._config.status_description_approval,
                 )
                 self._notify_pm(issue_key, result, self._config.status_description_approval)
+                gate = self._maybe_up_next_auto_advance(
+                    issue_key,
+                    approval_status=self._config.status_description_approval,
+                )
+                if gate:
+                    result = {**(result or {}), "up_next_gate": gate}
             elif handler == HANDLER_DESIGN:
                 result = DesignPlanHandler(jira=jira).run(
                     issue_key=issue_key,
@@ -123,6 +129,12 @@ class InternalTicketAutomation:
                     approval_status=self._config.status_design_approval,
                 )
                 self._notify_cto(issue_key, result, self._config.status_design_approval)
+                gate = self._maybe_up_next_auto_advance(
+                    issue_key,
+                    approval_status=self._config.status_design_approval,
+                )
+                if gate:
+                    result = {**(result or {}), "up_next_gate": gate}
             else:
                 ticket = self._adapter._ticket(issue_key)
                 labels = []
@@ -150,6 +162,27 @@ class InternalTicketAutomation:
             except Exception:
                 pass
             return {"ok": False, "error": str(exc), "issue_key": issue_key}
+
+    def _maybe_up_next_auto_advance(
+        self,
+        issue_key: str,
+        *,
+        approval_status: str,
+    ) -> Dict[str, Any]:
+        from bigas.tickets.up_next import maybe_auto_advance_gate
+
+        ticket = self._adapter._ticket(issue_key)
+        artifact = str((ticket or {}).get("description") or "")
+        try:
+            return maybe_auto_advance_gate(
+                issue_key=issue_key,
+                approval_status=approval_status,
+                artifact_text=artifact,
+                add_comment=self._adapter.add_comment,
+            )
+        except Exception:
+            logger.exception("Up next auto-advance failed for %s", issue_key)
+            return {"ok": False, "error": "up_next_auto_advance_failed", "issue_key": issue_key}
 
     def _notify_okr_plan(self, issue_key: str, result: Dict[str, Any], approval: str) -> None:
         from bigas.discord_webhook import post_to_discord
