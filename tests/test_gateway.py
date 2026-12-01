@@ -87,6 +87,7 @@ def test_unknown_tools_need_approval_and_reads_are_look():
     assert tool_tier("brand_new_tool") == ACT
     assert tool_tier("fetch_something_new") == LOOK
     assert tool_tier("create_ticket") == PROPOSE
+    assert tool_tier("heal_base_conflicts") == LOOK
     assert tool_tier("run_up_next") == PROPOSE
     assert tool_tier("cleanup_old_reports") == NEVER
 

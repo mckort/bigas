@@ -42,6 +42,7 @@ TOOL_TIERS: Dict[str, str] = {
     "get_job_status": LOOK,
     "get_latest_report": LOOK,
     "get_stored_reports": LOOK,
+    "heal_base_conflicts": LOOK,
     "linkedin_ads_health_check": LOOK,
     "lookup_board_releases": LOOK,
     "lookup_ticket": LOOK,
@@ -65,7 +66,6 @@ TOOL_TIERS: Dict[str, str] = {
     # Propose: reviewable, reversible work.
     "autofix_followup": PROPOSE,
     "autofix_pr": PROPOSE,
-    "heal_base_conflicts": PROPOSE,
     "create_github_pr": PROPOSE,
     "create_ticket": PROPOSE,
     "draft_marketing_email": PROPOSE,
