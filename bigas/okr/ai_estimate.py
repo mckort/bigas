@@ -14,6 +14,12 @@ logger = logging.getLogger(__name__)
 
 AI_SOURCE = "ai"
 
+# Built-in boards finish on "Done". Other boards use Closed / Resolved, or a
+# labelled column such as "Done (AI)".
+_COMPLETED_STATUSES = frozenset(
+    {"done", "closed", "resolved", "completed", "shipped"}
+)
+
 _SYSTEM = (
     "You estimate Key Result progress for an AI-agent-driven company. "
     "Only score KRs listed in the request. Judge how far the journey has come "
@@ -53,22 +59,21 @@ def _clamp_current(kr: Dict[str, Any], current: float) -> float:
     return max(lo, min(hi, current))
 
 
+def _is_completed_status(status: Any) -> bool:
+    text = str(status or "").strip().lower()
+    if text in _COMPLETED_STATUSES:
+        return True
+    return text.startswith("done ") or text.startswith("done(")
+
+
 def _child_summary(
     children: Sequence[Dict[str, Any]],
     *,
     kr_id: str,
 ) -> Dict[str, Any]:
     rows = [t for t in children if str(t.get("parent_kr_id") or "").strip() == kr_id]
-    done = [
-        t
-        for t in rows
-        if str(t.get("status") or "").strip().lower() == "done"
-    ]
-    open_items = [
-        t
-        for t in rows
-        if str(t.get("status") or "").strip().lower() != "done"
-    ]
+    done = [t for t in rows if _is_completed_status(t.get("status"))]
+    open_items = [t for t in rows if not _is_completed_status(t.get("status"))]
 
     def _line(t: Dict[str, Any]) -> str:
         key = str(t.get("key") or "").strip() or "?"
@@ -173,6 +178,9 @@ def parse_ai_estimate_response(
         if not kr_id or kr_id not in targets or kr_id in seen:
             continue
         if "current" not in item:
+            continue
+        # bool is a subclass of int; float(True) would become 1.0.
+        if isinstance(item.get("current"), bool):
             continue
         try:
             current = float(item["current"])

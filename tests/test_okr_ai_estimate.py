@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 import os
 
-import pytest
-
 os.environ.setdefault("OPENAI_API_KEY", "test-key")
 os.environ.setdefault("CHAT_ENABLED", "true")
 os.environ.setdefault("CHAT_STORAGE_MODE", "memory")
@@ -143,6 +141,66 @@ def test_parse_clamps_and_skips_bad_rows():
     assert updates[0]["source"] == "ai"
     assert updates[0]["ai_note"] == "Past target"
     assert updates[0]["updated_at"] == "2026-12-01T10:00:00Z"
+
+
+def test_child_summary_counts_alternate_completed_statuses():
+    ticket = {"key": "BIG-238", "title": "Automate one project"}
+    krs = [
+        {
+            "id": "kr-ai01",
+            "title": "Journey steps",
+            "baseline": 0,
+            "target": 100,
+            "current": 0,
+            "source": "ai",
+            "measurable": True,
+        }
+    ]
+    children = [
+        {"parent_kr_id": "kr-ai01", "key": "BIG-1", "title": "Exact", "status": "Done"},
+        {"parent_kr_id": "kr-ai01", "key": "BIG-2", "title": "AI column", "status": "Done (AI)"},
+        {"parent_kr_id": "kr-ai01", "key": "BIG-3", "title": "Jira", "status": "Closed"},
+        {"parent_kr_id": "kr-ai01", "key": "BIG-4", "title": "Still going", "status": "In Progress (AI)"},
+        {"parent_kr_id": "kr-ai01", "key": "BIG-5", "title": "Queued", "status": "To Do"},
+        {"parent_kr_id": "other", "key": "BIG-6", "title": "Other KR", "status": "Done"},
+    ]
+    payload = build_ai_estimate_payload(ticket, krs, {}, children)
+    assert payload is not None
+    linked = payload["key_results"][0]["linked_work"]
+    assert linked["done_count"] == 3
+    assert linked["open_count"] == 2
+    assert any(line.startswith("BIG-2 ") for line in linked["done"])
+    assert any(line.startswith("BIG-3 ") for line in linked["done"])
+    assert any(line.startswith("BIG-4 ") for line in linked["open"])
+    assert all("BIG-6" not in line for line in linked["done"] + linked["open"])
+
+
+def test_parse_skips_boolean_current():
+    krs = [
+        {
+            "id": "kr-ai01",
+            "title": "Journey",
+            "baseline": 0,
+            "target": 100,
+            "current": 0,
+            "source": "ai",
+            "measurable": True,
+        }
+    ]
+    assert (
+        parse_ai_estimate_response(
+            {"updates": [{"id": "kr-ai01", "current": True, "ai_note": "not a score"}]},
+            key_results=krs,
+        )
+        == []
+    )
+    assert (
+        parse_ai_estimate_response(
+            {"updates": [{"id": "kr-ai01", "current": False}]},
+            key_results=krs,
+        )
+        == []
+    )
 
 
 def test_parse_invalid_json_returns_empty():
