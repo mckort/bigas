@@ -83,6 +83,22 @@ def test_update_assignee_via_store():
     assert cleared and cleared.get("assignee") is None
 
 
+def test_jira_user_object_aliases_assignee_field():
+    from bigas.tickets.actors import jira_assignee_fields
+
+    human = jira_assignee_fields(
+        {"type": "human", "id": "marcus", "display_name": "Marcus"}
+    )
+    assert human["user"] == {"displayName": "Marcus"}
+    assert human["assignee"] is human["user"]
+    agent = jira_assignee_fields(
+        {"type": "agent", "id": "grok", "display_name": "Grok"}
+    )
+    assert agent["user"] is None
+    assert agent["assignee"] is None
+    assert agent["extra_labels"] == ["agent:grok"]
+
+
 def test_default_reporter_env(monkeypatch):
     monkeypatch.setenv("BIGAS_DEFAULT_REPORTER_ID", "alex")
     monkeypatch.setenv("BIGAS_DEFAULT_REPORTER_NAME", "Alex")

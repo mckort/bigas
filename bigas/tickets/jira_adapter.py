@@ -70,7 +70,7 @@ class TicketJiraAdapter:
         if not assignee and normalized.get("assignee"):
             name = actor_display(normalized.get("assignee"))
             assignee = {"displayName": name} if name != "Unassigned" else None
-        reporter = reporter_map.get("assignee")
+        reporter = reporter_map.get("user")
         if not reporter and normalized.get("reporter"):
             reporter = {"displayName": actor_display(normalized.get("reporter"))}
         fix_version = (ticket.get("fix_version") or "").strip() or None

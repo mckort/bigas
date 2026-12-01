@@ -254,20 +254,23 @@ def jira_agent_label(actor: Optional[Dict[str, str]]) -> Optional[str]:
 
 
 def jira_assignee_fields(actor: Optional[Dict[str, str]]) -> Dict[str, Any]:
-    """Map an actor to Jira-shaped fields (native assignee or agent label)."""
+    """Map an actor to a Jira user object and any agent labels.
+
+    ``user`` is that Jira user object (``displayName``), for either the
+    assignee or the reporter field. ``assignee`` is the same object.
+    """
     if not actor:
-        return {"assignee": None, "extra_labels": []}
-    if actor.get("type") == "human":
+        user = None
+        extra_labels: List[str] = []
+    elif actor.get("type") == "human":
         name = str(actor.get("display_name") or actor.get("id") or "").strip()
-        return {
-            "assignee": {"displayName": name} if name else None,
-            "extra_labels": [],
-        }
-    label = jira_agent_label(actor)
-    return {
-        "assignee": None,
-        "extra_labels": [label] if label else [],
-    }
+        user = {"displayName": name} if name else None
+        extra_labels = []
+    else:
+        label = jira_agent_label(actor)
+        user = None
+        extra_labels = [label] if label else []
+    return {"user": user, "assignee": user, "extra_labels": extra_labels}
 
 
 def list_assignable_actor_options(extra_agents: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, str]]:
