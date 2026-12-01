@@ -312,8 +312,8 @@ def _apply_ticket_field_updates(
                 and "pr_merged_at" not in fields
             ):
                 updates["pr_merged_at"] = _utcnow_iso()
-            # Up next queue ends once the card reaches Final approval.
-            if is_final_approval_status(st) and ticket.get("up_next"):
+            # Up next queue ends once the card reaches Final approval or Done.
+            if (is_final_approval_status(st) or st == "Done") and ticket.get("up_next"):
                 updates["up_next"] = False
         elif key == "title":
             title = (value or "").strip()

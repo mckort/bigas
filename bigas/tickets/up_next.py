@@ -1,7 +1,6 @@
 """Up next queue: gate auto-advance and run_up_next orchestration."""
 from __future__ import annotations
 
-import json
 import logging
 import re
 from dataclasses import dataclass
@@ -15,12 +14,19 @@ from bigas.tickets.cycle_time import is_final_approval_status
 logger = logging.getLogger(__name__)
 
 DEFAULT_PARALLEL_CAP = 3
+MAX_PARALLEL_CAP = 10
 RESEARCH_STATUS = "Research and describe (AI)"
 _TERMINAL_QUEUE_STATUSES = frozenset({"Done", "Final approval (manual)"})
 _OPEN_QUESTION_HEADING = re.compile(
     r"(?im)^#{1,3}\s*(open questions?|blocking questions?|needs? human|human input)\s*$"
 )
 _QUESTION_LINE = re.compile(r"(?m)^\s*[-*]?\s*.+\?\s*$")
+# Lines models write when the Open questions section is empty. "None" is four
+# characters, so a length check alone treats it as a blocking question.
+_PLACEHOLDER_OPEN_QUESTION = re.compile(
+    r"^(none|n/a|no(ne)?\s+(open\s+)?questions?|nothing\s+blocking|tbd)\.?$",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -81,7 +87,11 @@ def heuristic_gate_judgment(artifact_text: str) -> GateJudgment:
                 break
             if stripped and not stripped.startswith("```"):
                 section_qs.append(stripped.lstrip("-* ").strip())
-    section_qs = [q for q in section_qs if len(q) > 3][:12]
+    section_qs = [
+        q
+        for q in section_qs
+        if len(q) > 3 and not _PLACEHOLDER_OPEN_QUESTION.match(q)
+    ][:12]
     if section_qs:
         return GateJudgment(
             advance=False,
@@ -120,43 +130,37 @@ def judge_gate(
     ticket: Dict[str, Any],
     approval_status: str,
     artifact_text: str = "",
-    llm_complete: Optional[Callable[..., str]] = None,
 ) -> GateJudgment:
-    """Return whether Up next should auto-approve this manual gate."""
-    base = heuristic_gate_judgment(artifact_text or ticket.get("description") or "")
-    if llm_complete is None:
-        return base
-    prompt = (
-        "You gate Bigas board auto-approval for Up next tickets.\n"
-        f"Gate: {approval_status}\n"
-        f"Ticket: {ticket.get('key')} — {ticket.get('title')}\n"
-        "Advance only if a human does not need to answer an important open question.\n"
-        "Reply with JSON only: {\"advance\": true|false, \"questions\": [\"...\"], \"reason\": \"...\"}.\n\n"
-        f"Artifact:\n{(artifact_text or ticket.get('description') or '')[:8000]}"
-    )
-    try:
-        raw = (llm_complete(prompt) or "").strip()
-        start = raw.find("{")
-        end = raw.rfind("}")
-        if start < 0 or end <= start:
-            return base
-        data = json.loads(raw[start : end + 1])
-        questions = [
-            str(item).strip()
-            for item in (data.get("questions") or [])
-            if str(item).strip()
-        ]
-        advance = bool(data.get("advance"))
-        if questions:
-            advance = False
-        return GateJudgment(
-            advance=advance,
-            questions=questions,
-            reason=str(data.get("reason") or "").strip() or base.reason,
-        )
-    except Exception:
-        logger.warning("Up next gate LLM failed; using heuristic", exc_info=True)
-        return base
+    """Return whether Up next should auto-approve this manual gate.
+
+    Heuristic only. ``approval_status`` is part of the judge callable contract
+    shared with callers and test doubles.
+    """
+    return heuristic_gate_judgment(artifact_text or str(ticket.get("description") or ""))
+
+
+def _most_recent_comment_body(ticket: Dict[str, Any]) -> str:
+    """Body of the newest comment, or empty when the ticket has none."""
+    comments = ticket.get("comments") or []
+    if not isinstance(comments, list) or not comments:
+        return ""
+
+    def _sort_key(pair: tuple) -> tuple:
+        index, comment = pair
+        if isinstance(comment, dict):
+            stamp = str(comment.get("created_at") or comment.get("created") or "")
+        else:
+            stamp = ""
+        return (stamp, index)
+
+    _, latest = max(enumerate(comments), key=_sort_key)
+    if not isinstance(latest, dict):
+        return ""
+    return str(latest.get("body") or "").lstrip()
+
+
+def _bounded_parallel_cap(parallel_cap: int) -> int:
+    return max(1, min(int(parallel_cap), MAX_PARALLEL_CAP))
 
 
 def maybe_auto_advance_gate(
@@ -206,11 +210,12 @@ def maybe_auto_advance_gate(
         TicketJiraAdapter().add_comment(key, text)
 
     if not judgment.advance:
-        lines = "\n".join(f"- {q}" for q in judgment.questions) or "- (unspecified)"
-        _comment(
-            f"{BIGAS_COMMENT_MARKER} Up next paused at **{approval_status}**: "
-            f"{judgment.reason or 'needs human review'}.\n{lines}"
-        )
+        prefix = f"{BIGAS_COMMENT_MARKER} Up next paused at **{approval_status}**"
+        if not _most_recent_comment_body(ticket).startswith(prefix):
+            lines = "\n".join(f"- {q}" for q in judgment.questions) or "- (unspecified)"
+            _comment(
+                f"{prefix}: {judgment.reason or 'needs human review'}.\n{lines}"
+            )
         return {
             "ok": True,
             "skipped": False,
@@ -343,7 +348,7 @@ def run_up_next(
         raise ValueError("project_key is required")
     store = store or get_ticket_store()
     tickets = list_up_next_tickets(project_key=key, store=store)
-    plan = plan_up_next_batches(tickets, parallel_cap=max(1, int(parallel_cap)))
+    plan = plan_up_next_batches(tickets, parallel_cap=_bounded_parallel_cap(parallel_cap))
 
     started: List[str] = []
     advanced: List[str] = []

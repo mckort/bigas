@@ -18,8 +18,10 @@ from bigas.tickets.attachments import reset_attachment_blob_store_for_tests, set
 from bigas.tickets.release_store import reset_release_store_for_tests
 from bigas.tickets.store import MemoryTicketStore, get_ticket_store
 from bigas.tickets.up_next import (
+    MAX_PARALLEL_CAP,
     GateJudgment,
     heuristic_gate_judgment,
+    judge_gate,
     maybe_auto_advance_gate,
     plan_up_next_batches,
     run_up_next,
@@ -65,6 +67,20 @@ def test_up_next_cleared_on_final_approval():
         status="Final approval (manual)",
     )
     assert updated["status"] == "Final approval (manual)"
+    assert updated["up_next"] is False
+
+
+def test_up_next_cleared_when_moved_directly_to_done():
+    store = get_ticket_store()
+    board = store.create_board("u1", name="BIG", project_key="BIG")
+    ticket = store.create_ticket(
+        board["board_id"],
+        title="Skip the gate",
+        status="In Progress",
+    )
+    store.update_ticket(ticket["ticket_id"], up_next=True)
+    updated = store.update_ticket(ticket["ticket_id"], status="Done")
+    assert updated["status"] == "Done"
     assert updated["up_next"] is False
 
 
@@ -121,6 +137,48 @@ def test_heuristic_gate_blocks_open_questions_section():
 def test_heuristic_gate_advances_without_blocking_questions():
     text = "## AI Research\n\nShip the checkbox on project boards.\n"
     judgment = heuristic_gate_judgment(text)
+    assert judgment.advance is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "## Open Questions\n- None\n",
+        "## Open Questions\nNone.\n",
+        "### Open questions\nNo open questions\n",
+        "## Open questions\n- No open questions.\n",
+        "## Blocking questions\nN/A.\n",
+        "## Open questions\n- nothing blocking\n",
+        "## Needs human\nTBD.\n",
+        "## Open questions\n- No questions\n",
+    ],
+)
+def test_heuristic_gate_ignores_placeholder_open_questions(text):
+    judgment = heuristic_gate_judgment(text)
+    assert judgment.advance is True
+    assert judgment.questions == []
+
+
+def test_heuristic_gate_keeps_real_question_next_to_placeholder():
+    text = "## Open Questions\n- None\n- Which pricing tier?\n"
+    judgment = heuristic_gate_judgment(text)
+    assert judgment.advance is False
+    assert any("pricing" in q.lower() for q in judgment.questions)
+    assert all(q.lower() != "none" for q in judgment.questions)
+
+
+def test_heuristic_gate_blocks_open_question_without_mark():
+    text = "## Open questions\n- Confirm the API shape with the founder\n"
+    judgment = heuristic_gate_judgment(text)
+    assert judgment.advance is False
+
+
+def test_judge_gate_uses_heuristic_for_empty_open_questions():
+    judgment = judge_gate(
+        ticket={"key": "BIG-1", "title": "Ship", "description": ""},
+        approval_status="Description approval (manual)",
+        artifact_text="## Open Questions\nNone.\n",
+    )
     assert judgment.advance is True
 
 
@@ -181,6 +239,45 @@ def test_maybe_auto_advance_stays_when_blocking():
     assert moved == []
     refreshed = store.get_ticket(ticket["ticket_id"])
     assert refreshed["status"] == "Design approval (manual)"
+
+
+def test_pause_comment_is_not_repeated_until_a_newer_comment():
+    store = get_ticket_store()
+    board = store.create_board("u1", name="BIG", project_key="BIG")
+    ticket = store.create_ticket(
+        board["board_id"],
+        title="Needs human",
+        description="## Open questions\n\n- Confirm API shape?\n",
+        status="Design approval (manual)",
+    )
+    store.update_ticket(ticket["ticket_id"], up_next=True)
+    comments = []
+
+    def add_comment(key, body):
+        comments.append(body)
+        row = store.get_ticket_by_key(key)
+        store.add_comment(row["ticket_id"], body, author_name="Bigas")
+
+    kwargs = dict(
+        issue_key=ticket["key"],
+        approval_status="Design approval (manual)",
+        artifact_text=ticket["description"],
+        set_status=lambda key, status: None,
+        add_comment=add_comment,
+    )
+    first = maybe_auto_advance_gate(**kwargs)
+    second = maybe_auto_advance_gate(**kwargs)
+    assert first["advanced"] is False
+    assert second["advanced"] is False
+    assert len(comments) == 1
+    assert comments[0].startswith(
+        "[bigas-jira-ai] Up next paused at **Design approval (manual)**"
+    )
+
+    store.add_comment(ticket["ticket_id"], "Still unclear.", author_name="Ada")
+    third = maybe_auto_advance_gate(**kwargs)
+    assert third["advanced"] is False
+    assert len(comments) == 2
 
 
 def test_maybe_auto_advance_never_final():
@@ -253,6 +350,48 @@ def test_run_up_next_dry_run_and_start():
     assert set(live["started"]) == {a["key"], b["key"]}
     assert store.get_ticket(a["ticket_id"])["status"] == "Research and describe (AI)"
     assert "Started 2" in live["summary"]
+
+
+def test_run_up_next_does_not_repeat_pause_comments():
+    store = get_ticket_store()
+    board = store.create_board("u1", name="BIG", project_key="BIG")
+    ticket = store.create_ticket(
+        board["board_id"],
+        title="Waiting",
+        description="## Open questions\n- Which tier?\n",
+        status="Description approval (manual)",
+    )
+    store.update_ticket(ticket["ticket_id"], up_next=True)
+
+    def set_status(key, status):
+        row = store.get_ticket_by_key(key)
+        return store.update_ticket(row["ticket_id"], status=status)
+
+    first = run_up_next(project_key="BIG", store=store, set_status=set_status)
+    second = run_up_next(project_key="BIG", store=store, set_status=set_status)
+    comments = store.list_comments(ticket["ticket_id"])
+    assert first["waiting_human"] == [ticket["key"]]
+    assert second["waiting_human"] == [ticket["key"]]
+    assert len(comments) == 1
+    assert "Up next paused" in comments[0]["body"]
+
+
+def test_run_up_next_clamps_parallel_cap():
+    store = get_ticket_store()
+    board = store.create_board("u1", name="BIG", project_key="BIG")
+    for index in range(MAX_PARALLEL_CAP + 2):
+        ticket = store.create_ticket(board["board_id"], title=f"Task {index}")
+        store.update_ticket(ticket["ticket_id"], up_next=True)
+
+    result = run_up_next(
+        project_key="BIG",
+        dry_run=True,
+        store=store,
+        parallel_cap=100,
+    )
+    assert MAX_PARALLEL_CAP == 10
+    assert len(result["started"]) == MAX_PARALLEL_CAP
+    assert len(result["blocked"]) == 2
 
 
 def test_run_up_next_empty_queue():

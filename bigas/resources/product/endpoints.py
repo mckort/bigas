@@ -865,8 +865,9 @@ def run_up_next_endpoint():
 
     Marks are set on the board (Up next checkbox). This moves eligible To Do
     cards into Research and describe (AI) and retries auto-advance at
-    Description/Design approval when safe. Prefer this over manually walking
-    columns when the user says "big go", "big up next", or similar.
+    Description/Design approval when safe. parallel_cap is clamped to 10.
+    Prefer this over manually walking columns when the user says "big go",
+    "big up next", or similar.
     """
     data = request.json if isinstance(request.json, dict) else {}
     project_key = str(data.get("project_key") or "").strip().upper()
@@ -879,12 +880,12 @@ def run_up_next_endpoint():
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "parallel_cap must be an integer"}), 400
     try:
-        from bigas.tickets.up_next import run_up_next
+        from bigas.tickets.up_next import MAX_PARALLEL_CAP, run_up_next
 
         result = run_up_next(
             project_key=project_key,
             dry_run=dry_run,
-            parallel_cap=cap,
+            parallel_cap=max(1, min(cap, MAX_PARALLEL_CAP)),
         )
         return jsonify(result)
     except ValueError as e:
@@ -1608,7 +1609,10 @@ def get_manifest():
                         },
                         "parallel_cap": {
                             "type": "integer",
-                            "description": "Max To Do tickets to kick into Research at once (default 3).",
+                            "description": (
+                                "Max To Do tickets to kick into Research at once "
+                                "(default 3, maximum 10)."
+                            ),
                             "default": 3,
                         },
                     },
