@@ -1,7 +1,15 @@
-"""Compact objective cards for the cockpit Goals strip."""
+"""Compact objective cards for the cockpit Goals strip.
+
+KR status numbers (sessions, customers, …) move on a daily cadence, so the
+assembled strip is cached for ``CACHE_SECONDS``. Force a rebuild with
+``refresh=True`` (Refresh numbers on the cockpit).
+"""
 
 from __future__ import annotations
 
+import copy
+import threading
+import time
 from typing import Any, Dict, List, Optional, Sequence
 
 from bigas.okr.phases import goal_phase_for_status
@@ -10,6 +18,26 @@ from bigas.okr.dashboard import build_okr_dashboard
 from bigas.okr.model import OBJECTIVE_TERMINAL_STATUSES, kr_progress
 from bigas.tickets.labels import resolve_ticket_labels
 from bigas.tickets.service import ticket_url
+
+CACHE_SECONDS = 24 * 60 * 60
+_cache: Dict[str, tuple] = {}
+_lock = threading.Lock()
+
+
+def reset_goals_strip_cache_for_tests() -> None:
+    with _lock:
+        _cache.clear()
+
+
+def invalidate_goals_strip_cache(user_id: Optional[str] = None) -> None:
+    """Drop one user's cached strip, or every entry when ``user_id`` is omitted."""
+    uid = (user_id or "").strip()
+    with _lock:
+        if not uid:
+            _cache.clear()
+            return
+        _cache.pop(uid, None)
+
 
 _VERDICTS = frozenset({"keep", "kill", "unclear"})
 _MANUAL_STEPS = {
@@ -246,8 +274,21 @@ def objective_strip_card(
     }
 
 
-def build_goals_strip(store, *, user_id: str) -> Optional[List[Dict[str, Any]]]:
-    """Active objectives as cockpit strip cards, or None when empty."""
+def build_goals_strip(
+    store, *, user_id: str, refresh: bool = False
+) -> Optional[List[Dict[str, Any]]]:
+    """Active objectives as cockpit strip cards, or None when empty.
+
+    Results are cached per user for ``CACHE_SECONDS`` so cockpit polls do not
+    rebuild the strip on every load. Pass ``refresh=True`` to bypass.
+    """
+    uid = (user_id or "").strip()
+    if uid and not refresh:
+        with _lock:
+            hit = _cache.get(uid)
+            if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
+                return copy.deepcopy(hit[1])
+
     payload = build_okr_dashboard(store, user_id=user_id)
     objectives = payload.get("objectives") or []
     tickets = store.list_tickets_for_user(user_id)
@@ -265,4 +306,8 @@ def build_goals_strip(store, *, user_id: str) -> Optional[List[Dict[str, Any]]]:
         cards.append(
             objective_strip_card(obj, children=children_by_parent.get(parent_key, []))
         )
-    return cards or None
+    value = cards or None
+    if uid:
+        with _lock:
+            _cache[uid] = (time.monotonic(), copy.deepcopy(value))
+    return value

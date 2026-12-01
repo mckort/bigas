@@ -437,10 +437,13 @@ export async function pollBoardCampaign(
   return latest
 }
 
-export async function fetchCockpit(part = '') {
+export async function fetchCockpit(part = '', { refreshGoals = false } = {}) {
+  const params = new URLSearchParams()
   const value = String(part || '').trim()
-  const qs = value && value !== 'all' ? `?part=${encodeURIComponent(value)}` : ''
-  return apiFetch(`/api/cockpit${qs}`)
+  if (value && value !== 'all') params.set('part', value)
+  if (refreshGoals) params.set('refresh_goals', '1')
+  const qs = params.toString()
+  return apiFetch(`/api/cockpit${qs ? `?${qs}` : ''}`)
 }
 
 export async function signOffTickets(ticketIds) {
