@@ -26,12 +26,11 @@ export function actorInitials(actor) {
 export function ticketMatchesAssigneeFilter(ticket, filter) {
   const wanted = String(filter || '').trim().toLowerCase()
   if (!wanted || wanted === 'all') return true
-  if (wanted === 'unassigned') return !isActor(ticket?.assignee)
   const assignee = ticket?.assignee
-  if (!isActor(assignee)) return false
-  const id = actorKey(assignee)
-  const name = actorLabel(assignee).toLowerCase()
-  return wanted === id || wanted === name
+  const label = actorLabel(assignee).toLowerCase()
+  if (wanted === 'unassigned') return label === 'unassigned'
+  if (isActor(assignee)) return wanted === actorKey(assignee) || wanted === label
+  return label !== 'unassigned' && wanted === label
 }
 
 export const ASSIGNEE_FILTER_OPTIONS = [
@@ -55,7 +54,8 @@ export const ASSIGNEE_PICKER_OPTIONS = [
 ]
 
 export function assigneeFormValue(assignee) {
-  if (!isActor(assignee)) return ''
+  if (!assignee) return ''
+  if (typeof assignee === 'string') return assignee.trim().toLowerCase()
   return actorKey(assignee) || actorLabel(assignee).toLowerCase()
 }
 
