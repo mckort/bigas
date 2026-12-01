@@ -612,8 +612,6 @@ class ImplementHandler:
             raise ImplementHandlerError(str(e)) from e
 
         try:
-            from bigas.gateway import budget as gateway_budget
-
             gateway_budget.record_cursor_implement_launch()
         except Exception:
             logger.warning("Cursor implement cap record failed", exc_info=True)

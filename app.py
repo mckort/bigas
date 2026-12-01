@@ -434,7 +434,6 @@ def _gateway_call(app: Flask, agent: dict, selected: dict, arguments: dict) -> d
     decision = gateway.check(agent, tool_name)
     if decision.outcome == HOLD:
         approval = gateway.create_approval(agent, selected, args, intent=intent, decision=decision)
-        gateway.record_monthly_call(agent, tool_name)
         gateway.audit(agent, tool_name, "held", tier=decision.tier, code=decision.code,
                       approval_id=approval["id"], arguments=args)
         return _gateway_result(gateway.pending_reply(approval), False)

@@ -99,7 +99,56 @@ def _at_cap(usage: Dict[str, Any], caps: Dict[str, Optional[float]], tier: str) 
     return False, name
 
 
+def _over_any_cap(usage: Dict[str, Any], caps: Dict[str, Optional[float]]) -> bool:
+    """True when this month's usage is still at or over any cap, whatever the next tool is."""
+    if caps.get("calls") is not None and usage["calls_total"] >= int(caps["calls"]):
+        return True
+    if caps.get("operate") is not None and usage["calls_operate"] >= int(caps["operate"]):
+        return True
+    if caps.get("spend") is not None and usage["spend_total"] >= float(caps["spend"]):
+        return True
+    return False
+
+
+def _pause_still_applies(agent: Dict[str, Any], caps: Dict[str, Optional[float]]) -> bool:
+    """A budget pause blocks calls only while this month is still over a cap.
+
+    ``paused_by_budget_month`` records when the pause happened. A new month, or
+    usage that no longer exceeds a cap, means the pause is stale.
+    """
+    month = current_month()
+    paused_month = agent.get("paused_by_budget_month")
+    if paused_month and paused_month != month:
+        return False
+    if not any(v is not None for v in caps.values()):
+        return False
+    return _over_any_cap(get_monthly_usage(agent["id"], month), caps)
+
+
+def _clear_budget_pause(agent: Dict[str, Any]) -> None:
+    from bigas.gateway import service as gw
+
+    fresh = get_gateway_store().get_agent(agent["id"]) or agent
+    fresh["paused_by_budget"] = False
+    fresh["paused_by_budget_month"] = None
+    fresh["suspended"] = False
+    gw._save_agent(fresh)
+    agent["paused_by_budget"] = False
+    agent["paused_by_budget_month"] = None
+    agent["suspended"] = False
+
+
+def reconcile_budget_pause(agent: Dict[str, Any]) -> None:
+    """Clear a budget pause that belongs to an earlier month or no longer exceeds a cap."""
+    if not agent.get("id") or agent.get("kind") == "owner" or not agent.get("paused_by_budget"):
+        return
+    if _pause_still_applies(agent, _active_caps(agent)):
+        return
+    _clear_budget_pause(agent)
+
+
 def budget_view(agent: Dict[str, Any]) -> Dict[str, Any]:
+    reconcile_budget_pause(agent)
     caps = _active_caps(agent)
     usage = get_monthly_usage(agent["id"])
     limits = {
@@ -133,6 +182,7 @@ def check_before_call(agent: Dict[str, Any], tool_name: str) -> Optional[Decisio
     if agent.get("kind") == "owner":
         return None
     tier = tool_tier(tool_name)
+    reconcile_budget_pause(agent)
     caps = _active_caps(agent)
     if agent.get("paused_by_budget"):
         return Decision(
@@ -176,7 +226,7 @@ def record_call(
     save_agent: Optional[Any] = None,
 ) -> None:
     """Count one gateway call for monthly budgets. Owner calls are tracked but never blocked."""
-    actor_id = agent["id"] if agent.get("kind") != "owner" else (agent.get("id") or OWNER_STATS_ID)
+    actor_id = OWNER_STATS_ID if agent.get("kind") == "owner" else agent["id"]
     tier = tool_tier(tool_name)
     month = current_month()
     store = get_gateway_store()
@@ -198,6 +248,7 @@ def _auto_pause(agent: Dict[str, Any], kind: str, caps: Dict[str, Any], usage: D
 
     fresh = get_gateway_store().get_agent(agent["id"]) or agent
     fresh["paused_by_budget"] = True
+    fresh["paused_by_budget_month"] = current_month()
     fresh["suspended"] = True
     gw._save_agent(fresh)
     gw._cancel_pending(agent_id=agent["id"], note="Agent auto-paused: monthly budget exhausted.")

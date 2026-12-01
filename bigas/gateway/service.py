@@ -253,6 +253,7 @@ def connect_agent(name: str, level: str, *, created_by: str = "") -> Tuple[Dict[
         "monthly_spend_limit": None,
         "budget_currency": "SEK",
         "paused_by_budget": False,
+        "paused_by_budget_month": None,
         "warning_80_sent_month": None,
     }
     store.put_token(token_hash, agent_id)
@@ -339,8 +340,10 @@ def update_agent(agent_id: str, **changes: Any) -> Dict[str, Any]:
             _cancel_pending(agent_id=agent_id, note="Agent paused by the owner.")
         else:
             agent["paused_by_budget"] = False
+            agent["paused_by_budget_month"] = None
     if changes.get("resume_budget"):
         agent["paused_by_budget"] = False
+        agent["paused_by_budget_month"] = None
         if changes.get("suspended") is None:
             agent["suspended"] = False
     budget_patch = {k: changes[k] for k in budget.BUDGET_FIELDS if k in changes}
@@ -362,6 +365,7 @@ def update_agent(agent_id: str, **changes: Any) -> Dict[str, Any]:
         )
         if raised and agent.get("paused_by_budget"):
             agent["paused_by_budget"] = False
+            agent["paused_by_budget_month"] = None
             agent["suspended"] = False
     _save_agent(agent)
     return agent
@@ -603,10 +607,12 @@ def approve_approval(
     approval.update({"status": "executing", "decided_at": time.time(), "decided_by": by})
     get_gateway_store().put_approval(approval)
     started = time.time()
+    dispatched = False
     try:
         status_code, _json, text = dispatch(
             approval["tool_path"], approval["tool_method"], approval.get("arguments") or {}
         )
+        dispatched = True
         ok = status_code < 400
         approval.update(
             {
@@ -619,6 +625,10 @@ def approve_approval(
         logger.exception("Approved gateway call %s failed", approval_id)
         approval.update({"status": "failed", "result_status": 500, "result": f"Error: {exc}"[:2000]})
     get_gateway_store().put_approval(approval)
+    if dispatched:
+        # Count the run, not the earlier hold. Operate tools always wait for approval,
+        # so this is what monthly call and operate caps see.
+        record_monthly_call(agent, approval["tool"])
     audit(
         agent,
         approval["tool"],
@@ -709,6 +719,7 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
         approval_for_agent(a)
         for a in get_gateway_store().list_approvals(agent_id=agent["id"], status="pending", limit=20)
     ]
+    budget_info = budget.budget_view(agent)
     return {
         "agent": agent.get("name"),
         "level": agent.get("level"),
@@ -719,7 +730,7 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
         "limits": {
             policy.LIMIT_LABELS[k]: {"used": used.get(k, 0), "max": v} for k, v in limits.items()
         },
-        "budget": budget.budget_view(agent),
+        "budget": budget_info,
         "open_approval_requests": pending,
         "tips": [
             f"Add an '{INTENT_ARG}' argument (one sentence) to any call to tell the owner why.",
@@ -753,6 +764,7 @@ def handle_gateway_tool(
 
 def agent_view(agent: Dict[str, Any], tool_names: Optional[List[str]] = None) -> Dict[str, Any]:
     level = LEVELS.get(agent.get("level") or "", {})
+    budget_info = budget.budget_view(agent)
     out = {
         "id": agent["id"],
         "name": agent.get("name") or agent["id"],
@@ -785,7 +797,7 @@ def agent_view(agent: Dict[str, Any], tool_names: Optional[List[str]] = None) ->
     ]
     if tool_names is not None:
         out["tools"] = policy.explain(agent, tool_names)
-    out["budget"] = budget.budget_view(agent)
+    out["budget"] = budget_info
     out["budget_currency"] = (agent.get("budget_currency") or "SEK").upper()
     return out
 

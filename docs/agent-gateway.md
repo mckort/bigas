@@ -86,13 +86,13 @@ gcloud firestore fields ttls update expire_at --collection-group=gateway_counter
 
 Off by default. In the cockpit (**Outside agents** → open an agent) set optional caps:
 
-- **Monthly tool calls** — hard stop across every MCP call (including `gateway_whoami`).
-- **Operate-tier calls** — separate cap for tools that wait for your approval.
+- **Monthly tool calls** — hard stop across every MCP call that runs (including `gateway_whoami`). A held operate request counts when you approve it and it runs, not when the agent asks.
+- **Operate-tier calls** — separate cap for tools that wait for your approval. Counted on that same approved run.
 - **Spend** — when a tool reports cost (SEK or USD).
 
-At **80%** of any active cap, Bigas posts once per month to **bigas-pm** (`DISCORD_WEBHOOK_URL_PRODUCT`, or the gateway webhook). At **100%**, that agent auto-pauses (same as pause one agent); the next call gets `budget_exhausted`. **Resume** from the cockpit or raise the cap.
+At **80%** of any active cap, Bigas posts once per month to **bigas-pm** (`DISCORD_WEBHOOK_URL_PRODUCT`, or the gateway webhook). At **100%**, that agent auto-pauses (same as pause one agent); the next call gets `budget_exhausted`. The pause lifts when that month ends and usage is back under the cap. You can also **Resume** from the cockpit or raise the cap.
 
-Your own Cursor and Claude (owner credentials) are counted for stats but **never** blocked.
+Your own Cursor and Claude (owner credentials) are counted together for stats but **never** blocked.
 
 **Limitation:** Bigas cannot see model spend inside your local Cursor or Claude IDE sessions billed to those vendors — only gateway call counts (and spend Bigas or the agent reports).
 
