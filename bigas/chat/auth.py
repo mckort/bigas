@@ -126,6 +126,12 @@ def is_chat_allowed(user: Dict[str, Any]) -> bool:
     return bool(email) and email in allowed
 
 
+def _bind_ticket_actor(user: Dict[str, Any]) -> None:
+    from bigas.tickets.actors import human_actor_from_user
+
+    g.ticket_actor = human_actor_from_user(user)
+
+
 def require_chat_auth(view: Callable):
     @wraps(view)
     def wrapper(*args, **kwargs):
@@ -133,6 +139,7 @@ def require_chat_auth(view: Callable):
         if err:
             return err
         g.chat_user = user
+        _bind_ticket_actor(user)
         return view(*args, **kwargs)
 
     return wrapper

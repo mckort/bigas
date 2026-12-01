@@ -1,3 +1,4 @@
+import { actorLabel } from './actors'
 import { ticketLabels } from './okr'
 import { ticketFixVersion } from './releases'
 
@@ -31,7 +32,8 @@ export function ticketMatchesSearch(ticket, query) {
     ticket?.title,
     ticket?.summary,
     ticket?.description,
-    ticket?.assignee,
+    actorLabel(ticket?.assignee),
+    actorLabel(ticket?.reporter),
     ticketFixVersion(ticket),
     (ticketLabels(ticket) || []).join(' '),
   ]

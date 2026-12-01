@@ -50,6 +50,8 @@ class CreateJiraIssueService:
         parent_epic_key: Optional[str] = None,
         user_id: Optional[str] = None,
         status: Optional[str] = None,
+        assignee: Any = None,
+        reporter: Any = None,
     ) -> Dict[str, Any]:
         from bigas.tickets.config import use_internal_board
 
@@ -88,6 +90,8 @@ class CreateJiraIssueService:
                     parent_key=epic,
                     user_id=user_id,
                     status=(status or "").strip() or "To Do",
+                    assignee=assignee,
+                    reporter=reporter,
                 )
             except ValueError as exc:
                 raise CreateJiraIssueError(str(exc)) from exc
@@ -105,6 +109,10 @@ class CreateJiraIssueService:
                 out["fix_version"] = ticket.get("fix_version")
             if ticket.get("labels"):
                 out["labels"] = ticket.get("labels")
+            if ticket.get("reporter"):
+                out["reporter"] = ticket.get("reporter")
+            if ticket.get("assignee"):
+                out["assignee"] = ticket.get("assignee")
             if epic:
                 out["parent_epic_key"] = epic
             if ticket.get("reused"):

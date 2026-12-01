@@ -101,9 +101,15 @@ def attach_implement_agent(
     ticket = store.get_ticket_by_key(key)
     if not ticket:
         return {}
+    from bigas.tickets.actors import parse_assignee_input
+
     payload: Dict[str, Any] = {"agent_url": url}
     if aid:
         payload["agent_id"] = aid
+    if not ticket.get("assignee"):
+        cursor = parse_assignee_input("cursor")
+        if cursor:
+            payload["assignee"] = cursor
     store.update_ticket(ticket["ticket_id"], **payload)
     return payload
 

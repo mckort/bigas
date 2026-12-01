@@ -32,6 +32,7 @@ import { SettingsButton } from './AgentSettings'
 import ThemeToggle from './ThemeToggle'
 import OutsideAgents, { GatewayApprovals, useGateway } from './OutsideAgents'
 import GoalsStrip from './cockpit/GoalsStrip'
+import ActorBadge from './ActorBadge'
 
 const POLL_MS = 15000
 // One blip while a deploy is running should not abandon tracking. After this
@@ -812,38 +813,80 @@ function ShippedBreakdown({ week, onOpenCard }) {
   const cards = Array.isArray(week?.cards) ? week.cards : null
   if (!cards) return <p className="text-sm text-muted">Still loading the cards.</p>
   if (!cards.length) return <p className="text-sm text-muted">Nothing shipped in the last 7 days.</p>
-  const groups = []
-  const index = new Map()
-  for (const card of cards) {
-    const project = card.project_key || 'Other'
-    if (!index.has(project)) {
-      const group = { project, cards: [] }
-      index.set(project, group)
-      groups.push(group)
-    }
-    index.get(project).cards.push(card)
-  }
-  groups.sort((a, b) => b.cards.length - a.cards.length)
+  const byAssignee = week?.by_assignee || {}
+  const byReporter = week?.by_reporter || {}
   return (
-    <div>
-      <p className="text-sm text-muted mb-3">
+    <div className="space-y-4">
+      <p className="text-sm text-muted">
         {week.shipped} card{week.shipped === 1 ? '' : 's'} reached Done or Final approval in the last 7 days.
       </p>
-      {groups.map((group) => (
-        <section key={group.project} className="mb-4">
-          <div className="flex items-center gap-2 mb-1">
-            <ProjectTag project={group.project} />
-            <span className="text-xs text-muted">{group.cards.length}</span>
-          </div>
-          <ul>
-            {group.cards.map((card) => (
-              <li key={card.key || `${card.title}-${card.updated_at}`}>
-                <CardLink card={card} onOpen={onOpenCard} />
-              </li>
-            ))}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className="border border-border rounded-xl p-3 bg-surface/40">
+          <p className="text-[11px] text-muted">Total shipped</p>
+          <p className="text-xl font-semibold tabular-nums">{cards.length}</p>
+        </div>
+        <div className="border border-border rounded-xl p-3 bg-surface/40">
+          <p className="text-[11px] text-muted">Human assignee</p>
+          <p className="text-xl font-semibold tabular-nums">{week?.shipped_human ?? 0}</p>
+        </div>
+        <div className="border border-border rounded-xl p-3 bg-surface/40">
+          <p className="text-[11px] text-muted">AI agent assignee</p>
+          <p className="text-xl font-semibold tabular-nums">{week?.shipped_agent ?? 0}</p>
+        </div>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-3">
+        <section>
+          <h4 className="text-xs font-medium text-muted mb-1">By assignee</h4>
+          <ul className="text-sm space-y-1">
+            {Object.entries(byAssignee)
+              .sort((a, b) => b[1] - a[1])
+              .map(([name, count]) => (
+                <li key={`assignee-${name}`} className="flex justify-between gap-2">
+                  <span className="truncate">{name}</span>
+                  <span className="tabular-nums text-muted">{count}</span>
+                </li>
+              ))}
           </ul>
         </section>
-      ))}
+        <section>
+          <h4 className="text-xs font-medium text-muted mb-1">By reporter</h4>
+          <ul className="text-sm space-y-1">
+            {Object.entries(byReporter)
+              .sort((a, b) => b[1] - a[1])
+              .map(([name, count]) => (
+                <li key={`reporter-${name}`} className="flex justify-between gap-2">
+                  <span className="truncate">{name}</span>
+                  <span className="tabular-nums text-muted">{count}</span>
+                </li>
+              ))}
+          </ul>
+        </section>
+      </div>
+      <ul className="divide-y divide-border">
+        {cards.map((card) => (
+          <li key={card.key || `${card.title}-${card.shipped_at || card.updated_at}`} className="py-2">
+            <button
+              type="button"
+              disabled={!card.key}
+              onClick={() => onOpenCard?.(card)}
+              className="w-full text-left rounded px-1 -mx-1 hover:bg-surface disabled:cursor-default space-y-1"
+            >
+              <div className="flex gap-2 items-baseline">
+                <span className="font-mono text-xs flex-none">{card.key}</span>
+                <span className="text-sm truncate flex-1">{card.title || 'Untitled'}</span>
+                <span className="text-[11px] text-muted flex-none">
+                  {shortWhen(card.shipped_at || card.updated_at)}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2 items-center">
+                <ActorBadge actor={card.assignee} compact />
+                <span className="text-[11px] text-muted">from</span>
+                <ActorBadge actor={card.reporter} compact />
+              </div>
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

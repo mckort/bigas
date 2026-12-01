@@ -40,6 +40,8 @@ def _result_from_ticket(updated: Dict[str, Any], *, key: str) -> Dict[str, Any]:
         "summary": updated.get("title") or updated.get("summary") or key,
         "status": updated.get("status"),
         "description": updated.get("description") or "",
+        "reporter": updated.get("reporter"),
+        "assignee": updated.get("assignee"),
         "source": "internal_board",
     }
 
@@ -114,6 +116,8 @@ class UpdateTicketService:
         issue_key: str,
         status: Optional[str] = None,
         description: Optional[str] = None,
+        assignee: Any = None,
+        assignee_set: bool = False,
         user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         key = normalize_issue_key(issue_key)
@@ -121,8 +125,8 @@ class UpdateTicketService:
             raise UpdateTicketError("issue_key is required")
         raw_status = str(status or "").strip()
         has_description = description is not None
-        if not raw_status and not has_description:
-            raise UpdateTicketError("status or description is required")
+        if not raw_status and not has_description and not assignee_set:
+            raise UpdateTicketError("status, description, or assignee is required")
 
         from bigas.tickets.config import use_internal_board
         from bigas.tickets.store import get_ticket_store
@@ -141,6 +145,16 @@ class UpdateTicketService:
                         key,
                         str(description or ""),
                         user_id=user_id,
+                    )
+                if assignee_set and ticket:
+                    board = svc._store.get_board(ticket.get("board_id") or "")
+                    from bigas.tickets.service import _sync_user_id
+
+                    owner_id = user_id or (board or {}).get("user_id") or _sync_user_id()
+                    updated = svc.update_ticket(
+                        ticket["ticket_id"],
+                        user_id=owner_id,
+                        assignee=assignee,
                     )
             except ValueError as exc:
                 raise UpdateTicketError(str(exc)) from exc

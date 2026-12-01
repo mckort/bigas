@@ -12,6 +12,12 @@ from bigas.portfolio import ISSUE_KEY_RE as _ISSUE_KEY_RE
 from bigas.portfolio import issue_number_from_key, project_key_from_issue_key
 from bigas.tickets.constants import ISSUE_TYPES, columns_for_board, is_valid_status, normalize_issue_type
 from bigas import firestore_cache as fc
+from bigas.tickets.actors import (
+    normalize_actor,
+    normalize_ticket_actors,
+    parse_assignee_input,
+    request_creation_reporter,
+)
 from bigas.tickets.labels import has_marketing, normalize_labels, resolve_ticket_labels
 
 
@@ -24,6 +30,12 @@ _GOAL_ISSUE_TYPES = ISSUE_TYPES
 
 def _utcnow_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _public_ticket(ticket: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not ticket:
+        return None
+    return normalize_ticket_actors(dict(ticket))
 
 
 def normalize_updated_since(value: Optional[str]) -> Optional[str]:
@@ -99,7 +111,8 @@ def _compose_ticket(
     description: str,
     status: str,
     issue_type: str,
-    assignee: Optional[str],
+    assignee: Optional[Dict[str, Any]],
+    reporter: Dict[str, Any],
     fix_version: Optional[str],
     labels: List[str],
     parent_key: Optional[str],
@@ -124,6 +137,7 @@ def _compose_ticket(
         "status": status,
         "issue_type": itype,
         "assignee": assignee,
+        "reporter": reporter,
         "fix_version": fix_version,
         "labels": normalized,
         "marketing": has_marketing(normalized),
@@ -155,7 +169,8 @@ def _prepare_ticket_values(
     description: str = "",
     status: str = "To Do",
     issue_type: str = "Task",
-    assignee: Optional[str] = None,
+    assignee: Any = None,
+    reporter: Any = None,
     fix_version: Optional[str] = None,
     marketing: bool = False,
     labels: Optional[List[Any]] = None,
@@ -190,7 +205,8 @@ def _prepare_ticket_values(
         "description": (description or "").strip(),
         "status": st,
         "issue_type": itype,
-        "assignee": (assignee or "").strip() or None,
+        "assignee": parse_assignee_input(assignee),
+        "reporter": normalize_actor(reporter or request_creation_reporter(), required=True),
         "fix_version": (fix_version or "").strip() or None,
         "labels": labels_norm,
         "parent_key": parent,
@@ -218,6 +234,7 @@ def _apply_ticket_field_updates(
         "status",
         "issue_type",
         "assignee",
+        "reporter",
         "fix_version",
         "thread_id",
         "marketing",
@@ -278,7 +295,11 @@ def _apply_ticket_field_updates(
         elif key == "description":
             updates["description"] = str(value or "")
         elif key == "assignee":
-            updates["assignee"] = (value or "").strip() or None
+            updates["assignee"] = parse_assignee_input(value)
+        elif key == "reporter":
+            normalized = normalize_actor(value, required=False)
+            if normalized:
+                updates["reporter"] = normalized
         elif key == "fix_version":
             updates["fix_version"] = (value or "").strip() or None
         elif key == "thread_id":
@@ -554,12 +575,15 @@ class MemoryTicketStore:
                 for ticket in self._tickets.values()
                 if ticket.get("board_id") in board_ids
             ]
-        return sorted(tickets, key=lambda t: t.get("created_at", ""))
+        return sorted(
+            [_public_ticket(dict(t)) or dict(t) for t in tickets],
+            key=lambda t: t.get("created_at", ""),
+        )
 
     def get_ticket(self, ticket_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             ticket = self._tickets.get(ticket_id)
-            return dict(ticket) if ticket else None
+            return _public_ticket(dict(ticket) if ticket else None)
 
     def get_ticket_by_key(self, key: str) -> Optional[Dict[str, Any]]:
         display = (key or "").strip().upper()
@@ -568,7 +592,7 @@ class MemoryTicketStore:
             if not ticket_id:
                 return None
             ticket = self._tickets.get(ticket_id)
-            return dict(ticket) if ticket else None
+            return _public_ticket(dict(ticket) if ticket else None)
 
     def create_ticket(
         self,
@@ -578,7 +602,8 @@ class MemoryTicketStore:
         description: str = "",
         status: str = "To Do",
         issue_type: str = "Task",
-        assignee: Optional[str] = None,
+        assignee: Any = None,
+        reporter: Any = None,
         fix_version: Optional[str] = None,
         marketing: bool = False,
         labels: Optional[List[Any]] = None,
@@ -605,6 +630,7 @@ class MemoryTicketStore:
             status=status,
             issue_type=issue_type,
             assignee=assignee,
+            reporter=reporter,
             fix_version=fix_version,
             marketing=marketing,
             labels=labels,
@@ -631,7 +657,7 @@ class MemoryTicketStore:
         with self._lock:
             self._tickets[ticket_id] = ticket
             self._key_index[display_key] = ticket_id
-        return dict(ticket)
+        return _public_ticket(ticket) or dict(ticket)
 
     def update_ticket(
         self,
@@ -652,7 +678,7 @@ class MemoryTicketStore:
             if updates:
                 ticket.update(updates)
             ticket["updated_at"] = _utcnow_iso()
-            return dict(ticket)
+            return _public_ticket(dict(ticket))
 
     def delete_ticket(self, ticket_id: str, *, user_id: Optional[str] = None) -> bool:
         with self._lock:
@@ -789,7 +815,7 @@ class MemoryTicketStore:
                     continue
                 if issue_type and ticket.get("issue_type") != issue_type:
                     continue
-                tickets.append(dict(ticket))
+                tickets.append(_public_ticket(dict(ticket)) or dict(ticket))
         return sorted(tickets, key=lambda t: t.get("key", ""))
 
     def list_tickets_by_status(
@@ -1232,7 +1258,9 @@ class FirestoreTicketStore:
 
     def _load_ticket(self, ticket_id: str) -> Optional[Dict[str, Any]]:
         snap = self._tickets.document(ticket_id).get()
-        return snap.to_dict() if snap.exists else None
+        if not snap.exists:
+            return None
+        return _public_ticket(snap.to_dict())
 
     def get_ticket_by_key(self, key: str) -> Optional[Dict[str, Any]]:
         display = (key or "").strip().upper()
@@ -1243,7 +1271,8 @@ class FirestoreTicketStore:
             docs = list(self._tickets.where("key", "==", display).limit(1).stream())
             if not docs:
                 return None
-            return docs[0].to_dict()
+            ticket = docs[0].to_dict()
+            return _public_ticket(ticket)
 
         return fc.cached_firestore_read(
             "ticket_by_key",
@@ -1260,7 +1289,8 @@ class FirestoreTicketStore:
         description: str = "",
         status: str = "To Do",
         issue_type: str = "Task",
-        assignee: Optional[str] = None,
+        assignee: Any = None,
+        reporter: Any = None,
         fix_version: Optional[str] = None,
         marketing: bool = False,
         labels: Optional[List[Any]] = None,
@@ -1287,6 +1317,7 @@ class FirestoreTicketStore:
             status=status,
             issue_type=issue_type,
             assignee=assignee,
+            reporter=reporter,
             fix_version=fix_version,
             marketing=marketing,
             labels=labels,
@@ -1319,7 +1350,7 @@ class FirestoreTicketStore:
         self._invalidate_ticket_reads(
             ticket_id, key=display_key, board_id=board_id
         )
-        return ticket
+        return _public_ticket(ticket) or ticket
 
     def update_ticket(
         self,
@@ -1339,7 +1370,7 @@ class FirestoreTicketStore:
         proj = board.get("project_key") if board else ticket.get("project_key")
         updates = _apply_ticket_field_updates(ticket, fields, project_key=proj)
         if not updates:
-            return ticket
+            return _public_ticket(ticket)
         updates["updated_at"] = _utcnow_iso()
         ref.update(updates)
         merged = dict(ticket)
@@ -1361,7 +1392,7 @@ class FirestoreTicketStore:
                     new_board_id if new_board_id != old_board_id else None
                 ),
             )
-        return merged
+        return _public_ticket(merged)
 
     def delete_ticket(self, ticket_id: str, *, user_id: Optional[str] = None) -> bool:
         ref = self._tickets.document(ticket_id)
@@ -1546,7 +1577,7 @@ class FirestoreTicketStore:
                 continue
             if issue_type and ticket.get("issue_type") != issue_type:
                 continue
-            tickets.append(ticket)
+            tickets.append(_public_ticket(ticket) or ticket)
         return sorted(tickets, key=lambda t: t.get("key", ""))
 
     def list_tickets_by_status(

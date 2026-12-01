@@ -15,7 +15,13 @@ from bigas.okr.model import (
 )
 from bigas.okr.plan import format_next_step_line, normalize_okr_next_steps
 from bigas.tickets.labels import resolve_ticket_labels
+from bigas.tickets.actors import actor_display
 from bigas.tickets.service import ticket_url
+
+
+def _assignee_label(assignee: Any) -> str:
+    text = actor_display(assignee)
+    return "" if text == "Unassigned" else text
 
 
 def _child_health_counts(objectives: List[Dict[str, Any]]) -> Dict[str, int]:
@@ -154,7 +160,9 @@ def serialize_objective(
         "board_name": (board or {}).get("name"),
         "project_key": ticket.get("project_key") or (board or {}).get("project_key"),
         "cycle": ticket.get("okr_cycle") or "",
-        "owner": ticket.get("okr_owner") or ticket.get("assignee") or "",
+        "owner": ticket.get("okr_owner")
+        or _assignee_label(ticket.get("assignee"))
+        or "",
         "phase": ticket.get("okr_phase") or "",
         "briefing": ticket.get("okr_briefing") or "",
         "okr_next_steps": normalize_okr_next_steps(ticket.get("okr_next_steps")),

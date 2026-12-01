@@ -22,6 +22,14 @@ import {
   uploadTicketAttachment,
 } from '../lib/api'
 import { trackWeeklyActiveFounder } from '../lib/productAnalytics'
+import ActorBadge from './ActorBadge'
+import {
+  ASSIGNEE_FILTER_OPTIONS,
+  ASSIGNEE_PICKER_OPTIONS,
+  assigneeFormValue,
+  assigneeFromFormValue,
+  ticketMatchesAssigneeFilter,
+} from '../lib/actors'
 import {
   emptyKeyResult,
   isEpic,
@@ -476,9 +484,9 @@ function TicketCard({ ticket, parentEpic, parentKr, columns, onEdit, onStatusCha
           {ticket.attachment_count} attachment{ticket.attachment_count === 1 ? '' : 's'}
         </p>
       )}
-      {ticket.assignee && (
-        <p className="text-xs text-muted mt-2 truncate">{ticket.assignee}</p>
-      )}
+      <div className="mt-2 flex justify-end">
+        <ActorBadge actor={ticket.assignee} compact />
+      </div>
       <div className="flex gap-2 mt-3">
         <button
           type="button"
@@ -916,7 +924,7 @@ function TicketModal({ ticket, columns, board, initialStatus, initialParentKey, 
     title: ticket?.title || '',
     description: ticket?.description || '',
     status: ticket?.status || initialStatus || columns[0] || 'To Do',
-    assignee: ticket?.assignee || '',
+    assignee: assigneeFormValue(ticket?.assignee),
     fix_version: ticket
       ? ticketFixVersion(ticket)
       : ((releases || []).find((item) => item.is_default && !item.released && !item.pr_locked)?.name || ''),
@@ -1171,13 +1179,27 @@ function TicketModal({ ticket, columns, board, initialStatus, initialParentKey, 
               ))}
             </select>
           </label>
+          {!isNew && ticket?.reporter && (
+            <div className="block text-sm">
+              <span className="text-muted text-xs">Reporter</span>
+              <div className="mt-1">
+                <ActorBadge actor={ticket.reporter} />
+              </div>
+            </div>
+          )}
           <label className="block text-sm">
             <span className="text-muted text-xs">Assignee</span>
-            <input
+            <select
               value={form.assignee}
               onChange={(e) => setForm({ ...form, assignee: e.target.value })}
-              className="mt-1 input-field"
-            />
+              className="mt-1 input-field min-h-[44px]"
+            >
+              {ASSIGNEE_PICKER_OPTIONS.map((option) => (
+                <option key={option.value || 'unassigned'} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
           </label>
           {board?.workflow_enabled && (
             <label className="block text-sm">
@@ -1615,6 +1637,7 @@ export default function BoardLayout({ user, onLogout, onDiscussTicket, onSwitchV
   const [syncMessage, setSyncMessage] = useState('')
   const [epicFilter, setEpicFilter] = useState(() => filterFromQuery(boardQuery()))
   const [versionFilter, setVersionFilter] = useState('')
+  const [assigneeFilter, setAssigneeFilter] = useState('')
   const [ticketSearch, setTicketSearch] = useState('')
   const [searchBusy, setSearchBusy] = useState(false)
   const [searchError, setSearchError] = useState('')
@@ -1635,6 +1658,7 @@ export default function BoardLayout({ user, onLogout, onDiscussTicket, onSwitchV
     const exactKey = ticketSearchKey(ticketSearch)
     if (exactKey && String(ticket.key || '').toUpperCase() === exactKey) return true
     if (!ticketMatchesObjectiveFilter(ticket, epicFilter)) return false
+    if (!ticketMatchesAssigneeFilter(ticket, assigneeFilter)) return false
     return ticketMatchesReleaseFilter(ticket, versionFilter)
   })
   const visibleTickets = filteredTickets.filter((ticket) =>
@@ -1941,7 +1965,7 @@ export default function BoardLayout({ user, onLogout, onDiscussTicket, onSwitchV
 
   const handleSave = async (form) => {
     const files = Array.from(form.files || []).filter(Boolean)
-    const payload = { ...form }
+    const payload = { ...form, assignee: assigneeFromFormValue(form.assignee) }
     delete payload.files
 
     const uploadPendingFiles = async (ticketId) => {
@@ -2144,6 +2168,18 @@ export default function BoardLayout({ user, onLogout, onDiscussTicket, onSwitchV
                 Releases
               </button>
             )}
+            <select
+              value={assigneeFilter}
+              onChange={(e) => setAssigneeFilter(e.target.value)}
+              className="flex-1 min-w-0 text-sm lg:flex-none lg:max-w-[150px] input-field min-h-[44px]"
+              aria-label="Filter by assignee"
+            >
+              {ASSIGNEE_FILTER_OPTIONS.map((option) => (
+                <option key={option.value || 'all'} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
             {releases.length > 0 && (
               <select
                 value={versionFilter}
