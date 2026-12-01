@@ -378,6 +378,21 @@ class MemoryMoneyCacheStore:
             }
 
 
+def _firestore_ready(value: Any) -> Any:
+    """Copy ``value`` into types the Firestore client can encode.
+
+    ``datetime.date`` is not a Firestore value (the SDK raises ``ValueError``).
+    ``datetime`` is a ``date`` subclass, so both become ISO 8601 strings.
+    """
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {key: _firestore_ready(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_firestore_ready(item) for item in value]
+    return value
+
+
 class FirestoreMoneyCacheStore:
     """Collection ``bigas_cockpit_money`` — one document shared across instances."""
 
@@ -401,7 +416,7 @@ class FirestoreMoneyCacheStore:
         self._col.document(_DOC_ID).set(
             {
                 "at": float(at),
-                "value": value,
+                "value": _firestore_ready(value),
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
         )
@@ -413,8 +428,13 @@ def get_money_cache_store():
         if _store is not None:
             return _store
         mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip().lower()
+        # Cloud Run injects GOOGLE_CLOUD_PROJECT (legacy name: GCP_PROJECT).
         project_id = (
-            os.environ.get("FIREBASE_PROJECT_ID") or os.environ.get("GOOGLE_PROJECT_ID") or ""
+            os.environ.get("FIREBASE_PROJECT_ID")
+            or os.environ.get("GOOGLE_PROJECT_ID")
+            or os.environ.get("GOOGLE_CLOUD_PROJECT")
+            or os.environ.get("GCP_PROJECT")
+            or ""
         ).strip()
         if mode == "memory" or (mode != "firestore" and not project_id):
             _store = MemoryMoneyCacheStore()
@@ -496,4 +516,4 @@ def reset_cache_for_tests() -> None:
     with _lock:
         _cache.update(at=0.0, value=None)
     with _store_lock:
-        _store = MemoryMoneyCacheStore()
+        _store = None

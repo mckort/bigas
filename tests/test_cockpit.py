@@ -1210,7 +1210,113 @@ def test_money_summary_persisted_cache_survives_l1_cold_start(monkeypatch):
     cockpit_money.reset_cache_for_tests()
 
 
-def test_money_summary_bad_shapes_do_not_fail_the_endpoint(monkeypatch):
+def test_firestore_money_cache_save_converts_dates_and_load_roundtrips(monkeypatch):
+    from datetime import date
+
+    from bigas import cockpit_money
+
+    stored: dict = {}
+
+    class _Snap:
+        def __init__(self, data):
+            self.exists = data is not None
+            self._data = data
+
+        def to_dict(self):
+            return self._data
+
+    class _Doc:
+        def get(self):
+            return _Snap(stored.get("doc"))
+
+        def set(self, payload):
+            stored["doc"] = payload
+
+    class _Col:
+        def document(self, doc_id):
+            stored["doc_id"] = doc_id
+            return _Doc()
+
+    class _Client:
+        def __init__(self, project=None):
+            stored["project"] = project
+
+        def collection(self, name):
+            stored["collection"] = name
+            return _Col()
+
+    monkeypatch.setattr("google.cloud.firestore.Client", _Client)
+    store = cockpit_money.FirestoreMoneyCacheStore("demo-proj")
+    day = date(2026, 12, 1)
+    moment = datetime(2026, 12, 1, 15, 4, tzinfo=timezone.utc)
+    value = {
+        "books": {"companies": [{"month_start": day, "windows": (day,)}]},
+        "fetched_at": moment,
+    }
+    store.save(at=123.5, value=value)
+
+    assert stored["project"] == "demo-proj"
+    assert stored["collection"] == "bigas_cockpit_money"
+    assert stored["doc_id"] == "latest"
+    saved = stored["doc"]["value"]
+    assert saved["books"]["companies"][0]["month_start"] == "2026-12-01"
+    assert saved["books"]["companies"][0]["windows"] == ["2026-12-01"]
+    assert saved["fetched_at"] == "2026-12-01T15:04:00+00:00"
+    assert value["books"]["companies"][0]["month_start"] is day
+
+    loaded = store.load()
+    assert loaded["at"] == 123.5
+    assert loaded["value"]["books"]["companies"][0]["month_start"] == "2026-12-01"
+    assert isinstance(loaded["updated_at"], str)
+
+    stored["doc"] = None
+    assert store.load() is None
+    stored["doc"] = {"at": "nope", "value": []}
+    assert store.load() is None
+
+
+def test_money_cache_store_uses_cloud_run_project_and_reset_rereads_env(monkeypatch):
+    from bigas import cockpit_money
+
+    seen = {}
+
+    class _Client:
+        def __init__(self, project=None):
+            seen["project"] = project
+
+        def collection(self, name):
+            seen["collection"] = name
+            return object()
+
+    monkeypatch.setattr("google.cloud.firestore.Client", _Client)
+    for key in (
+        "CHAT_STORAGE_MODE",
+        "FIREBASE_PROJECT_ID",
+        "GOOGLE_PROJECT_ID",
+        "GOOGLE_CLOUD_PROJECT",
+        "GCP_PROJECT",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    cockpit_money.reset_cache_for_tests()
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "run-proj")
+    store = cockpit_money.get_money_cache_store()
+    assert isinstance(store, cockpit_money.FirestoreMoneyCacheStore)
+    assert seen["project"] == "run-proj"
+    assert seen["collection"] == "bigas_cockpit_money"
+
+    cockpit_money.reset_cache_for_tests()
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.setenv("GCP_PROJECT", "legacy-proj")
+    store = cockpit_money.get_money_cache_store()
+    assert isinstance(store, cockpit_money.FirestoreMoneyCacheStore)
+    assert seen["project"] == "legacy-proj"
+
+    cockpit_money.reset_cache_for_tests()
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    store = cockpit_money.get_money_cache_store()
+    assert isinstance(store, cockpit_money.MemoryMoneyCacheStore)
+    cockpit_money.reset_cache_for_tests()
     from bigas import cockpit_money
 
     cockpit_money.reset_cache_for_tests()
