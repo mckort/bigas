@@ -71,6 +71,14 @@ claude mcp add --transport http bigas https://YOUR-BIGAS/mcp --header "Authoriza
 
 Then ask your agent: *"Call gateway_whoami on bigas."* It answers with its level, what it may run directly, and what needs your approval.
 
+**Verify the gateway locally** (deterministic mock MCP client, in-process — no docker):
+
+```bash
+pytest tests/e2e/test_agent_mcp_goal_task.py -v
+```
+
+See [docs/agent-gateway.md](docs/agent-gateway.md#verify-an-external-agent-automated-e2e) for what the scenario covers.
+
 ---
 
 ## Table of contents
