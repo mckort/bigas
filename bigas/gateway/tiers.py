@@ -65,6 +65,7 @@ TOOL_TIERS: Dict[str, str] = {
     # Propose: reviewable, reversible work.
     "autofix_followup": PROPOSE,
     "autofix_pr": PROPOSE,
+    "heal_base_conflicts": PROPOSE,
     "create_github_pr": PROPOSE,
     "create_ticket": PROPOSE,
     "draft_marketing_email": PROPOSE,
