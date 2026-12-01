@@ -8,7 +8,8 @@ from app import register_mcp_jsonrpc_routes
 from bigas.gateway import policy
 from bigas.gateway import service as gw
 from bigas.gateway.store import reset_gateway_store_for_tests
-from bigas.gateway.tiers import ACT, LOOK, NEVER, PROPOSE, tool_tier
+from bigas.gateway import tiers
+from bigas.gateway.tiers import ACT, IRREVERSIBLE_TOOLS, LOOK, NEVER, PROPOSE, tool_tier
 from bigas.oauth.store import reset_oauth_store_for_tests
 
 OWNER_KEY = "owner-key-123"
@@ -181,7 +182,46 @@ def test_deny_list_and_allow_list_only_narrow():
     agent = {"id": "g", "name": "grok", "kind": "agent", "level": "operate", "deny_tools": ["create_*"]}
     assert policy.decide(agent, "create_ticket").code == "denied_tool"
     agent = {"id": "g", "name": "grok", "kind": "agent", "level": "look", "allow_tools": ["*"]}
-    assert policy.decide(agent, "trigger_deployment").outcome == policy.DENY
+    assert policy.decide(agent, "trigger_deployment").outcome == policy.HOLD
+    assert policy.decide(agent, "trigger_deployment").code == "approval_required_safety_tier"
+
+
+def test_safety_tags_classify_irreversible_tools():
+    assert "trigger_deployment" in IRREVERSIBLE_TOOLS
+    assert tiers.is_irreversible("trigger_deployment")
+    assert not tiers.is_financial("trigger_deployment")
+    assert not tiers.requires_safety_approval("create_ticket")
+
+
+@pytest.mark.parametrize("level", ["look", "propose", "operate"])
+def test_irreversible_tool_always_held_for_outside_agents(level):
+    agent = {"id": "g", "name": "grok", "kind": "agent", "level": level}
+    d = policy.decide(agent, "trigger_deployment")
+    assert d.outcome == policy.HOLD
+    assert d.code == "approval_required_safety_tier"
+
+
+def test_propose_irreversible_held_not_allowed_at_propose_level():
+    agent = {"id": "g", "name": "grok", "kind": "agent", "level": "propose"}
+    d = policy.decide(agent, "fix_failed_deployment")
+    assert d.outcome == policy.HOLD
+    assert d.code == "approval_required_safety_tier"
+
+
+def test_financial_tool_always_held(monkeypatch):
+    monkeypatch.setattr(tiers, "FINANCIAL_TOOLS", frozenset({"paid_campaign_tool"}))
+    agent = {"id": "g", "name": "grok", "kind": "agent", "level": "operate"}
+    d = policy.decide(agent, "paid_campaign_tool")
+    assert d.outcome == policy.HOLD
+    assert d.code == "approval_required_safety_tier"
+    assert "financial" in d.reason
+
+
+def test_operate_act_still_held_for_safety_untagged_act():
+    agent = {"id": "g", "name": "grok", "kind": "agent", "level": "operate"}
+    assert "list_board_recipients" not in IRREVERSIBLE_TOOLS
+    assert policy.decide(agent, "list_board_recipients").outcome == policy.HOLD
+    assert policy.decide(agent, "list_board_recipients").code == "needs_approval"
 
 
 # ------------------------------------------------------------------ /mcp integration
@@ -310,8 +350,32 @@ def test_whoami_explains_level_and_limits():
     data = result["structuredContent"]
     assert data["level"] == "operate"
     assert "trigger_deployment" in data["needs_owner_approval"]
+    assert "trigger_deployment" in data["irreversible_tools"]
+    assert data["financial_tools"] == []
+    assert data["safety_tags"]["trigger_deployment"]["irreversible"] is True
     assert "get_latest_report" in data["runs_directly"]
     assert "calls per hour" in data["limits"]
+
+
+def test_look_agent_irreversible_mcp_hold_not_denied():
+    app = _app()
+    client = app.test_client()
+    agent, token = gw.connect_agent("grok", "look")
+    gw.update_agent(agent["id"], allow_tools=["*"])
+    result = _call(client, token, "trigger_deployment", {"project": "GPW"})
+    assert result["isError"] is False
+    assert result["structuredContent"]["status"] == "pending_approval"
+    assert not any(c[0] == "trigger_deployment" for c in app.config["CALLS"])
+
+
+def test_propose_agent_irreversible_mcp_hold():
+    app = _app()
+    client = app.test_client()
+    agent, token = gw.connect_agent("grok", "propose")
+    gw.update_agent(agent["id"], allow_tools=["trigger_deployment"])
+    result = _call(client, token, "trigger_deployment", {})
+    assert result["isError"] is False
+    assert result["structuredContent"]["status"] == "pending_approval"
 
 
 def test_agent_cannot_read_other_agents_approvals():

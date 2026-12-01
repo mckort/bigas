@@ -10,7 +10,16 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from typing import Any, Dict, Iterable, List, Optional
 
-from bigas.gateway.tiers import ACT, LOOK, NEVER, PROPOSE, TIER_LABELS, tool_tier
+from bigas.gateway.tiers import (
+    ACT,
+    LOOK,
+    NEVER,
+    PROPOSE,
+    TIER_LABELS,
+    is_financial,
+    requires_safety_approval,
+    tool_tier,
+)
 
 ALLOW = "allow"
 DENY = "deny"
@@ -93,6 +102,9 @@ def tool_visible(agent: Dict[str, Any], tool: str) -> bool:
         return False
     tier = tool_tier(tool)
     if tier not in level["run"] and tier not in level["hold"]:
+        if not requires_safety_approval(tool):
+            return False
+    if tier == NEVER:
         return False
     if _matches(tool, agent.get("deny_tools") or []):
         return False
@@ -135,6 +147,29 @@ def decide(
     allow = agent.get("allow_tools") or []
     if allow and not _matches(tool, allow):
         return Decision(DENY, tier, f"{tool} is not on {name}'s tool list.", "not_allowed")
+
+    if requires_safety_approval(tool):
+        limits = level_limits(agent)
+        used = used or {}
+        counters = ["calls_per_hour", "approval_requests_per_day"]
+        for key in counters:
+            cap = limits.get(key)
+            if cap is not None and used.get(key, 0) >= cap:
+                return Decision(
+                    DENY,
+                    tier,
+                    f"{name} has used all {cap} {LIMIT_LABELS[key]}. The limit resets automatically.",
+                    "limit_reached",
+                )
+        kind = "financial" if is_financial(tool) else "irreversible"
+        return Decision(
+            HOLD,
+            tier,
+            f"{tool} is a {kind} action and needs the owner's approval at every access level. "
+            "It runs once they approve it; check with get_approval_status.",
+            "approval_required_safety_tier",
+            counters,
+        )
 
     if tier not in level["run"] and tier not in level["hold"]:
         needed = "operate" if tier == ACT else "propose"

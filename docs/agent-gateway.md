@@ -36,9 +36,11 @@ Pick one level per agent. Start low; you can change the level later without a ne
 
 Every tool has a tier: **Look**, **Propose**, **Act** or **Never** (`bigas/gateway/tiers.py`). A new tool that is not classified counts as **Act**, so it waits for you until someone gives it a tier. **Never** tools (cleanup jobs, OAuth code exchange, webhooks) are off for every outside agent.
 
+Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). An outside agent at **any** level — Look, Propose or Operate — always waits for your approval on those tools; Operate cannot bypass them. `gateway_whoami` lists which visible tools carry each tag. Owner credentials still run everything directly.
+
 ## Approvals
 
-When an Operate agent calls an Act tool, Bigas stores the call exactly as sent and answers the agent at once with an `approval_id`. You see the request at the top of **Needs you**, with the agent's reason (agents can add an `_intent` argument), what it will send, and **Approve and run** or **Deny**. Discord gets a short message if `DISCORD_WEBHOOK_URL_GATEWAY` (or the Chief of Staff or Product webhook) is set.
+When an outside agent calls a tool that needs you — an Act tool at Operate level, or any irreversible or financial tool at any level — Bigas stores the call exactly as sent and answers the agent at once with an `approval_id`. You see the request at the top of **Needs you**, with the agent's reason (agents can add an `_intent` argument), what it will send, and **Approve and run** or **Deny**. Discord gets a short message if `DISCORD_WEBHOOK_URL_GATEWAY` (or the Chief of Staff or Product webhook) is set.
 
 - Approve runs the stored call, not a new one. If it was changed after it was made, Bigas refuses to run it.
 - Pause, level and limits are checked again when you approve.
