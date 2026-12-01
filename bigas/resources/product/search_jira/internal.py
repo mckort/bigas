@@ -45,6 +45,10 @@ _LABEL_IN_RE = re.compile(
     r"""\blabels\s+in\s*\(([^)]+)\)""",
     re.IGNORECASE,
 )
+_UP_NEXT_RE = re.compile(
+    r"""\bup_next\s*=\s*["']?(true|false|yes|no|1|0)["']?""",
+    re.IGNORECASE,
+)
 # Quoted names keep their spaces; a bare value is one token.
 _ASSIGNEE_RE = re.compile(
     r"""\bassignee\s*=\s*(?:"([^"]+)"|'([^']+)'|(\S+))""",
@@ -100,6 +104,7 @@ def parse_internal_filters(jql: str) -> Dict[str, Any]:
         "status_category_not": False,
         "since": {},
         "labels": [],
+        "up_next": None,
         "assignee": None,
         "reporter": None,
         "project_keys": extract_jql_project_keys(body),
@@ -133,6 +138,10 @@ def parse_internal_filters(jql: str) -> Dict[str, Any]:
             if token:
                 labels.append(token)
     filters["labels"] = labels
+    up_next = _UP_NEXT_RE.search(body)
+    if up_next:
+        token = up_next.group(1).strip().lower()
+        filters["up_next"] = token in {"true", "yes", "1"}
     filters["assignee"] = _actor_clause_value(_ASSIGNEE_RE.search(body))
     filters["reporter"] = _actor_clause_value(_REPORTER_RE.search(body))
     return filters
@@ -204,6 +213,9 @@ def ticket_matches_filters(ticket: Dict[str, Any], filters: Dict[str, Any]) -> b
         have = {str(label).strip().lower() for label in resolve_ticket_labels(ticket)}
         if not have.intersection(wanted_labels):
             return False
+    if filters.get("up_next") is not None:
+        if bool(ticket.get("up_next")) != bool(filters["up_next"]):
+            return False
     for field, cutoff in (filters.get("since") or {}).items():
         stamp = _ticket_stamp(ticket, field)
         if stamp is None or stamp < cutoff:
@@ -228,6 +240,7 @@ def compact_internal_ticket(ticket: Dict[str, Any], *, project_key: str = "") ->
         "project_key": proj,
         "url": ticket_url(key) if key else "",
         "labels": resolve_ticket_labels(ticket),
+        "up_next": bool(ticket.get("up_next")),
         "created": _serialize_datetime(ticket.get("created_at")),
         "updated": _serialize_datetime(ticket.get("updated_at")),
         "done_at": _serialize_datetime(ticket.get("done_at")),

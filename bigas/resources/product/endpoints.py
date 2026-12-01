@@ -693,16 +693,17 @@ def create_ticket():
 @require_bigas_access_key
 def update_ticket():
     """
-    Update an existing ticket's board column and/or description.
+    Update an existing ticket's board column, description, and/or Up next flag.
 
     Request JSON:
       {
         "issue_key": "VFA-48",
         "status": "Final Review",
-        "description": "Updated markdown body"
+        "description": "Updated markdown body",
+        "up_next": true
       }
 
-    At least one of status or description is required.
+    At least one of status, description, assignee, or up_next is required.
     The response includes the current status and description for both
     the internal board and Jira, including fields this call left unchanged.
     """
@@ -720,6 +721,8 @@ def update_ticket():
 
     assignee_set = "assignee" in data
     assignee = parse_assignee_input(data.get("assignee")) if assignee_set else None
+    up_next_set = "up_next" in data
+    up_next = request_flag(data, "up_next", False) if up_next_set else None
     try:
         result = UpdateTicketService().update(
             issue_key=str(data.get("issue_key") or ""),
@@ -727,6 +730,8 @@ def update_ticket():
             description=None if description is None else str(description),
             assignee=assignee,
             assignee_set=assignee_set,
+            up_next=up_next,
+            up_next_set=up_next_set,
             user_id=str(data.get("user_id") or "").strip() or None,
         )
         return jsonify(result)
@@ -846,6 +851,46 @@ def fetch_github_activity_endpoint():
         return jsonify({"ok": False, "error": sanitize_error_message(msg)}), status
     except Exception as e:
         logger.error("Error in fetch_github_activity", exc_info=True)
+        return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 500
+
+
+@product_bp.route('/run_up_next', methods=['POST'])
+@require_bigas_access_key
+def run_up_next_endpoint():
+    """
+    Start the Up next queue for a project board.
+
+    Request JSON:
+      { "project_key": "BIG", "dry_run": false, "parallel_cap": 3 }
+
+    Marks are set on the board (Up next checkbox). This moves eligible To Do
+    cards into Research and describe (AI) and retries auto-advance at
+    Description/Design approval when safe. Prefer this over manually walking
+    columns when the user says "big go", "big up next", or similar.
+    """
+    data = request.json if isinstance(request.json, dict) else {}
+    project_key = str(data.get("project_key") or "").strip().upper()
+    if not project_key:
+        return jsonify({"ok": False, "error": "project_key is required"}), 400
+    dry_run = request_flag(data, "dry_run", False)
+    parallel_cap = data.get("parallel_cap", 3)
+    try:
+        cap = int(parallel_cap)
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "parallel_cap must be an integer"}), 400
+    try:
+        from bigas.tickets.up_next import run_up_next
+
+        result = run_up_next(
+            project_key=project_key,
+            dry_run=dry_run,
+            parallel_cap=cap,
+        )
+        return jsonify(result)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 400
+    except Exception as e:
+        logger.error("Error in run_up_next", exc_info=True)
         return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 500
 
 
@@ -1388,9 +1433,9 @@ def get_manifest():
                 "name": "update_ticket",
                 "description": (
                     "Update an existing internal-board (or Jira) ticket. "
-                    "Move it to a column (Final Review / Final approval (manual) and aliases) "
-                    "and/or replace the description text (markdown). "
-                    "Pass at least one of status or description. "
+                    "Move it to a column (Final Review / Final approval (manual) and aliases), "
+                    "replace the description text (markdown), and/or set up_next. "
+                    "Pass at least one of status, description, assignee, or up_next. "
                     "Returns the ticket's current status and description, "
                     "including fields this call left unchanged."
                 ),
@@ -1422,6 +1467,13 @@ def get_manifest():
                             "description": (
                                 "Optional assignee (agent id such as grok, or a human name). "
                                 "Pass an empty string to unassign."
+                            ),
+                        },
+                        "up_next": {
+                            "type": "boolean",
+                            "description": (
+                                "Mark or clear the board Up next queue flag. "
+                                "Prefer run_up_next to start the queue for a project."
                             ),
                         },
                     },
@@ -1529,12 +1581,48 @@ def get_manifest():
                 },
             },
             {
+                "name": "run_up_next",
+                "description": (
+                    "Start the board Up next queue for a project (e.g. BIG). "
+                    "Call this when the user says go, up next, big go, big up next, or similar. "
+                    "Loads tickets marked Up next, plans parallel vs sequential work, moves "
+                    "eligible To Do cards to Research and describe (AI), and auto-advances "
+                    "Description/Design approval when there are no important open questions. "
+                    "Implement uses In Progress (AI) / Cursor cloud — do not implement those "
+                    "tickets yourself in local chat. Final approval stays manual. "
+                    "Returns a short summary for the chat reply."
+                ),
+                "path": "/mcp/tools/run_up_next",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_key": {
+                            "type": "string",
+                            "description": "Board project key, e.g. BIG or VFA.",
+                        },
+                        "dry_run": {
+                            "type": "boolean",
+                            "description": "If true, return the plan without moving tickets.",
+                            "default": False,
+                        },
+                        "parallel_cap": {
+                            "type": "integer",
+                            "description": "Max To Do tickets to kick into Research at once (default 3).",
+                            "default": 3,
+                        },
+                    },
+                    "required": ["project_key"],
+                },
+            },
+            {
                 "name": "search_tickets",
                 "description": (
                     "Search the internal board (or Jira) with JQL when the user described a "
-                    "filter instead of issue keys (status, type, text, assignee, labels). "
+                    "filter instead of issue keys (status, type, text, assignee, labels, up_next). "
                     "Write the JQL yourself. Results are limited to portfolio projects. "
                     "Use lookup_ticket when the user named keys or a range (BIG-15 to BIG-18). "
+                    "For starting the Up next queue, prefer run_up_next over manually walking columns. "
                     "After search, answer in your own words — do not paste this dump as the reply."
                 ),
                 "path": "/mcp/tools/search_tickets",
@@ -1546,8 +1634,8 @@ def get_manifest():
                             "type": "string",
                             "description": (
                                 "JQL query, e.g. type = Bug AND text ~ \"Stripe\" "
-                                "AND statusCategory != Done. Project scope is added "
-                                "automatically when omitted."
+                                "AND statusCategory != Done, or up_next = true. "
+                                "Project scope is added automatically when omitted."
                             ),
                         },
                         "max_results": {

@@ -292,6 +292,7 @@ def ticket_detail(ticket_id: str):
         "thread_id",
         "marketing",
         "labels",
+        "up_next",
         "parent_key",
         "parent_kr_id",
         "key_results",

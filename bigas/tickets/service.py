@@ -206,6 +206,7 @@ def ticket_to_api(ticket: Dict[str, Any], *, include_comments: bool = True) -> D
         **ticket,
         "labels": labels,
         "marketing": any(label == "marketing" for label in labels),
+        "up_next": bool(ticket.get("up_next")),
         "url": ticket_url(key),
         "summary": ticket.get("title") or key,
         "agent_url": infer_agent_url(ticket),

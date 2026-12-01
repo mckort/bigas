@@ -156,6 +156,7 @@ def _compose_ticket(
         "agent_id": "",
         "review": {"pr_url": "", "pr_title": "", "items": []},
         "done_processed": False,
+        "up_next": False,
         "project_key": project_key,
         "created_at": now,
         "updated_at": now,
@@ -253,6 +254,7 @@ def _apply_ticket_field_updates(
         "okr_next_steps",
         "created_at",
         "done_processed",
+        "up_next",
         "agent_url",
         "agent_id",
         "review",
@@ -310,6 +312,9 @@ def _apply_ticket_field_updates(
                 and "pr_merged_at" not in fields
             ):
                 updates["pr_merged_at"] = _utcnow_iso()
+            # Up next queue ends once the card reaches Final approval.
+            if is_final_approval_status(st) and ticket.get("up_next"):
+                updates["up_next"] = False
         elif key == "title":
             title = (value or "").strip()
             if title:
@@ -351,6 +356,8 @@ def _apply_ticket_field_updates(
                 updates["created_at"] = stamp
         elif key == "done_processed":
             updates["done_processed"] = bool(value)
+        elif key == "up_next":
+            updates["up_next"] = bool(value)
         elif key == "agent_url":
             updates["agent_url"] = str(value or "").strip()
         elif key == "agent_id":
