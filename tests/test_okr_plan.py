@@ -5,20 +5,21 @@ from __future__ import annotations
 import json
 
 from bigas.okr.plan import (
-    OKR_PLAN_SYSTEM,
     _normalize_plan_tasks,
     already_in_evidence,
     apply_current_updates,
     ensure_plan_markdown_structure,
+    enrich_task_proposal_scoring,
     heuristic_ga4_currents,
     is_duplicate_work,
     is_mechanical_okr_task,
+    okr_plan_system,
     plan_includes_funnel_sections,
     proposal_impact_score,
+    render_funnel_plan_markdown,
     run_okr_plan,
     sort_proposals_by_impact,
     titles_are_same_work,
-    traffic_bottleneck_plan_has_acquisition_work,
 )
 
 
@@ -67,7 +68,7 @@ def test_normalize_plan_tasks_deduplicates_existing_key_gates():
 
 
 def test_plan_prompt_forbids_kr_clones_and_wiring():
-    text = OKR_PLAN_SYSTEM.lower()
+    text = okr_plan_system().lower()
     assert "turn a kr into a ticket" in text
     assert "wire weekly" in text
     assert "do not invent currents" in text
@@ -80,7 +81,7 @@ def test_plan_prompt_forbids_kr_clones_and_wiring():
 
 
 def test_plan_prompt_scores_by_impact_not_ai_doable():
-    text = OKR_PLAN_SYSTEM.lower()
+    text = okr_plan_system().lower()
     assert "expected_effect" in text and "confidence" in text and "effort" in text
     assert "rank" in text
     assert "not" in text and "filter" in text or "never use" in text
@@ -155,7 +156,6 @@ def test_traffic_bottleneck_fixture_not_cta_only():
         key_results=krs,
         existing_titles=set(),
     )
-    assert traffic_bottleneck_plan_has_acquisition_work(tasks)
     assert "cold email" in tasks[0]["title"].lower() or "google ads" in tasks[0]["title"].lower()
     md = ensure_plan_markdown_structure(
         "",
@@ -167,6 +167,152 @@ def test_traffic_bottleneck_fixture_not_cta_only():
     )
     assert plan_includes_funnel_sections(md)
     assert "traffic" in md.lower()
+
+
+def test_normalize_plan_tasks_ranks_before_limits():
+    krs = [
+        {"id": "kr-a", "title": "KR A", "metric": "sessions", "source": "manual"},
+        {"id": "kr-b", "title": "KR B", "metric": "orders", "source": "manual"},
+    ]
+    raw = [
+        {
+            "title": f"Early low {i}",
+            "description": f"Small effect {i}.",
+            "kr_id": "kr-a",
+            "expected_effect": 1,
+            "confidence": 0.2,
+            "effort": 5,
+            "ai_doable": True,
+        }
+        for i in range(3)
+    ]
+    raw.append(
+        {
+            "title": "Late high impact",
+            "description": "Large effect on the bottleneck.",
+            "kr_id": "kr-a",
+            "expected_effect": 400,
+            "confidence": 0.9,
+            "effort": 1,
+            "ai_doable": True,
+        }
+    )
+    raw.append(
+        {
+            "title": "Other KR high impact",
+            "description": "Also large, on the other KR.",
+            "kr_id": "kr-b",
+            "expected_effect": 200,
+            "confidence": 0.8,
+            "effort": 1,
+            "ai_doable": True,
+        }
+    )
+    tasks = _normalize_plan_tasks(raw, key_results=krs, existing_titles=set(), max_total=2)
+    assert [task["title"] for task in tasks] == ["Late high impact", "Other KR high impact"]
+
+
+def test_placeholder_existing_key_stays_ai_doable():
+    krs = [{"id": "kr-a", "title": "KR A", "metric": "sessions", "source": "manual"}]
+    tasks = _normalize_plan_tasks(
+        [
+            {
+                "title": "Publish a wholesale page",
+                "description": "Give buyers a page that can convert.",
+                "kr_id": "kr-a",
+                "ai_doable": True,
+                "existing_key": "None",
+            }
+        ],
+        key_results=krs,
+        existing_titles=set(),
+    )
+    assert len(tasks) == 1
+    assert "existing_key" not in tasks[0]
+    assert tasks[0]["ai_doable"] is True
+    assert tasks[0]["execution_mode"] == "ai_doable"
+
+
+def test_confidence_percentage_is_clamped_and_stable():
+    base = {"title": "Ads", "expected_effect": 10, "effort": 2, "ai_doable": True}
+    percent = enrich_task_proposal_scoring({**base, "confidence": 80})
+    again = enrich_task_proposal_scoring(percent)
+    assert percent["confidence"] == 0.8
+    assert again["confidence"] == 0.8
+    assert again["impact_score"] == percent["impact_score"]
+    rubric = enrich_task_proposal_scoring({**base, "confidence": 4})
+    assert rubric["confidence"] == 0.8
+    assert enrich_task_proposal_scoring(rubric)["confidence"] == 0.8
+
+
+def test_non_finite_metrics_do_not_break_ranking():
+    scored = enrich_task_proposal_scoring(
+        {
+            "title": "Broken",
+            "expected_effect": float("inf"),
+            "confidence": 0.0,
+            "effort": 1,
+            "ai_doable": True,
+        }
+    )
+    assert scored["expected_effect"] == 0.0
+    assert scored["impact_score"] == 0.0
+    ranked = sort_proposals_by_impact(
+        [
+            scored,
+            {"title": "Real", "expected_effect": 2, "confidence": 0.5, "effort": 1, "ai_doable": True},
+        ]
+    )
+    assert ranked[0]["title"] == "Real"
+
+
+def test_ranked_table_escapes_pipes_and_newlines():
+    md = render_funnel_plan_markdown(
+        None,
+        [
+            {
+                "title": "Line one\nLine | two",
+                "predicted_effect": "up\n| down",
+                "funnel_step": "traffic",
+                "expected_effect": 1,
+                "confidence": 0.5,
+                "effort": 1,
+                "ai_doable": True,
+            }
+        ],
+    )
+    assert "## Funnel diagnosis" not in md
+    assert "Line one Line \\| two" in md
+    assert "up \\| down" in md
+    data_rows = [line for line in md.splitlines() if line.startswith("| ") and not line.startswith("| Rank") and not line.startswith("| ---")]
+    assert len(data_rows) == 1
+
+
+def test_empty_funnel_diagnosis_is_omitted_and_idempotent():
+    tasks = [
+        {
+            "title": "Ship the page",
+            "description": "Publish it.",
+            "kr_id": "kr",
+            "ai_doable": True,
+            "expected_effect": 2,
+            "confidence": 0.5,
+            "effort": 1,
+        }
+    ]
+    once = ensure_plan_markdown_structure("", tasks, funnel_diagnosis={"stages": [], "bottleneck": ""})
+    twice = ensure_plan_markdown_structure(once, tasks)
+    assert "## Funnel diagnosis" not in once
+    assert once.count("## Ranked proposals") == 1
+    assert twice == once
+
+
+def test_plan_prompt_reads_founder_name_at_call_time(monkeypatch):
+    monkeypatch.setenv("BIGAS_FOUNDER_NAME", "Ada")
+    assert "needs Ada" in okr_plan_system()
+    monkeypatch.setenv("BIGAS_FOUNDER_NAME", "Grace")
+    assert "needs Grace" in okr_plan_system()
+    assert "needs Ada" not in okr_plan_system()
 
 
 def test_titles_are_same_work_catches_near_duplicates():

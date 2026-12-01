@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -18,15 +19,6 @@ from bigas.okr.research import _extract_json_object
 logger = logging.getLogger(__name__)
 
 DEFAULT_THINKING_BUDGET = 4_096
-FUNNEL_STEPS = ("traffic", "store_visit", "signup", "paying")
-_CTA_TITLE_HINTS = re.compile(
-    r"\b(cta|banner|badge|button copy|homepage tweak|hero copy|add .{0,20} cta)\b",
-    re.I,
-)
-_ACQUISITION_TITLE_HINTS = re.compile(
-    r"\b(paid social|paid search|google ads|linkedin|meta ads|reddit ads|cold email|outreach|prospecting|ad campaign)\b",
-    re.I,
-)
 MAX_TASKS_PER_KR = 3
 MAX_TASKS_TOTAL = 10
 
@@ -101,7 +93,9 @@ def _coerce_proposal_metric(raw: Any, *, default: float) -> float:
         value = float(raw)
     except (TypeError, ValueError):
         return default
-    return value if value >= 0 else default
+    if not math.isfinite(value) or value < 0:
+        return default
+    return value
 
 
 def _execution_mode_for_task(item: Dict[str, Any]) -> str:
@@ -124,8 +118,13 @@ def enrich_task_proposal_scoring(item: Dict[str, Any]) -> Dict[str, Any]:
         out["funnel_step"] = funnel_step.replace(" ", "_")
     expected_effect = _coerce_proposal_metric(item.get("expected_effect"), default=0.0)
     confidence = _coerce_proposal_metric(item.get("confidence"), default=0.0)
-    if confidence > 1.0:
+    # 0–1 is already normalized. Values above 5 are percentages; 1–5 is the rubric.
+    # Clamp so a later enrich pass does not divide the same number again.
+    if confidence > 5.0:
+        confidence = confidence / 100.0
+    elif confidence > 1.0:
         confidence = confidence / 5.0
+    confidence = min(1.0, max(0.0, confidence))
     effort = _coerce_proposal_metric(item.get("effort"), default=0.0)
     if effort <= 0:
         effort = 3.0
@@ -158,48 +157,54 @@ def plan_includes_funnel_sections(markdown: str) -> bool:
     return "funnel" in text and "bottleneck" in text and "ranked proposal" in text
 
 
-def title_looks_like_cta_tweak(title: str) -> bool:
-    return bool(_CTA_TITLE_HINTS.search(title or ""))
+def _markdown_table_cell(value: Any) -> str:
+    """Keep a cell on one row. Pipes and newlines would split the table."""
+    text = "" if value is None else str(value)
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", " ")
+    return text.replace("|", "\\|")
 
 
-def title_looks_like_acquisition(title: str) -> bool:
-    return bool(_ACQUISITION_TITLE_HINTS.search(title or ""))
-
-
-def traffic_bottleneck_plan_has_acquisition_work(tasks: Sequence[Dict[str, Any]]) -> bool:
-    """True when at least one proposal targets acquisition, not only on-site CTA tweaks."""
-    if not tasks:
-        return False
-    titles = [str(t.get("title") or "") for t in tasks]
-    if all(title_looks_like_cta_tweak(t) for t in titles):
-        return False
-    return any(title_looks_like_acquisition(t) for t in titles)
+def _usable_funnel_diagnosis(funnel_diagnosis: Any) -> Optional[Dict[str, Any]]:
+    """Stages or a bottleneck worth a diagnosis section. Empty input is omitted."""
+    if not isinstance(funnel_diagnosis, dict):
+        return None
+    bottleneck = str(funnel_diagnosis.get("bottleneck") or "").strip()
+    raw_stages = funnel_diagnosis.get("stages")
+    stages = (
+        [stage for stage in raw_stages if isinstance(stage, dict)]
+        if isinstance(raw_stages, list)
+        else []
+    )
+    if not bottleneck and not stages:
+        return None
+    return {"bottleneck": bottleneck, "stages": stages}
 
 
 def render_funnel_plan_markdown(
     funnel_diagnosis: Any,
     tasks: Sequence[Dict[str, Any]],
 ) -> str:
-    lines = ["## Funnel diagnosis", ""]
-    bottleneck = ""
-    if isinstance(funnel_diagnosis, dict):
-        bottleneck = str(funnel_diagnosis.get("bottleneck") or "").strip()
-        stages = funnel_diagnosis.get("stages")
-        if isinstance(stages, list) and stages:
+    lines: List[str] = []
+    usable = _usable_funnel_diagnosis(funnel_diagnosis)
+    if usable:
+        lines.extend(["## Funnel diagnosis", ""])
+        stages = usable["stages"]
+        if stages:
             lines.append("| Step | Metric | Value | Note |")
             lines.append("| --- | --- | --- | --- |")
             for stage in stages:
-                if not isinstance(stage, dict):
-                    continue
-                step = stage.get("step") or stage.get("funnel_step") or ""
-                metric = stage.get("metric") or ""
+                step = _markdown_table_cell(stage.get("step") or stage.get("funnel_step") or "")
+                metric = _markdown_table_cell(stage.get("metric") or "")
                 value = stage.get("value") if stage.get("value") is not None else ""
-                note = stage.get("note") or ""
-                lines.append(f"| {step} | {metric} | {value} | {note} |")
+                note = _markdown_table_cell(stage.get("note") or "")
+                lines.append(
+                    f"| {step} | {metric} | {_markdown_table_cell(value)} | {note} |"
+                )
             lines.append("")
-    if bottleneck:
-        lines.append(f"**Bottleneck:** {bottleneck}")
-        lines.append("")
+        bottleneck = usable["bottleneck"]
+        if bottleneck:
+            lines.append(f"**Bottleneck:** {bottleneck}")
+            lines.append("")
     ranked = sort_proposals_by_impact(tasks)
     lines.extend(["## Ranked proposals", ""])
     lines.append(
@@ -209,9 +214,16 @@ def render_funnel_plan_markdown(
     for idx, task in enumerate(ranked, start=1):
         effect = task.get("predicted_effect") or task.get("expected_effect")
         lines.append(
-            f"| {idx} | {task.get('title') or ''} | {task.get('funnel_step') or ''} | "
-            f"{effect} | {task.get('confidence')} | {task.get('effort')} | "
-            f"{round(task.get('impact_score') or 0, 2)} | {task.get('execution_mode') or ''} |"
+            "| {rank} | {title} | {step} | {effect} | {confidence} | {effort} | {score} | {mode} |".format(
+                rank=idx,
+                title=_markdown_table_cell(task.get("title") or ""),
+                step=_markdown_table_cell(task.get("funnel_step") or ""),
+                effect=_markdown_table_cell(effect),
+                confidence=_markdown_table_cell(task.get("confidence")),
+                effort=_markdown_table_cell(task.get("effort")),
+                score=_markdown_table_cell(round(task.get("impact_score") or 0, 2)),
+                mode=_markdown_table_cell(task.get("execution_mode") or ""),
+            )
         )
     return "\n".join(lines)
 
@@ -224,15 +236,23 @@ def ensure_plan_markdown_structure(
     base = (plan_md or "").strip()
     if plan_includes_funnel_sections(base):
         return base
-    header = render_funnel_plan_markdown(funnel_diagnosis, tasks)
+    header = render_funnel_plan_markdown(funnel_diagnosis, tasks).strip()
     if not base:
         return header
+    lowered = base.lower()
+    # A second pass must not stack another ranked table when diagnosis is absent
+    # or the headings are already present (a hollow diagnosis has no "bottleneck").
+    if "## ranked proposals" in lowered and (
+        "## funnel diagnosis" in lowered or _usable_funnel_diagnosis(funnel_diagnosis) is None
+    ):
+        return base
     return f"{header}\n\n{base}"
 
 
-_FOUNDER_LABEL = founder_execution_label()
-
-OKR_IN_PROGRESS_SYSTEM = f"""You are a Chief of Staff during the weekly OKR pulse for an Objective
+def okr_in_progress_system() -> str:
+    """Pulse prompt. Founder label is read when the prompt is built, not at import."""
+    founder_label = founder_execution_label()
+    return f"""You are a Chief of Staff during the weekly OKR pulse for an Objective
 already In Progress.
 
 Only Key Results that are at_risk, off_track, or unmeasured need new steps. On-track KRs need
@@ -243,7 +263,7 @@ summary). Each step is an action — never restate the KR title. Done tickets ar
 is still red, propose a different lever, not a duplicate of closed work.
 
 Score proposals with funnel_step, expected_effect, confidence (0.1–1.0), effort (1–5), then rank by
-(expected_effect × confidence) ÷ effort. execution_mode is ai_doable or {_FOUNDER_LABEL} — a label
+(expected_effect × confidence) ÷ effort. execution_mode is ai_doable or {founder_label} — a label
 only, never a reason to rank lower.
 
 - ai_doable=true when an AI agent can do the first pass. Open a new To Do (title, description, kr_id).
@@ -255,7 +275,11 @@ Update KR currents from evidence when numbers are present. Never auto-start card
 finished.
 """
 
-OKR_PLAN_SYSTEM = f"""You are a Chief of Staff planning work toward committed Key Results.
+
+def okr_plan_system() -> str:
+    """Plan prompt. Founder label is read when the prompt is built, not at import."""
+    founder_label = founder_execution_label()
+    return f"""You are a Chief of Staff planning work toward committed Key Results.
 
 The Objective and its Key Results already exist. KRs are the scoreboard — never
 turn a KR into a ticket, and never create tickets whose only job is to pull
@@ -281,13 +305,13 @@ How to work:
      across proposals, e.g. +200 sessions/week or +2 paying customers)
    - confidence: 0.1–1.0
    - effort: 1–5 (1=trivial, 5=multi-week founder or vendor work)
-   - execution_mode: ai_doable OR {_FOUNDER_LABEL}
+   - execution_mode: ai_doable OR {founder_label}
      Human-only: paid ads buy/setup, partnerships, budget, legal, in-person sales,
      sending cold email, direct outreach. ai_doable is metadata only — never use
      it to filter, skip, or rank proposals.
 5. Rank ALL candidates by score = (expected_effect × confidence) ÷ effort,
    highest first. Open tasks in that order (still 1–3 tasks per KR, at most 10
-   total). A {_FOUNDER_LABEL} item must stay at rank #1 when it has the highest score.
+   total). A {founder_label} item must stay at rank #1 when it has the highest score.
 6. Same language as the Objective. Do not duplicate linked work — open or Done.
    Do not recreate something the site or repo already has (a CTA, badge, page,
    or guide that is live). Do not create Tasks named after a KR.
@@ -321,7 +345,7 @@ JSON shape:
       "expected_effect": 200,
       "confidence": 0.6,
       "effort": 3,
-      "execution_mode": "{_FOUNDER_LABEL}",
+      "execution_mode": "{founder_label}",
       "ai_doable": false,
       "existing_key": "GPWW-36"
     }}
@@ -765,7 +789,7 @@ def _plan_task_row(item: Dict[str, Any], *, title: str, description: str, kr_id:
         "predicted_effect": item.get("predicted_effect"),
     }
     existing_key = str(item.get("existing_key") or "").strip().upper()
-    if existing_key:
+    if existing_key and _ISSUE_KEY_RE.match(existing_key):
         base["existing_key"] = existing_key
     return enrich_task_proposal_scoring(base)
 
@@ -786,11 +810,10 @@ def _normalize_plan_tasks(
     }
     seen = set(existing_titles)
     seen_existing_keys: set[str] = set()
-    out: List[Dict[str, Any]] = []
-    per_kr: Dict[str, int] = {}
     total_limit = MAX_TASKS_TOTAL if max_total is None else max(0, int(max_total))
     if not isinstance(raw_tasks, list) or total_limit <= 0:
-        return out
+        return []
+    candidates: List[Dict[str, Any]] = []
     for item in raw_tasks:
         if not isinstance(item, dict):
             continue
@@ -808,12 +831,10 @@ def _normalize_plan_tasks(
             gate_key = f"{kr_id}:{existing_key}"
             if gate_key in seen_existing_keys:
                 continue
-            if per_kr.get(kr_id, 0) >= MAX_TASKS_PER_KR:
-                continue
             kr = kr_by_id[kr_id]
             body = description or f"Human gate for KR: {kr.get('title') or kr_id}."
             seen_existing_keys.add(gate_key)
-            out.append(
+            candidates.append(
                 _plan_task_row(
                     {**item, "ai_doable": False, "existing_key": existing_key},
                     title=title[:120] if title else f"Approve {existing_key}",
@@ -821,29 +842,32 @@ def _normalize_plan_tasks(
                     kr_id=kr_id,
                 )
             )
-            per_kr[kr_id] = per_kr.get(kr_id, 0) + 1
-            if len(out) >= total_limit:
-                break
             continue
         if is_duplicate_work(title, seen, evidence=evidence):
             continue
         key = title.lower()
-        if per_kr.get(kr_id, 0) >= MAX_TASKS_PER_KR:
-            continue
         kr = kr_by_id[kr_id]
         body = description
-        if f"**KR:**" not in body:
+        if "**KR:**" not in body:
             body = (
                 f"{body}\n\n"
                 f"**Objective work toward KR:** {kr.get('title')}\n"
                 f"**Metric:** {kr.get('metric')} ({kr.get('source')})"
             )
-        out.append(_plan_task_row(item, title=title[:120], description=body, kr_id=kr_id))
+        candidates.append(_plan_task_row(item, title=title[:120], description=body, kr_id=kr_id))
         seen.add(key)
+    ranked = sort_proposals_by_impact(candidates)
+    out: List[Dict[str, Any]] = []
+    per_kr: Dict[str, int] = {}
+    for row in ranked:
+        kr_id = str(row.get("kr_id") or "")
+        if per_kr.get(kr_id, 0) >= MAX_TASKS_PER_KR:
+            continue
+        out.append(row)
         per_kr[kr_id] = per_kr.get(kr_id, 0) + 1
         if len(out) >= total_limit:
             break
-    return sort_proposals_by_impact(out)
+    return out
 
 
 def _learning_context_block(ticket: Dict[str, Any]) -> str:
@@ -1011,7 +1035,7 @@ def run_okr_plan(
         if learning_block:
             user_prompt = f"{user_prompt}\n\n{learning_block}"
         messages = [
-            {"role": "system", "content": OKR_PLAN_SYSTEM},
+            {"role": "system", "content": okr_plan_system()},
             {"role": "user", "content": user_prompt},
         ]
         call_kwargs: Dict[str, Any] = {

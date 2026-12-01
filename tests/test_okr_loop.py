@@ -318,6 +318,26 @@ def test_evidence_numbers_strip_commas():
     assert "12000" in evidence_numbers({"ga4": "sessions 12,000"})
 
 
+def test_founder_name_is_read_when_prompt_and_schema_are_built(monkeypatch):
+    monkeypatch.setenv("BIGAS_FOUNDER_NAME", "Ada")
+    text = system_prompt_for(_snapshot(phase="plan"))
+    assert "needs Ada" in text
+    tools = tools_for_phase("plan", kind="objective")
+    propose = next(tool for tool in tools if tool["function"]["name"] == "propose_tasks")
+    description = propose["function"]["parameters"]["properties"]["tasks"]["items"]["properties"][
+        "execution_mode"
+    ]["description"]
+    assert "needs Ada" in description
+    monkeypatch.setenv("BIGAS_FOUNDER_NAME", "Grace")
+    assert "needs Grace" in system_prompt_for(_snapshot(phase="plan"))
+    tools = tools_for_phase("plan", kind="objective")
+    propose = next(tool for tool in tools if tool["function"]["name"] == "propose_tasks")
+    description = propose["function"]["parameters"]["properties"]["tasks"]["items"]["properties"][
+        "execution_mode"
+    ]["description"]
+    assert "needs Grace" in description
+
+
 def test_loop_prompt_omits_json_only_dump():
     text = system_prompt_for(_snapshot())
     lowered = text.lower()
