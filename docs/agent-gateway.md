@@ -77,6 +77,8 @@ python -m bigas.gateway approvals | approve ID | deny ID --note "why"
 
 Firestore collections `gateway_agents` (with a `gateway_audit` subcollection per agent), `gateway_tokens` (SHA-256 of tokens only), `gateway_approvals`, `gateway_counters`, `gateway_settings`. Activity is kept for 30 days. Let Firestore delete old rows with TTL policies:
 
+Every outside-agent MCP tool call and policy outcome is written to that agent's `gateway_audit` rows: manifest tools, gateway meta-tools (`gateway_whoami`, `get_approval_status`, `list_my_approvals`), holds, denials, approvals, and approve-time policy re-check failures. Each row stores agent id and name, access level, tool, tier, policy decision, codes, HTTP status when a tool ran, execution outcome (`success`, `failure`, `pending_approval`, `aborted`, or `pending` while a mutating call is in flight), duration, and argument **keys** only (not values). **Propose** and **Act** tools that are allowed to run reserve an audit row before dispatch; if that write fails, the tool does not run. **Look** tools keep best-effort logging so a Firestore blip does not block reads. Cockpit **Activity** and `recent_activity` list the same store; optional `since` / `until` timestamps filter by time range.
+
 ```bash
 gcloud firestore fields ttls update expire_at --collection-group=gateway_audit --enable-ttl
 gcloud firestore fields ttls update expire_at --collection-group=gateway_counters --enable-ttl

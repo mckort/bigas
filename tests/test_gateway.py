@@ -216,6 +216,85 @@ def test_agent_deny_explains_why():
     assert "Look access" in result["content"][0]["text"]
 
 
+def test_gateway_whoami_writes_audit_row():
+    _, token = gw.connect_agent("grok", "operate")
+    _call(_app().test_client(), token, "gateway_whoami")
+    rows = gw.recent_activity("grok")
+    assert any(r["tool"] == "gateway_whoami" and r["decision"] == "allowed" for r in rows)
+    assert rows[0].get("exec_status") == "success"
+    assert rows[0].get("agent_id") == "grok"
+
+
+def test_approve_recheck_deny_writes_audit(monkeypatch):
+    app = _app()
+    _, token = gw.connect_agent("grok", "operate")
+    pending = _call(app.test_client(), token, "trigger_deployment", {})["structuredContent"]
+    real_check = gw.check
+
+    def deny_trigger(agent, tool):
+        if tool == "trigger_deployment":
+            return policy.Decision(policy.DENY, ACT, "Paused now", "paused")
+        return real_check(agent, tool)
+
+    monkeypatch.setattr(gw, "check", deny_trigger)
+    with pytest.raises(gw.GatewayError, match="Can't run"):
+        gw.approve_approval(pending["approval_id"], dispatch=gw.dispatch_with_owner_key(app))
+    rows = gw.recent_activity("grok")
+    assert any(r["decision"] == "denied" and r["tool"] == "trigger_deployment" for r in rows)
+
+
+def test_mutating_tool_aborts_when_pre_audit_fails():
+    from bigas.gateway.store import get_gateway_store
+
+    store = get_gateway_store()
+    original = store.add_audit
+
+    def fail_pre_exec(agent_id, entry):
+        if entry.get("exec_status") == "pending":
+            raise RuntimeError("storage down")
+        return original(agent_id, entry)
+
+    store.add_audit = fail_pre_exec  # type: ignore[method-assign]
+    app = _app()
+    _, token = gw.connect_agent("grok", "propose")
+    result = _call(app.test_client(), token, "create_ticket", {"title": "x"})
+    assert result["isError"] is True
+    assert "audit" in result["content"][0]["text"].lower()
+    assert not any(c[0] == "create_ticket" for c in app.config["CALLS"])
+
+
+def test_look_tool_still_runs_when_audit_write_fails():
+    from bigas.gateway.store import get_gateway_store
+
+    store = get_gateway_store()
+
+    def fail_all(agent_id, entry):
+        raise RuntimeError("storage down")
+
+    store.add_audit = fail_all  # type: ignore[method-assign]
+    app = _app()
+    _, token = gw.connect_agent("grok", "look")
+    result = _call(app.test_client(), token, "get_latest_report")
+    assert result["isError"] is False
+    assert app.config["CALLS"][-1][0] == "get_latest_report"
+
+
+def test_list_audit_filters_by_timestamp_range():
+    import time as _time
+
+    app = _app()
+    client = app.test_client()
+    _, token = gw.connect_agent("grok2", "look")
+    _call(client, token, "get_latest_report")
+    mid = _time.time()
+    _time.sleep(0.01)
+    _call(client, token, "get_latest_report")
+    from bigas.gateway.store import get_gateway_store
+
+    rows = get_gateway_store().list_audit("grok2", limit=10, since=mid)
+    assert len(rows) == 1
+
+
 def test_agent_allowed_call_runs_with_owner_credential_and_strips_intent():
     app = _app()
     _, token = gw.connect_agent("grok", "propose")

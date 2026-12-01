@@ -216,6 +216,11 @@ def test_external_agent_completes_goal_linked_task_via_mcp(app):
 
     assert_no_credential_leaks(agent.trace, ignore_substrings=(token, OWNER_KEY))
 
+    agent_id = gw.get_agent("external-test-agent")["id"]
+    audited_tools = {row["tool"] for row in gw.recent_activity(agent_id, limit=50)}
+    for name in ("gateway_whoami", "lookup_ticket", "search_tickets", "update_ticket"):
+        assert name in audited_tools, f"missing audit row for {name}"
+
 
 def test_invalid_agent_token_rejected(app):
     _seed_goal_linked_task()

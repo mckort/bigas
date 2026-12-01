@@ -434,12 +434,40 @@ def _gateway_call(app: Flask, agent: dict, selected: dict, arguments: dict) -> d
     decision = gateway.check(agent, tool_name)
     if decision.outcome == HOLD:
         approval = gateway.create_approval(agent, selected, args, intent=intent, decision=decision)
-        gateway.audit(agent, tool_name, "held", tier=decision.tier, code=decision.code,
-                      approval_id=approval["id"], arguments=args)
+        gateway.audit(
+            agent,
+            tool_name,
+            "held",
+            tier=decision.tier,
+            code=decision.code,
+            approval_id=approval["id"],
+            arguments=args,
+            exec_status="pending_approval",
+        )
         return _gateway_result(gateway.pending_reply(approval), False)
     if decision.outcome != ALLOW:
-        gateway.audit(agent, tool_name, "denied", tier=decision.tier, code=decision.code, arguments=args)
+        gateway.audit(
+            agent,
+            tool_name,
+            "denied",
+            tier=decision.tier,
+            code=decision.code,
+            arguments=args,
+            exec_status="aborted",
+        )
         return _gateway_result({"error": decision.reason, "code": decision.code}, True)
+
+    reserved_id = ""
+    if gateway.is_mutating_tier(decision.tier):
+        try:
+            reserved_id = gateway.reserve_mutating_audit(
+                agent, tool_name, tier=decision.tier, arguments=args
+            )
+        except gateway.GatewayAuditError:
+            return _gateway_result(
+                {"error": "Audit log persistence failure: action aborted", "code": "audit_failed"},
+                True,
+            )
 
     started = _time.time()
     status_code, body, text = gateway.dispatch_with_owner_key(app, agent=agent)(
@@ -447,8 +475,23 @@ def _gateway_call(app: Flask, agent: dict, selected: dict, arguments: dict) -> d
     )
     gateway.count_usage(agent, decision.counters)
     gateway.record_monthly_call(agent, tool_name)
-    gateway.audit(agent, tool_name, "allowed", tier=decision.tier, status=status_code,
-                  ms=int((_time.time() - started) * 1000), arguments=args)
+    duration_ms = int((_time.time() - started) * 1000)
+    exec_status = "success" if status_code < 400 else "failure"
+    if reserved_id:
+        gateway.complete_audit_outcome(
+            agent, reserved_id, status=status_code, ms=duration_ms, exec_status=exec_status
+        )
+    else:
+        gateway.audit(
+            agent,
+            tool_name,
+            "allowed",
+            tier=decision.tier,
+            status=status_code,
+            ms=duration_ms,
+            arguments=args,
+            exec_status=exec_status,
+        )
     result = {"content": [{"type": "text", "text": text}], "isError": status_code >= 400}
     if body is not None:
         result["structuredContent"] = body
@@ -547,6 +590,8 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
             manifest_tools = manifest.get("tools", [])
 
             if agent is not None and tool_name in gateway.GATEWAY_TOOL_NAMES:
+                import time as _gw_time
+
                 names = [t.get("name") for t in manifest_tools if isinstance(t, dict) and t.get("name")]
                 if agent.get("kind") != "owner":
                     gw_decision = gateway.check(agent, tool_name)
@@ -558,6 +603,7 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
                             tier=gw_decision.tier,
                             code=gw_decision.code,
                             arguments=arguments,
+                            exec_status="aborted",
                         )
                         return jsonify(
                             _jsonrpc_result(
@@ -565,7 +611,19 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
                                 _gateway_result({"error": gw_decision.reason, "code": gw_decision.code}, True),
                             )
                         )
+                started = _gw_time.time()
                 payload, is_error = gateway.handle_gateway_tool(agent, tool_name, arguments, names)
+                if agent.get("kind") != "owner":
+                    gateway.audit(
+                        agent,
+                        tool_name,
+                        "allowed",
+                        tier=gw_decision.tier,
+                        code="error" if is_error else "ok",
+                        ms=int((_gw_time.time() - started) * 1000),
+                        arguments=arguments,
+                        exec_status="failure" if is_error else "success",
+                    )
                 if not is_error and agent is not None:
                     gateway.record_monthly_call(agent, tool_name)
                 return jsonify(_jsonrpc_result(request_id, _gateway_result(payload, is_error)))
