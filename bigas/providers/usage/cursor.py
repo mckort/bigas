@@ -23,9 +23,20 @@ from bigas.resources.cto.usage.pricing import (
 logger = logging.getLogger(__name__)
 
 _BIGAS_AUTOFIX_NAME_RE = re.compile(r"^Bigas autofix\b", re.IGNORECASE)
+_BIGAS_IMPLEMENT_NAME_RE = re.compile(r"^Bigas implement\b", re.IGNORECASE)
 _PR_IN_NAME_RE = re.compile(
     r"(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?P<pr>\d+)"
 )
+
+
+def _cursor_feature_for_name(name: str) -> Optional[str]:
+    """Map Cursor cloud agent name → usage feature (autofix vs board implement)."""
+    text = (name or "").strip()
+    if _BIGAS_AUTOFIX_NAME_RE.match(text):
+        return "cto_autofix"
+    if _BIGAS_IMPLEMENT_NAME_RE.match(text):
+        return "cto_implement"
+    return None
 
 
 def _parse_iso(ts: Optional[str]) -> Optional[datetime]:
@@ -85,7 +96,11 @@ class CursorCloudAgentUsageProvider(UsageProvider):
         end: datetime,
         feature_prefix: Optional[str] = None,
     ) -> List[UsageEvent]:
-        if not _feature_matches("cto_autofix", feature_prefix):
+        # Both autofix and board Implement share this provider; filter later per agent.
+        if feature_prefix and not (
+            _feature_matches("cto_autofix", feature_prefix)
+            or _feature_matches("cto_implement", feature_prefix)
+        ):
             return []
 
         if start.tzinfo is None:
@@ -125,7 +140,10 @@ class CursorCloudAgentUsageProvider(UsageProvider):
                     continue
 
                 name = (item.get("name") or "").strip()
-                if not _BIGAS_AUTOFIX_NAME_RE.match(name):
+                feature = _cursor_feature_for_name(name)
+                if not feature:
+                    continue
+                if feature_prefix and not _feature_matches(feature, feature_prefix):
                     continue
 
                 agent_id = (item.get("id") or "").strip()
@@ -136,6 +154,7 @@ class CursorCloudAgentUsageProvider(UsageProvider):
                 agents_to_fetch.append({
                     "agent_id": agent_id,
                     "name": name,
+                    "feature": feature,
                     "created_at": created.isoformat() if created else start.isoformat(),
                     "latest_run_id": (item.get("latestRunId") or item.get("latest_run_id") or ""),
                     "agent_url": (item.get("url") or ""),
@@ -157,6 +176,7 @@ class CursorCloudAgentUsageProvider(UsageProvider):
                     self._event_for_agent,
                     agent_id=agent["agent_id"],
                     name=agent["name"],
+                    feature=agent["feature"],
                     created_at=agent["created_at"],
                     latest_run_id=agent["latest_run_id"],
                     agent_url=agent["agent_url"],
@@ -179,6 +199,7 @@ class CursorCloudAgentUsageProvider(UsageProvider):
         *,
         agent_id: str,
         name: str,
+        feature: str,
         created_at: str,
         latest_run_id: str,
         agent_url: str,
@@ -223,7 +244,7 @@ class CursorCloudAgentUsageProvider(UsageProvider):
             provider=self.name,
             source_id=agent_id,
             started_at=created_at,
-            feature="cto_autofix",
+            feature=feature or "cto_autofix",
             model=model,
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,

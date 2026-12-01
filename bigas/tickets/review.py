@@ -282,7 +282,13 @@ def attach_review_from_pr(
     )
     pages = public_page_items(paths, project_key=proj)
     review = merge_review(ticket.get("review"), pr_url=url, pr_title=pr_title, items=pages)
-    store.update_ticket(ticket["ticket_id"], review=review)
+    fields: Dict[str, Any] = {"review": review}
+    # First PR attach stamps cycle-time "to PR"; later attaches keep the original.
+    if not str(ticket.get("pr_created_at") or "").strip():
+        from datetime import datetime, timezone
+
+        fields["pr_created_at"] = datetime.now(timezone.utc).isoformat()
+    store.update_ticket(ticket["ticket_id"], **fields)
     if comment:
         store.add_comment(
             ticket["ticket_id"],

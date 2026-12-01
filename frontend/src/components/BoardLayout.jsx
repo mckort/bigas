@@ -21,6 +21,7 @@ import {
   updateTicket,
   uploadTicketAttachment,
 } from '../lib/api'
+import { cycleTimeLabel } from '../lib/cycleTime'
 import { trackWeeklyActiveFounder } from '../lib/productAnalytics'
 import ActorBadge from './ActorBadge'
 import {
@@ -377,6 +378,7 @@ function TicketLinks({ ticket, className = '' }) {
 function TicketCard({ ticket, parentEpic, parentKr, columns, onEdit, onStatusChange, onDiscuss, onFilterEpic, onFilterVersion, dragging, onDragStart, onDragEnd }) {
   const results = keyResultsOf(ticket)
   const fixVersion = ticketFixVersion(ticket)
+  const cycleLabel = cycleTimeLabel(ticket)
   return (
     <div
       draggable
@@ -479,6 +481,9 @@ function TicketCard({ ticket, parentEpic, parentKr, columns, onEdit, onStatusCha
         }
       />
       <TicketLinks ticket={ticket} className="mt-2" />
+      {cycleLabel && (
+        <p className="text-[11px] text-muted mt-2">{cycleLabel}</p>
+      )}
       {ticket.attachment_count > 0 && (
         <p className="text-[11px] text-muted mt-2">
           {ticket.attachment_count} attachment{ticket.attachment_count === 1 ? '' : 's'}
@@ -937,6 +942,7 @@ function TicketModal({ ticket, columns, board, initialStatus, initialParentKey, 
     key_results: keyResultsOf(ticket).length ? keyResultsOf(ticket) : [],
   })
   const isNew = !ticket?.ticket_id
+  const cycleLabel = !isNew ? cycleTimeLabel(ticket) : ''
   const isObjectiveType = form.issue_type === 'Objective'
   const statusColumns = columnsForTicket(
     { ...ticket, issue_type: form.issue_type, key_results: form.key_results, status: form.status },
@@ -959,6 +965,9 @@ function TicketModal({ ticket, columns, board, initialStatus, initialParentKey, 
           <div className="min-w-0">
             <h3 className="font-semibold">{isNew ? 'New ticket' : ticket.key}</h3>
             {!isNew && <TicketLinks ticket={ticket} className="mt-1.5" />}
+            {cycleLabel && (
+              <p className="text-[11px] text-muted mt-1">{cycleLabel}</p>
+            )}
           </div>
           <button type="button" onClick={onClose} className="p-2 min-w-[44px] min-h-[44px]" aria-label="Close">
             ✕

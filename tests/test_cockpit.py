@@ -1267,6 +1267,11 @@ def test_money_summary_keeps_cloud_invoice_out_of_the_list_price_breakdown(monke
     assert breakdown["pull_requests"] == [
         {"url": "https://github.com/mckort/bigas/pull/12", "amount": 4.5}
     ]
+    agents = {row["id"]: row for row in out["ai"]["agents"]}
+    assert agents["pr_review"]["cost_usd"] == 18.0
+    assert agents["pr_review"]["calls"] == 3
+    assert agents["pr_review"]["cost_per_call"] == 6.0
+    assert agents["implement"]["cost_usd"] is None
     cockpit_money.reset_cache_for_tests()
 
 
