@@ -594,6 +594,12 @@ class ImplementHandler:
         repo_url = f"https://github.com/{repo}"
         agent_name = f"Bigas implement {issue_key} {_slugify(summary)}"[:100]
 
+        from bigas.gateway import budget as gateway_budget
+
+        cap_message = gateway_budget.check_cursor_implement_launch()
+        if cap_message:
+            raise ImplementHandlerError(cap_message)
+
         try:
             launched = self._cursor.launch_implementation(
                 repo_url=repo_url,
@@ -604,6 +610,13 @@ class ImplementHandler:
             )
         except CursorCloudAgentError as e:
             raise ImplementHandlerError(str(e)) from e
+
+        try:
+            from bigas.gateway import budget as gateway_budget
+
+            gateway_budget.record_cursor_implement_launch()
+        except Exception:
+            logger.warning("Cursor implement cap record failed", exc_info=True)
 
         agent_url = launched.get("agent_url") or ""
         agent_id = launched.get("agent_id") or ""

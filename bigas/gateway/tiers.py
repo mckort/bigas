@@ -25,6 +25,10 @@ TIER_LABELS = {
 }
 
 TOOL_TIERS: Dict[str, str] = {
+    # Gateway meta tools (always available to connected agents).
+    "gateway_whoami": LOOK,
+    "get_approval_status": LOOK,
+    "list_my_approvals": LOOK,
     # Look: reports, analytics, lookups.
     "analyze_trends": LOOK,
     "analyze_underperforming_pages": LOOK,

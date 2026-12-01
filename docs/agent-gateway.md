@@ -67,6 +67,7 @@ python -m bigas.gateway list
 python -m bigas.gateway explain NAME          # what it runs directly and what needs you
 python -m bigas.gateway level NAME operate
 python -m bigas.gateway limit NAME proposals_per_day 40   # omit the number to clear the override
+python -m bigas.gateway budget NAME --calls 500           # monthly caps; see Monthly budgets
 python -m bigas.gateway pause NAME | resume NAME | remove NAME | new-token NAME
 python -m bigas.gateway pause-all | resume-all
 python -m bigas.gateway approvals | approve ID | deny ID --note "why"
@@ -80,6 +81,31 @@ Firestore collections `gateway_agents` (with a `gateway_audit` subcollection per
 gcloud firestore fields ttls update expire_at --collection-group=gateway_audit --enable-ttl
 gcloud firestore fields ttls update expire_at --collection-group=gateway_counters --enable-ttl
 ```
+
+## Monthly budgets (optional)
+
+Off by default. In the cockpit (**Outside agents** → open an agent) set optional caps:
+
+- **Monthly tool calls** — hard stop across every MCP call (including `gateway_whoami`).
+- **Operate-tier calls** — separate cap for tools that wait for your approval.
+- **Spend** — when a tool reports cost (SEK or USD).
+
+At **80%** of any active cap, Bigas posts once per month to **bigas-pm** (`DISCORD_WEBHOOK_URL_PRODUCT`, or the gateway webhook). At **100%**, that agent auto-pauses (same as pause one agent); the next call gets `budget_exhausted`. **Resume** from the cockpit or raise the cap.
+
+Your own Cursor and Claude (owner credentials) are counted for stats but **never** blocked.
+
+**Limitation:** Bigas cannot see model spend inside your local Cursor or Claude IDE sessions billed to those vendors — only gateway call counts (and spend Bigas or the agent reports).
+
+Optional **Cursor implementation cap:** `POST /api/gateway/settings/cursor-cap` with `monthly_cursor_runs_limit` limits **In Progress (AI)** card runs per month (off when unset).
+
+CLI:
+
+```bash
+python -m bigas.gateway budget grok-growth --calls 500 --operate-calls 20 --spend 200 --currency SEK
+python -m bigas.gateway budget grok-growth --resume
+```
+
+`fetch_ai_usage` includes a `gateway_agents` block when the gateway is on (for the CFO view).
 
 ## Not in this version
 

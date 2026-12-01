@@ -434,6 +434,7 @@ def _gateway_call(app: Flask, agent: dict, selected: dict, arguments: dict) -> d
     decision = gateway.check(agent, tool_name)
     if decision.outcome == HOLD:
         approval = gateway.create_approval(agent, selected, args, intent=intent, decision=decision)
+        gateway.record_monthly_call(agent, tool_name)
         gateway.audit(agent, tool_name, "held", tier=decision.tier, code=decision.code,
                       approval_id=approval["id"], arguments=args)
         return _gateway_result(gateway.pending_reply(approval), False)
@@ -446,6 +447,7 @@ def _gateway_call(app: Flask, agent: dict, selected: dict, arguments: dict) -> d
         selected.get("path") or "", (selected.get("method") or "POST").upper(), args
     )
     gateway.count_usage(agent, decision.counters)
+    gateway.record_monthly_call(agent, tool_name)
     gateway.audit(agent, tool_name, "allowed", tier=decision.tier, status=status_code,
                   ms=int((_time.time() - started) * 1000), arguments=args)
     result = {"content": [{"type": "text", "text": text}], "isError": status_code >= 400}
@@ -471,6 +473,7 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
             return response
 
         from bigas.gateway import service as gateway
+        from bigas.gateway.policy import ALLOW as GW_ALLOW
 
         mode = app.config.get("BIGAS_ACCESS_MODE", "open")
         provided_key = provided_mcp_credential()
@@ -546,7 +549,26 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
 
             if agent is not None and tool_name in gateway.GATEWAY_TOOL_NAMES:
                 names = [t.get("name") for t in manifest_tools if isinstance(t, dict) and t.get("name")]
+                if agent.get("kind") != "owner":
+                    gw_decision = gateway.check(agent, tool_name)
+                    if gw_decision.outcome != GW_ALLOW:
+                        gateway.audit(
+                            agent,
+                            tool_name,
+                            "denied",
+                            tier=gw_decision.tier,
+                            code=gw_decision.code,
+                            arguments=arguments,
+                        )
+                        return jsonify(
+                            _jsonrpc_result(
+                                request_id,
+                                _gateway_result({"error": gw_decision.reason, "code": gw_decision.code}, True),
+                            )
+                        )
                 payload, is_error = gateway.handle_gateway_tool(agent, tool_name, arguments, names)
+                if not is_error and agent is not None:
+                    gateway.record_monthly_call(agent, tool_name)
                 return jsonify(_jsonrpc_result(request_id, _gateway_result(payload, is_error)))
 
             selected = next((t for t in manifest_tools if isinstance(t, dict) and t.get("name") == tool_name), None)
@@ -591,6 +613,9 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
             }
             if response_json is not None:
                 result["structuredContent"] = response_json
+
+            if agent is not None and agent.get("kind") == "owner" and not result["isError"]:
+                gateway.record_monthly_call(agent, tool_name)
 
             return jsonify(_jsonrpc_result(request_id, result))
 
