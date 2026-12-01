@@ -24,11 +24,12 @@ from bigas.okr.context import format_evidence_pack
 from bigas.okr.model import normalize_key_results
 from bigas.okr.plan import (
     MAX_TASKS_TOTAL,
-    OKR_IN_PROGRESS_SYSTEM,
-    OKR_PLAN_SYSTEM,
     _normalize_plan_tasks,
+    founder_execution_label,
     is_duplicate_work,
     is_mechanical_okr_task,
+    okr_in_progress_system,
+    okr_plan_system,
 )
 from bigas.okr.research import OKR_RESEARCH_SYSTEM, _extract_json_object, _merge_key_results
 
@@ -43,7 +44,10 @@ PHASE_RESEARCH = "research"
 PHASE_PLAN = "plan"
 PHASE_IN_PROGRESS = "in_progress"
 
-LOOP_SYSTEM = """You are the Chief of Staff. Use tools to inspect the goal, evidence, and
+
+def loop_system_prompt() -> str:
+    """Loop prompt. Founder label is read when the prompt is built, not at import."""
+    return f"""You are the Chief of Staff. Use tools to inspect the goal, evidence, and
 open work before you propose anything. Do not invent numbers. Do not clone a
 Key Result title into a ticket. Do not create analytics-wiring tickets
 ("wire weekly snapshot", "Instrument: …"). Call done when you are finished.
@@ -54,9 +58,12 @@ Rules:
 - Set source to ga4|stripe|store|accounted|ads|github|jira|manual when you know where the number is.
 - Tasks are concrete actions that would move a KR (or an Epic), scoped to one
   person or AI agent. Prefer fewer, sharper tickets (1–3 per KR, at most 10).
-- ai_doable=true when an AI agent can do the first pass: landing page, site copy,
-  tracking snippet, small UI change, draft outreach. Human-only work (partnerships,
-  pricing calls, budget, legal) is ai_doable=false.
+- During plan: reconstruct the funnel (traffic → store visit → signup → paying),
+  name the bottleneck, score each proposal (expected_effect, confidence 0.1–1.0,
+  effort 1–5), rank by (expected_effect × confidence) ÷ effort, and set_notes with
+  funnel + ranked table before propose_tasks.
+- execution_mode is ai_doable or {founder_execution_label()}: metadata only.
+  Never rank lower, skip, or delay human-only work because of it.
 - Off-track KRs get proposed To Do work. Never auto-start or auto-advance cards.
 - Do not recreate Done work or a near-duplicate title. Do not propose work
   already visible in site/repo evidence (live CTA, badge, page, or guide).
@@ -65,6 +72,7 @@ Rules:
   or propose_tasks (empty list + set_notes reason is ok). Do not keep leftover
   SaaS-kit Key Results such as “weekly active founders”.
 """
+
 
 LOOP_PHASE_PREFACE = (
     "The phase rules below still apply. Use the tools — do not dump a JSON object."
@@ -131,34 +139,50 @@ KR_ITEM_SCHEMA = {
     "required": ["title"],
 }
 
-TASK_ITEM_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "title": {"type": "string"},
-        "summary": {"type": "string"},
-        "description": {"type": "string"},
-        "kr_id": {"type": "string"},
-        "ai_doable": {
-            "type": "boolean",
-            "description": (
-                "true if an AI agent can do the first pass in the mapped repo or with "
-                "existing tools: landing page, first-pass site copy, tracking snippet, "
-                "small UI/copy change, draft outreach. false for partnerships, pricing "
-                "calls, budget, legal, in-person sales."
-            ),
+
+def task_item_schema() -> Dict[str, Any]:
+    """Task tool schema. Founder label is read when the schema is built, not at import."""
+    return {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string"},
+            "summary": {"type": "string"},
+            "description": {"type": "string"},
+            "kr_id": {"type": "string"},
+            "funnel_step": {
+                "type": "string",
+                "description": "traffic | store_visit | signup | paying — stage this proposal moves.",
+            },
+            "expected_effect": {
+                "type": "number",
+                "description": "Expected magnitude on the target metric (same scale across proposals).",
+            },
+            "confidence": {"type": "number", "description": "0.1–1.0"},
+            "effort": {"type": "number", "description": "1–5 (higher = more work)."},
+            "execution_mode": {
+                "type": "string",
+                "description": f"ai_doable or {founder_execution_label()} (label only, not rank bias).",
+            },
+            "ai_doable": {
+                "type": "boolean",
+                "description": (
+                    "true if an AI agent can do the first pass. false for founder-only execution. "
+                    "Label only — rank by impact score, not this flag."
+                ),
+            },
+            "issue_type": {"type": "string"},
+            "marketing": {"type": "boolean"},
+            "existing_key": {
+                "type": "string",
+                "description": (
+                    "When the next step is a human gate already on the board, set this to that "
+                    "ticket key (e.g. GPWW-36) instead of opening a clone."
+                ),
+            },
         },
-        "issue_type": {"type": "string"},
-        "marketing": {"type": "boolean"},
-        "existing_key": {
-            "type": "string",
-            "description": (
-                "When the next step is a human gate already on the board, set this to that "
-                "ticket key (e.g. GPWW-36) instead of opening a clone."
-            ),
-        },
-    },
-    "required": ["description"],
-}
+        "required": ["description"],
+    }
+
 
 READ_TOOLS = [
     _fn("get_goal", "Goal, committed/proposed Key Results, and cycle.", {}),
@@ -170,53 +194,58 @@ READ_TOOLS = [
         {},
     ),
 ]
-WRITE_TOOLS = [
-    _fn(
-        "propose_key_results",
-        "Replace proposed Key Results. Committed KRs stay. Research phase only. "
-        "Empty list is allowed only with reason (or after set_notes).",
-        {
-            "key_results": {"type": "array", "items": KR_ITEM_SCHEMA},
-            "reason": {"type": "string", "description": "Required when key_results is empty."},
-        },
-        ["key_results"],
-    ),
-    _fn(
-        "propose_tasks",
-        "Propose To Do tasks. Not KR titles. Not analytics wiring. "
-        "Empty list is allowed only with reason (or after set_notes).",
-        {
-            "tasks": {"type": "array", "items": TASK_ITEM_SCHEMA},
-            "reason": {"type": "string", "description": "Required when tasks is empty."},
-        },
-        ["tasks"],
-    ),
-    _fn(
-        "update_kr_current",
-        "Set current on a measurable KR to a number that is in the evidence.",
-        {
-            "updates": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {"id": {"type": "string"}, "current": {"type": "number"}},
-                    "required": ["id", "current"],
-                },
-            }
-        },
-        ["updates"],
-    ),
-    _fn(
-        "set_notes",
-        "Human-facing briefing plus research/plan/progress markdown.",
-        {
-            "briefing": {"type": "string"},
-            "markdown": {"type": "string"},
-            "analysis": {"type": "string"},
-        },
-    ),
-    _fn("done", "Finish this phase. Call after proposals (or when nothing new is needed).", {}),
-]
+
+
+def _write_tools() -> List[Dict[str, Any]]:
+    task_schema = task_item_schema()
+    return [
+        _fn(
+            "propose_key_results",
+            "Replace proposed Key Results. Committed KRs stay. Research phase only. "
+            "Empty list is allowed only with reason (or after set_notes).",
+            {
+                "key_results": {"type": "array", "items": KR_ITEM_SCHEMA},
+                "reason": {"type": "string", "description": "Required when key_results is empty."},
+            },
+            ["key_results"],
+        ),
+        _fn(
+            "propose_tasks",
+            "Propose To Do tasks in impact-score order (not ai_doable order). "
+            "Not KR titles. Not analytics wiring. "
+            "Empty list is allowed only with reason (or after set_notes).",
+            {
+                "tasks": {"type": "array", "items": task_schema},
+                "reason": {"type": "string", "description": "Required when tasks is empty."},
+            },
+            ["tasks"],
+        ),
+        _fn(
+            "update_kr_current",
+            "Set current on a measurable KR to a number that is in the evidence.",
+            {
+                "updates": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"id": {"type": "string"}, "current": {"type": "number"}},
+                        "required": ["id", "current"],
+                    },
+                }
+            },
+            ["updates"],
+        ),
+        _fn(
+            "set_notes",
+            "Human-facing briefing plus research/plan/progress markdown.",
+            {
+                "briefing": {"type": "string"},
+                "markdown": {"type": "string"},
+                "analysis": {"type": "string"},
+            },
+        ),
+        _fn("done", "Finish this phase. Call after proposals (or when nothing new is needed).", {}),
+    ]
 
 
 def tools_for_phase(phase: str, *, kind: str) -> List[Dict[str, Any]]:
@@ -231,7 +260,7 @@ def tools_for_phase(phase: str, *, kind: str) -> List[Dict[str, Any]]:
         names.discard("update_kr_current")
         if phase == PHASE_RESEARCH:
             names.discard("get_scoreboard")
-    return [tool for tool in READ_TOOLS + WRITE_TOOLS if tool["function"]["name"] in names]
+    return [tool for tool in READ_TOOLS + _write_tools() if tool["function"]["name"] in names]
 
 
 @dataclass
@@ -758,16 +787,16 @@ def system_prompt_for(snapshot: GoalSnapshot) -> str:
         if snapshot.phase == PHASE_RESEARCH:
             phase_rules = OKR_RESEARCH_SYSTEM
         elif snapshot.phase == PHASE_IN_PROGRESS:
-            phase_rules = OKR_IN_PROGRESS_SYSTEM
+            phase_rules = okr_in_progress_system()
         else:
-            phase_rules = OKR_PLAN_SYSTEM
+            phase_rules = okr_plan_system()
     elif snapshot.phase == PHASE_RESEARCH:
         phase_rules = RESEARCH_EPIC_SYSTEM_PROMPT
     elif snapshot.phase == PHASE_PLAN:
         phase_rules = PLAN_EPIC_SYSTEM_PROMPT
     else:
         phase_rules = IN_PROGRESS_EPIC_SYSTEM_PROMPT
-    return f"{LOOP_SYSTEM}\n\n{LOOP_PHASE_PREFACE}\n\n{_phase_rules_for_loop(phase_rules)}"
+    return f"{loop_system_prompt()}\n\n{LOOP_PHASE_PREFACE}\n\n{_phase_rules_for_loop(phase_rules)}"
 
 
 def _forced_write_tool(session: _Session) -> Optional[str]:
