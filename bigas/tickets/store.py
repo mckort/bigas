@@ -1093,9 +1093,11 @@ class FirestoreTicketStore:
             return False
         for doc in self._tickets.where("board_id", "==", board_id).stream():
             doc.reference.delete()
+            self._invalidate_ticket_reads(
+                doc.id, key=(doc.to_dict() or {}).get("key")
+            )
         self._boards.document(board_id).delete()
         self._invalidate_board_reads(board_id, user_id=user_id)
-        fc.invalidate_firestore_prefix("ticket_list", f"{board_id}:")
         return True
 
     def update_board(
@@ -1342,12 +1344,23 @@ class FirestoreTicketStore:
         ref.update(updates)
         merged = dict(ticket)
         merged.update(updates)
-        board_id = ticket.get("board_id") or ""
+        old_key = ticket.get("key")
+        old_board_id = ticket.get("board_id") or ""
         self._invalidate_ticket_reads(
             ticket_id,
-            key=ticket.get("key"),
-            board_id=board_id,
+            key=old_key,
+            board_id=old_board_id,
         )
+        new_key = merged.get("key")
+        new_board_id = merged.get("board_id") or ""
+        if new_key != old_key or new_board_id != old_board_id:
+            self._invalidate_ticket_reads(
+                ticket_id,
+                key=new_key if new_key != old_key else None,
+                board_id=(
+                    new_board_id if new_board_id != old_board_id else None
+                ),
+            )
         return merged
 
     def delete_ticket(self, ticket_id: str, *, user_id: Optional[str] = None) -> bool:
@@ -1491,20 +1504,23 @@ class FirestoreTicketStore:
                 ref,
                 {"attachments": items, "updated_at": _utcnow_iso()},
             )
-            return dict(updated_item)
+            return (
+                dict(updated_item),
+                ticket.get("key"),
+                ticket.get("board_id"),
+            )
 
         transaction = self._db.transaction()
         result = _update(transaction)
-        if result is not None:
-            snap = ref.get()
-            if snap.exists:
-                ticket = snap.to_dict() or {}
-                self._invalidate_ticket_reads(
-                    ticket_id,
-                    key=ticket.get("key"),
-                    board_id=ticket.get("board_id"),
-                )
-        return result
+        if result is None:
+            return None
+        updated_item, key, board_id = result
+        self._invalidate_ticket_reads(
+            ticket_id,
+            key=key,
+            board_id=board_id,
+        )
+        return updated_item
 
     def list_attachments(self, ticket_id: str) -> List[Dict[str, Any]]:
         ticket = self.get_ticket(ticket_id)
