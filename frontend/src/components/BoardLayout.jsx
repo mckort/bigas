@@ -1089,6 +1089,7 @@ function TicketModal({ ticket, columns, board, initialStatus, initialParentKey, 
                       <option value="accounted">accounted</option>
                       <option value="ads">ads</option>
                       <option value="manual">manual</option>
+                      <option value="ai">AI estimation</option>
                       <option value="unknown">unknown</option>
                     </select>
                     <label className="text-xs text-muted flex items-center gap-1">

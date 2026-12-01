@@ -31,6 +31,7 @@ FEATURE_ENV_MAP = {
     "okr_research": "BIGAS_OKR_RESEARCH_MODEL",
     "okr_plan": "BIGAS_OKR_PLAN_MODEL",
     "okr_pulse": "BIGAS_OKR_PULSE_MODEL",
+    "okr_ai_estimate": "BIGAS_OKR_AI_ESTIMATE_MODEL",
     "model_eval_judge": "MODEL_EVAL_JUDGE_MODEL",
     "model_eval": "MODEL_EVAL_MODEL",
 }

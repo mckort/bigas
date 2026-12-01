@@ -524,6 +524,10 @@ def apply_current_updates(
             src = str(raw.get("source") or "").strip().lower()
             if src:
                 kr["source"] = src
+            if "ai_note" in raw:
+                note = str(raw.get("ai_note") or "").strip()
+                if note:
+                    kr["ai_note"] = note
         except (TypeError, ValueError):
             continue
     return key_results

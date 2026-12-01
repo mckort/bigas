@@ -68,7 +68,7 @@ JSON shape:
       "baseline": 0,
       "target": 0,
       "current": 0,
-      "source": "ga4|stripe|store|accounted|ads|github|jira|board|manual|unknown",
+      "source": "ga4|stripe|store|accounted|ads|github|jira|board|manual|ai|unknown",
       "measurable": true,
       "measurement_gap": "",
       "direction": "increase|decrease|maintain",

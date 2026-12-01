@@ -55,7 +55,7 @@ Key Result title into a ticket. Do not create analytics-wiring tickets
 Rules:
 - Key Results are measurable from→to improvements grounded in evidence.
 - Title shape: Increase <parameter> from <baseline> to <target> (or Decrease).
-- Set source to ga4|stripe|store|accounted|ads|github|jira|board|manual when you know where the number is. Use board for internal board task counts; jira only when the metric is in Jira Cloud.
+- Set source to ga4|stripe|store|accounted|ads|github|jira|board|manual|ai when you know where the number is. Use board for internal board task counts; jira only when the metric is in Jira Cloud. Use ai for journey % estimated weekly from board progress (not live analytics).
 - Tasks are concrete actions that would move a KR (or an Epic), scoped to one
   person or AI agent. Prefer fewer, sharper tickets (1–3 per KR, at most 10).
 - During plan: reconstruct the funnel (traffic → store visit → signup → paying),
@@ -106,6 +106,7 @@ _KNOWN_SOURCES = frozenset(
         "jira",
         "board",
         "manual",
+        "ai",
         "unknown",
     }
 )
@@ -140,7 +141,7 @@ KR_ITEM_SCHEMA = {
         "current": {"type": "number"},
         "source": {
             "type": "string",
-            "description": "ga4|stripe|store|accounted|ads|github|jira|board|manual|unknown. Use board for internal board tasks; jira for Jira Cloud. Prefer ga4/stripe/store/accounted when the number is in the evidence pack.",
+            "description": "ga4|stripe|store|accounted|ads|github|jira|board|manual|ai|unknown. Use board for internal board tasks; jira for Jira Cloud. Prefer ga4/stripe/store/accounted when the number is in the evidence pack. Use ai for journey % estimated from board progress.",
         },
         "measurable": {"type": "boolean"},
         "measurement_gap": {"type": "string"},
