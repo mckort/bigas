@@ -515,3 +515,21 @@ export async function denyGatewayRequest(approvalId, note = '') {
     body: JSON.stringify({ note }),
   })
 }
+
+export async function fetchAgentRuns({ agent, card_id, outcome, limit = 50, cursor } = {}) {
+  const params = new URLSearchParams()
+  if (agent) params.set('agent', agent)
+  if (card_id) params.set('card_id', card_id)
+  if (outcome) params.set('outcome', outcome)
+  if (limit) params.set('limit', String(limit))
+  if (cursor) params.set('cursor', cursor)
+  const qs = params.toString()
+  return apiFetch(`/api/agent-runs${qs ? `?${qs}` : ''}`)
+}
+
+export async function fetchTicketAgentRuns(issueKey, { limit = 20 } = {}) {
+  const params = new URLSearchParams()
+  if (limit) params.set('limit', String(limit))
+  const qs = params.toString()
+  return apiFetch(`/api/tickets/by-key/${encodeURIComponent(issueKey)}/agent-runs${qs ? `?${qs}` : ''}`)
+}

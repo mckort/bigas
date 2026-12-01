@@ -80,6 +80,7 @@ Firestore collections `gateway_agents` (with a `gateway_audit` subcollection per
 ```bash
 gcloud firestore fields ttls update expire_at --collection-group=gateway_audit --enable-ttl
 gcloud firestore fields ttls update expire_at --collection-group=gateway_counters --enable-ttl
+gcloud firestore fields ttls update expire_at --collection-group=gateway_agent_runs --enable-ttl
 ```
 
 ## Monthly budgets (optional)
@@ -106,6 +107,33 @@ python -m bigas.gateway budget grok-growth --resume
 ```
 
 `fetch_ai_usage` includes a `gateway_agents` block when the gateway is on (for the CFO view).
+
+## Run receipts
+
+Each outside-agent execution becomes a **run receipt** you can review in the cockpit (**Agent runs**) and on the card.
+
+| Field | Meaning |
+|---|---|
+| Agent | Who ran (name and access level) |
+| Card | Issue key when the run is tied to board work |
+| Tools | Count and breakdown of MCP tools called on the run |
+| Approvals | Requested, granted, and denied operate-tier holds |
+| Cost | Sum of spend recorded on gateway calls for the run; **unknown** when nothing was reported |
+| Outcome | For example `PR opened`, `card moved`, `deploy done`, `failed`, `timed out` |
+
+**When a run starts and ends**
+
+- **Card work:** from `update_ticket` into an in-progress column until the card moves on, a PR is opened, or work fails.
+- **Ad-hoc MCP session:** one run per agent until 15 minutes idle, then it closes as `timed out`.
+- **Scheduled `run_up_next`:** one isolated run per execution.
+
+Raw tool audit rows still expire after **30 days**. Compact receipts live in `gateway_agent_runs` for **one year** (Firestore TTL on `expire_at` when deployed).
+
+API: `GET /api/agent-runs` (filters: `agent`, `card_id`, `outcome`), `GET /api/agent-runs/<run_id>`, `GET /api/tickets/by-key/<key>/agent-runs`.
+
+```bash
+gcloud firestore fields ttls update expire_at --collection-group=gateway_agent_runs --enable-ttl
+```
 
 ## Not in this version
 

@@ -35,7 +35,7 @@ Turn on the agent gateway (`BIGAS_AGENT_GATEWAY=on` with `BIGAS_ACCESS_MODE=rest
 | **Propose** | Look, plus create tickets, PRs, drafts, PR reviews | nothing (all reviewable or reversible) |
 | **Operate** | Propose, plus ask to deploy, release, cherry-pick | each of those, one by one, in **Needs you** |
 
-Every tool has a tier; a tool that is not classified yet waits for your approval. Approvals run the exact call that was stored, expire after 24 hours (2 hours for deploys and hotfixes), and **Pause all** stops every outside agent at once. Full details: [docs/agent-gateway.md](docs/agent-gateway.md).
+Every tool has a tier; a tool that is not classified yet waits for your approval. Approvals run the exact call that was stored, expire after 24 hours (2 hours for deploys and hotfixes), and **Pause all** stops every outside agent at once. The cockpit lists **agent runs** — one receipt per execution with tools, approvals, cost (when reported), and outcome (PR opened, card moved, failed, …). Full details: [docs/agent-gateway.md](docs/agent-gateway.md).
 
 ```bash
 python -m bigas.gateway connect grok-growth --level propose   # prints the token and client setup

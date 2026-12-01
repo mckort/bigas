@@ -580,6 +580,12 @@ def deny_approval(approval_id: str, *, by: str = "", note: str = "") -> Dict[str
     agent = get_gateway_store().get_agent(approval["agent_id"])
     if agent:
         audit(agent, approval["tool"], "denied_by_owner", approval_id=approval_id)
+        try:
+            from bigas.gateway import receipts
+
+            receipts.on_approval_denied(agent, approval["tool"])
+        except Exception:
+            logger.exception("Run receipt denied approval hook failed")
     return approval
 
 
@@ -638,6 +644,24 @@ def approve_approval(
         ms=int((time.time() - started) * 1000),
         arguments=approval.get("arguments"),
     )
+    try:
+        from bigas.gateway import receipts
+
+        result_body = None
+        raw = approval.get("result")
+        if isinstance(raw, str) and raw.strip().startswith("{"):
+            try:
+                result_body = json.loads(raw)
+            except json.JSONDecodeError:
+                result_body = None
+        receipts.on_approval_granted(
+            agent,
+            approval["tool"],
+            status_code=int(approval.get("result_status") or 500),
+            response_body=result_body,
+        )
+    except Exception:
+        logger.exception("Run receipt approved hook failed")
     return approval
 
 

@@ -189,8 +189,10 @@ def create_app():
             get_outbound_email_manifest = None
 
         from bigas.gateway.endpoints import gateway_bp
+        from bigas.gateway.agent_runs import agent_runs_bp
 
         app.register_blueprint(gateway_bp)
+        app.register_blueprint(agent_runs_bp)
 
         from bigas.eval.endpoints import eval_bp
 
@@ -266,6 +268,8 @@ def create_app():
             or path.startswith("/api/agents")
             or path == "/api/gateway"
             or path.startswith("/api/gateway/")
+            or path == "/api/agent-runs"
+            or path.startswith("/api/agent-runs/")
             or path.startswith("/api/feed")
             or path.startswith("/api/auth/")
             or path.startswith("/assets/")
@@ -436,9 +440,27 @@ def _gateway_call(app: Flask, agent: dict, selected: dict, arguments: dict) -> d
         approval = gateway.create_approval(agent, selected, args, intent=intent, decision=decision)
         gateway.audit(agent, tool_name, "held", tier=decision.tier, code=decision.code,
                       approval_id=approval["id"], arguments=args)
+        try:
+            from bigas.gateway import receipts
+
+            receipts.on_tool(agent, tool_name, decision="held", arguments=args, approval_id=approval["id"])
+        except Exception:
+            logger.exception("Run receipt hold hook failed")
         return _gateway_result(gateway.pending_reply(approval), False)
     if decision.outcome != ALLOW:
         gateway.audit(agent, tool_name, "denied", tier=decision.tier, code=decision.code, arguments=args)
+        try:
+            from bigas.gateway import receipts
+
+            receipts.on_tool(
+                agent,
+                tool_name,
+                decision="denied",
+                arguments=args,
+                code=decision.code,
+            )
+        except Exception:
+            logger.exception("Run receipt deny hook failed")
         return _gateway_result({"error": decision.reason, "code": decision.code}, True)
 
     started = _time.time()
@@ -449,6 +471,19 @@ def _gateway_call(app: Flask, agent: dict, selected: dict, arguments: dict) -> d
     gateway.record_monthly_call(agent, tool_name)
     gateway.audit(agent, tool_name, "allowed", tier=decision.tier, status=status_code,
                   ms=int((_time.time() - started) * 1000), arguments=args)
+    try:
+        from bigas.gateway import receipts
+
+        receipts.on_tool(
+            agent,
+            tool_name,
+            decision="allowed",
+            arguments=args,
+            status_code=status_code,
+            response_body=body,
+        )
+    except Exception:
+        logger.exception("Run receipt allowed hook failed")
     result = {"content": [{"type": "text", "text": text}], "isError": status_code >= 400}
     if body is not None:
         result["structuredContent"] = body
@@ -559,6 +594,18 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
                             code=gw_decision.code,
                             arguments=arguments,
                         )
+                        try:
+                            from bigas.gateway import receipts
+
+                            receipts.on_tool(
+                                agent,
+                                tool_name,
+                                decision="denied",
+                                arguments=arguments,
+                                code=gw_decision.code,
+                            )
+                        except Exception:
+                            logger.exception("Run receipt meta-tool deny hook failed")
                         return jsonify(
                             _jsonrpc_result(
                                 request_id,
@@ -566,8 +613,14 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
                             )
                         )
                 payload, is_error = gateway.handle_gateway_tool(agent, tool_name, arguments, names)
-                if not is_error and agent is not None:
+                if not is_error and agent is not None and agent.get("kind") != "owner":
                     gateway.record_monthly_call(agent, tool_name)
+                    try:
+                        from bigas.gateway import receipts
+
+                        receipts.on_tool(agent, tool_name, decision="allowed", arguments=arguments)
+                    except Exception:
+                        logger.exception("Run receipt gateway tool hook failed")
                 return jsonify(_jsonrpc_result(request_id, _gateway_result(payload, is_error)))
 
             selected = next((t for t in manifest_tools if isinstance(t, dict) and t.get("name") == tool_name), None)

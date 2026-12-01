@@ -18,6 +18,7 @@ from bigas import firestore_cache as fc
 logger = logging.getLogger(__name__)
 
 AUDIT_RETENTION_SECONDS = 30 * 24 * 3600
+RECEIPT_RETENTION_SECONDS = 365 * 24 * 3600
 
 
 def _now() -> float:
@@ -43,6 +44,7 @@ class MemoryGatewayStore:
         self._approvals: Dict[str, dict] = {}
         self._counters: Dict[str, int] = {}
         self._audit: Dict[str, List[dict]] = {}
+        self._receipts: Dict[str, dict] = {}
         self._settings: dict = {}
 
     # Agents
@@ -134,6 +136,70 @@ class MemoryGatewayStore:
         with self._lock:
             self._settings = dict(settings)
 
+    # Run receipts (1-year retention)
+    def put_receipt(self, receipt: dict) -> None:
+        cutoff = _now() - RECEIPT_RETENTION_SECONDS
+        with self._lock:
+            self._receipts[receipt["id"]] = copy.deepcopy(receipt)
+            self._receipts = {
+                k: v
+                for k, v in self._receipts.items()
+                if float(v.get("started_at") or 0) >= cutoff
+            }
+
+    def get_receipt(self, run_id: str) -> Optional[dict]:
+        with self._lock:
+            row = self._receipts.get(run_id)
+            return copy.deepcopy(row) if row else None
+
+    def list_receipts(
+        self,
+        *,
+        agent_id: Optional[str] = None,
+        card_id: Optional[str] = None,
+        outcome: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 50,
+        cursor: Optional[str] = None,
+    ) -> List[dict]:
+        after_ts = 0.0
+        after_id = ""
+        if cursor:
+            parts = str(cursor).split(":", 1)
+            try:
+                after_ts = float(parts[0])
+            except (TypeError, ValueError):
+                after_ts = 0.0
+            after_id = parts[1] if len(parts) > 1 else ""
+        with self._lock:
+            rows = [copy.deepcopy(r) for r in self._receipts.values()]
+        rows.sort(key=lambda r: (float(r.get("started_at") or 0), r.get("id") or ""), reverse=True)
+
+        def _matches(row: dict) -> bool:
+            if agent_id and row.get("agent_id") != agent_id:
+                return False
+            if card_id and (row.get("card_id") or "").upper() != card_id.upper():
+                return False
+            if outcome and (row.get("outcome") or "") != outcome:
+                return False
+            if status and row.get("status") != status:
+                return False
+            return True
+
+        def _after(row: dict) -> bool:
+            ts = float(row.get("started_at") or 0)
+            rid = row.get("id") or ""
+            if not cursor:
+                return True
+            if ts < after_ts:
+                return True
+            if ts == after_ts and rid < after_id:
+                return True
+            return False
+
+        out = [r for r in rows if _matches(r) and _after(r)]
+        return out[:limit]
+
 
 class FirestoreGatewayStore:
     def __init__(self, project_id: str):
@@ -146,6 +212,7 @@ class FirestoreGatewayStore:
         self._approvals = self._db.collection("gateway_approvals")
         self._counters = self._db.collection("gateway_counters")
         self._settings = self._db.collection("gateway_settings").document("global")
+        self._receipts = self._db.collection("gateway_agent_runs")
 
     def put_agent(self, agent: dict) -> None:
         self._agents.document(agent["id"]).set(agent)
@@ -277,6 +344,68 @@ class FirestoreGatewayStore:
     def put_settings(self, settings: dict) -> None:
         self._settings.set(settings)
         fc.invalidate_firestore_cache("gateway_settings", "global")
+
+    def put_receipt(self, receipt: dict) -> None:
+        row = dict(receipt)
+        started = float(row.get("started_at") or _now())
+        row.setdefault("expires_at", started + RECEIPT_RETENTION_SECONDS)
+        row["expire_at"] = _ts(row["expires_at"])
+        self._receipts.document(row["id"]).set(row)
+        fc.invalidate_firestore_cache("gateway_receipt", row["id"])
+
+    def get_receipt(self, run_id: str) -> Optional[dict]:
+        return fc.cached_firestore_read(
+            "gateway_receipt",
+            run_id,
+            lambda: self._load_receipt(run_id),
+            ttl=fc.TTL_GATEWAY_APPROVAL,
+        )
+
+    def _load_receipt(self, run_id: str) -> Optional[dict]:
+        snap = self._receipts.document(run_id).get()
+        if not snap.exists:
+            return None
+        row = snap.to_dict() or {}
+        row.pop("expire_at", None)
+        return row
+
+    def list_receipts(
+        self,
+        *,
+        agent_id: Optional[str] = None,
+        card_id: Optional[str] = None,
+        outcome: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 50,
+        cursor: Optional[str] = None,
+    ) -> List[dict]:
+        query = self._receipts
+        if agent_id:
+            query = query.where("agent_id", "==", agent_id)
+        if card_id:
+            query = query.where("card_id", "==", card_id.upper())
+        if outcome:
+            query = query.where("outcome", "==", outcome)
+        if status:
+            query = query.where("status", "==", status)
+        items = [d.to_dict() for d in query.limit(500).stream()]
+        for row in items:
+            row.pop("expire_at", None)
+        items.sort(key=lambda r: float(r.get("started_at") or 0), reverse=True)
+        if cursor:
+            parts = str(cursor).split(":", 1)
+            try:
+                after_ts = float(parts[0])
+            except (TypeError, ValueError):
+                after_ts = 0.0
+            after_id = parts[1] if len(parts) > 1 else ""
+            items = [
+                r
+                for r in items
+                if float(r.get("started_at") or 0) < after_ts
+                or (float(r.get("started_at") or 0) == after_ts and (r.get("id") or "") < after_id)
+            ]
+        return items[:limit]
 
 
 _store: Optional[Any] = None

@@ -33,6 +33,7 @@ import { linkify } from '../lib/linkify'
 import { SettingsButton } from './AgentSettings'
 import ThemeToggle from './ThemeToggle'
 import OutsideAgents, { GatewayApprovals, useGateway } from './OutsideAgents'
+import TicketAgentRuns from './TicketAgentRuns'
 import GoalsStrip from './cockpit/GoalsStrip'
 import ActorBadge from './ActorBadge'
 
@@ -1524,6 +1525,12 @@ function TicketDetail({ item, comment, setComment, reloadKey = 0 }) {
               </p>
             ))}
           </div>
+        </div>
+      )}
+      {item.ticket?.key && (
+        <div className="border border-border rounded-lg p-3 bg-surface/50 space-y-2">
+          <h4 className="text-[11px] uppercase tracking-wider text-muted font-semibold">Agent runs</h4>
+          <TicketAgentRuns issueKey={item.ticket.key} />
         </div>
       )}
       <div>
