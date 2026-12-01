@@ -14,6 +14,8 @@ name: Bigas PR review
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, closed]
+  push:
+    branches: [main, master, develop, "staging-*"]
 permissions:
   contents: write
   pull-requests: write
@@ -27,6 +29,11 @@ jobs:
       BIGAS_API_KEY: ${{ secrets.BIGAS_API_KEY }}
       GH_PAT_FOR_BIGAS: ${{ secrets.GH_PAT_FOR_BIGAS }}
 ```
+
+When a PR merges (or the caller’s `push` fires on `main` / `master` / `develop` /
+`staging-*`), the shared workflow also scans open PRs targeting that base for
+merge conflicts and runs the same autofix loop so they are not stuck waiting for
+a human.
 
 The implementation ([pr-review.yml](../.github/workflows/pr-review.yml) in this repo) includes `notify_merged` on PR close so a human merge or delayed GitHub auto-merge still moves the linked ticket to Final approval. Diff fetch uses `github.token` first so a stale `GH_PAT_FOR_BIGAS` cannot 401 the job.
 

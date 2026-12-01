@@ -17,6 +17,13 @@ def test_canonical_workflow_is_reusable_and_moves_tickets_on_merge():
     assert "permissions:" in WORKFLOW
     # A job `name:` is prefixed by the caller job (`bigas / bigas / review`).
     assert "name: bigas /" not in WORKFLOW
+    assert "list_conflict_heal:" in WORKFLOW
+    assert "heal_conflicted_pr:" in WORKFLOW
+    assert "heal_base_conflicts" in WORKFLOW
+    # Empty or skipped conflict lists must stay valid matrix JSON.
+    assert "needs.list_conflict_heal.outputs.prs || '[0]'" in WORKFLOW
+    assert "json.dumps(prs or [0])" in WORKFLOW
+    assert 'github.event_name == \'push\'' in WORKFLOW or "github.event_name == 'push'" in WORKFLOW
 
 
 def test_product_repos_should_call_canonical_workflow_not_copy_it():
@@ -24,3 +31,5 @@ def test_product_repos_should_call_canonical_workflow_not_copy_it():
     assert "notify_merged:" not in CALLER
     assert "pull_request:" in CALLER
     assert "closed" in CALLER
+    assert "push:" in CALLER
+    assert "staging-*" in CALLER

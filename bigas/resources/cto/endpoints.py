@@ -14,9 +14,14 @@ from bigas.resources.cto.chat_summaries import (
     summarize_autofix_result,
     summarize_deploy_hotfix_result,
     summarize_followup_result,
+    summarize_heal_base_conflicts_result,
     summarize_pr_merged_result,
     summarize_review_result,
     with_summary,
+)
+from bigas.resources.cto.autofix.heal_conflicts import (
+    HealConflictsError,
+    list_conflicted_open_prs,
 )
 from bigas.resources.cto.autofix.ci_status import (
     empty_ci,
@@ -1385,6 +1390,104 @@ def notify_pr_merged():
     return _json_summary(payload, summarize_pr_merged_result)
 
 
+@cto_bp.route("/heal_base_conflicts", methods=["POST"])
+def heal_base_conflicts():
+    """
+    List open PRs targeting a base branch that GitHub reports as merge-conflicted.
+
+    Used when that base advances (push to main/staging-*, or after another PR
+    merges into it). The Actions loop then runs autofix_pr + followup per PR.
+
+    Request JSON:
+      - repo (str, required): "owner/repo"
+      - base_branch (str, required): e.g. main or staging-0.3.0
+      - exclude_pr_numbers (list[int], optional): skip these PRs (e.g. just-merged)
+      - github_token (str, optional)
+    """
+    data = request.get_json(silent=True) or {}
+    repo = (data.get("repo") or "").strip()
+    base_branch = (data.get("base_branch") or "").strip()
+    github_token = (
+        (data.get("github_token") or "").strip()
+        or os.environ.get("GITHUB_TOKEN")
+        or ""
+    )
+    raw_exclude = data.get("exclude_pr_numbers") or data.get("exclude_pr_number")
+    exclude: list[int] = []
+    if isinstance(raw_exclude, list):
+        for item in raw_exclude:
+            try:
+                exclude.append(int(item))
+            except (TypeError, ValueError):
+                continue
+    elif raw_exclude is not None and raw_exclude != "":
+        try:
+            exclude.append(int(raw_exclude))
+        except (TypeError, ValueError):
+            pass
+
+    if not is_owner_repo(repo):
+        return _json_summary(
+            {"error": "repo is required (e.g. 'owner/repo')"},
+            summarize_heal_base_conflicts_result,
+            400,
+        )
+    if not base_branch:
+        return _json_summary(
+            {"error": "base_branch is required"},
+            summarize_heal_base_conflicts_result,
+            400,
+        )
+    if not github_token:
+        return _json_summary(
+            {
+                "error": (
+                    "GitHub token is required. Set GITHUB_TOKEN in env or pass github_token."
+                )
+            },
+            summarize_heal_base_conflicts_result,
+            400,
+        )
+
+    try:
+        result = list_conflicted_open_prs(
+            repo=repo,
+            base_branch=base_branch,
+            github_token=github_token,
+            exclude_pr_numbers=exclude,
+        )
+    except HealConflictsError as e:
+        return _json_summary(
+            {"error": sanitize_error_message(str(e)), "repo": repo, "base_branch": base_branch},
+            summarize_heal_base_conflicts_result,
+            400,
+        )
+    except Exception as e:
+        logger.error("heal_base_conflicts failed", exc_info=True)
+        return _json_summary(
+            {"error": sanitize_error_message(str(e)), "repo": repo, "base_branch": base_branch},
+            summarize_heal_base_conflicts_result,
+            500,
+        )
+
+    conflicted = result.get("conflicted") or []
+    if conflicted:
+        lines = [
+            f"**CTO conflict heal**\n"
+            f"Base `{base_branch}` advanced on `{repo}` — "
+            f"{len(conflicted)} open PR(s) conflict and will get autofix:"
+        ]
+        for row in conflicted[:12]:
+            if not isinstance(row, dict):
+                continue
+            title = (row.get("title") or "").strip() or f"#{row.get('pr_number')}"
+            url = (row.get("pr_url") or "").strip()
+            lines.append(f"- {title}" + (f"\n  {url}" if url else ""))
+        _post_cto_status("\n".join(lines))
+
+    return _json_summary({"success": True, **result}, summarize_heal_base_conflicts_result)
+
+
 @cto_bp.route("/autofix_pr", methods=["POST"])
 def autofix_pr():
     """
@@ -2463,6 +2566,40 @@ def get_manifest():
                         },
                     },
                     "required": [],
+                },
+            },
+            {
+                "name": "heal_base_conflicts",
+                "description": (
+                    "List open PRs targeting a base branch that GitHub reports as "
+                    "merge-conflicted after that base advances. Actions then runs "
+                    "autofix + re-review per PR. "
+                    + SUMMARY_REPLY_INSTRUCTION
+                ),
+                "path": "/mcp/tools/heal_base_conflicts",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "repo": {
+                            "type": "string",
+                            "description": "Repository as owner/repo",
+                        },
+                        "base_branch": {
+                            "type": "string",
+                            "description": "Base branch that advanced (main, master, develop, staging-x.y.z)",
+                        },
+                        "exclude_pr_numbers": {
+                            "type": "array",
+                            "items": {"type": "integer"},
+                            "description": "Optional PR numbers to skip (e.g. the PR that just merged)",
+                        },
+                        "github_token": {
+                            "type": "string",
+                            "description": "Optional GitHub PAT override",
+                        },
+                    },
+                    "required": ["repo", "base_branch"],
                 },
             },
             {

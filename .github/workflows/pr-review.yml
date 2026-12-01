@@ -3,7 +3,7 @@
 #   uses: mckort/bigas/.github/workflows/pr-review.yml@main
 # See docs/cto-pr-review.md.
 #
-# Direct use (this repo) still works via pull_request.
+# Direct use (this repo) still works via pull_request + push.
 # Configure on the *caller* repo:
 #   - Variable BIGAS_URL (required)
 #   - Secret   BIGAS_API_KEY (required)
@@ -13,11 +13,21 @@
 #     collapses into one run. workflow_call input settle_seconds overrides it.
 #   - Secret   GH_PAT_FOR_BIGAS (optional; stale PATs 401 — github.token is used first)
 # Discord: Bigas posts to CTO via DISCORD_WEBHOOK_URL_CTO in GCP Secret Manager.
+#
+# Conflict heal: when a base branch advances (push, or a PR merges into it),
+# list open PRs targeting that base that GitHub marks conflicted, then run the
+# same autofix → followup → auto-merge loop. Same path for every product repo.
 name: Bigas PR review
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, closed]
+  push:
+    branches:
+      - main
+      - master
+      - develop
+      - "staging-*"
   workflow_call:
     inputs:
       bigas_url:
@@ -54,7 +64,7 @@ jobs:
   # reports `bigas / notify_merged`. A job `name:` is prefixed again
   # (`bigas / bigas / notify_merged`) and required status checks never pass.
   notify_merged:
-    if: github.event.pull_request.merged == true
+    if: github.event_name == 'pull_request' && github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -95,11 +105,402 @@ jobs:
             exit 1
           fi
 
+  # After a base advances, find sibling open PRs that now conflict and heal them.
+  list_conflict_heal:
+    if: |
+      (inputs.auto_fix || vars.BIGAS_AUTO_FIX || 'true') == 'true' &&
+      (
+        github.event_name == 'push' ||
+        (github.event_name == 'pull_request' && github.event.pull_request.merged == true)
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      prs: ${{ steps.list.outputs.prs }}
+      count: ${{ steps.list.outputs.count }}
+      base_branch: ${{ steps.list.outputs.base_branch }}
+    steps:
+      - name: Require BIGAS_URL
+        run: |
+          if [ -z "$BIGAS_URL" ]; then
+            echo "::error::BIGAS_URL is not set. Add it in Settings → Secrets and variables → Actions → Variables (repository variable)."
+            exit 1
+          fi
+        env:
+          BIGAS_URL: ${{ inputs.bigas_url || vars.BIGAS_URL }}
+
+      - name: List conflicted open PRs for this base
+        id: list
+        env:
+          BIGAS_URL: ${{ inputs.bigas_url || vars.BIGAS_URL }}
+          BIGAS_API_KEY: ${{ secrets.BIGAS_API_KEY }}
+          GH_PAT: ${{ secrets.GH_PAT_FOR_BIGAS }}
+          GITHUB_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_REF: ${{ github.ref_name }}
+          MERGED_BASE: ${{ github.event.pull_request.base.ref || '' }}
+          MERGED_PR: ${{ github.event.pull_request.number || '' }}
+        run: |
+          python3 <<'PY'
+          import json, os, urllib.error, urllib.request
+
+          base = os.environ["BIGAS_URL"].rstrip("/")
+          api_key = os.environ["BIGAS_API_KEY"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          event = (os.environ.get("EVENT_NAME") or "").strip()
+          if event == "push":
+              base_branch = (os.environ.get("PUSH_REF") or "").strip()
+              exclude = []
+          else:
+              base_branch = (os.environ.get("MERGED_BASE") or "").strip()
+              exclude = []
+              raw = (os.environ.get("MERGED_PR") or "").strip()
+              if raw.isdigit():
+                  exclude = [int(raw)]
+          if not base_branch:
+              raise SystemExit("Could not resolve base_branch for conflict heal")
+
+          payload = {
+              "repo": repo,
+              "base_branch": base_branch,
+              "github_token": (
+                  os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_PAT") or ""
+              ).strip(),
+          }
+          if exclude:
+              payload["exclude_pr_numbers"] = exclude
+
+          req = urllib.request.Request(
+              f"{base}/mcp/tools/heal_base_conflicts",
+              data=json.dumps(payload).encode(),
+              headers={
+                  "Content-Type": "application/json",
+                  "Authorization": f"Bearer {api_key}",
+              },
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=120) as resp:
+                  body = resp.read().decode()
+                  code = resp.status
+          except urllib.error.HTTPError as e:
+              body = e.read().decode() if e.fp else str(e)
+              code = e.code
+          print(f"heal_base_conflicts HTTP {code}: {body[:800]}")
+          if code != 200:
+              raise SystemExit(f"heal_base_conflicts failed: HTTP {code}")
+          data = json.loads(body) if body else {}
+          prs = []
+          for row in data.get("conflicted") or []:
+              if isinstance(row, dict) and row.get("pr_number") is not None:
+                  prs.append(int(row["pr_number"]))
+          # Unique, stable order
+          prs = sorted(set(prs))
+          # A matrix dimension cannot be []. [0] keeps fromJson valid when
+          # nothing conflicts; heal_conflicted_pr skips while count is 0.
+          out = os.environ["GITHUB_OUTPUT"]
+          with open(out, "a", encoding="utf-8") as fh:
+              fh.write(f"prs={json.dumps(prs or [0])}\n")
+              fh.write(f"count={len(prs)}\n")
+              fh.write(f"base_branch={base_branch}\n")
+          print(f"Conflicted PRs on {base_branch}: {prs}")
+          PY
+
+  heal_conflicted_pr:
+    needs: list_conflict_heal
+    if: needs.list_conflict_heal.outputs.count != '0' && needs.list_conflict_heal.outputs.count != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        # Skipped list_conflict_heal leaves prs empty; fromJson('') fails the
+        # run before the job if can skip it. [0] is never scheduled (count 0).
+        pr_number: ${{ fromJson(needs.list_conflict_heal.outputs.prs || '[0]') }}
+    concurrency:
+      group: bigas-pr-review-${{ matrix.pr_number }}
+      cancel-in-progress: false
+    steps:
+      - name: Require BIGAS_URL
+        run: |
+          if [ -z "$BIGAS_URL" ]; then
+            echo "::error::BIGAS_URL is not set."
+            exit 1
+          fi
+        env:
+          BIGAS_URL: ${{ inputs.bigas_url || vars.BIGAS_URL }}
+
+      - name: Autofix conflicted PR + re-review
+        env:
+          BIGAS_URL: ${{ inputs.bigas_url || vars.BIGAS_URL }}
+          BIGAS_API_KEY: ${{ secrets.BIGAS_API_KEY }}
+          GH_PAT: ${{ secrets.GH_PAT_FOR_BIGAS }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ matrix.pr_number }}
+          BASE_BRANCH: ${{ needs.list_conflict_heal.outputs.base_branch }}
+          MAX_AUTOFIX_ROUNDS: "5"
+          MAX_COOLDOWN_WAITS: "20"
+        run: |
+          python3 <<'PY'
+          import json, os, time, urllib.error, urllib.request
+
+          base = os.environ["BIGAS_URL"].rstrip("/")
+          api_key = os.environ["BIGAS_API_KEY"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          pr_number = int(os.environ["PR_NUMBER"])
+          base_branch = (os.environ.get("BASE_BRANCH") or "").strip()
+          max_rounds = int(os.environ.get("MAX_AUTOFIX_ROUNDS") or "5")
+          max_cooldown_waits = int(os.environ.get("MAX_COOLDOWN_WAITS") or "20")
+          gh_pat = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_PAT") or "").strip()
+
+          print(
+              f"Healing conflicts for {repo}#{pr_number} "
+              f"(base={base_branch or 'n/a'})"
+          )
+
+          def call(tool, payload, timeout=300):
+              req = urllib.request.Request(
+                  f"{base}/mcp/tools/{tool}",
+                  data=json.dumps(payload).encode(),
+                  headers={
+                      "Content-Type": "application/json",
+                      "Authorization": f"Bearer {api_key}",
+                  },
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as resp:
+                      body = resp.read().decode()
+                      code = resp.status
+              except urllib.error.HTTPError as e:
+                  body = e.read().decode() if e.fp else str(e)
+                  code = e.code
+              try:
+                  data = json.loads(body) if body else {}
+              except json.JSONDecodeError:
+                  data = {"raw": body}
+              return code, data if isinstance(data, dict) else {"raw": data}
+
+          def with_github_token(payload):
+              out = dict(payload)
+              if gh_pat:
+                  out["github_token"] = gh_pat
+              return out
+
+          def wait_and_finalize(agent_id, run_id, baseline_head_sha=None, autofix_round=None):
+              attempts = 90
+              last = {}
+              for i in range(1, attempts + 1):
+                  time.sleep(20)
+                  payload = with_github_token({
+                      "repo": repo,
+                      "pr_number": pr_number,
+                      "agent_id": agent_id,
+                      "finalize": False,
+                  })
+                  if run_id:
+                      payload["run_id"] = run_id
+                  if baseline_head_sha:
+                      payload["baseline_head_sha"] = baseline_head_sha
+                  if autofix_round is not None:
+                      payload["autofix_round"] = autofix_round
+                  code, last = call("autofix_followup", payload, timeout=120)
+                  print(
+                      f"poll {i}/{attempts}: HTTP {code} done={last.get('done')} "
+                      f"status={last.get('status')}"
+                  )
+                  if code == 200 and last.get("done"):
+                      break
+                  if code >= 400 and code != 404:
+                      raise SystemExit(
+                          f"autofix_followup poll failed: HTTP {code} {last}"
+                      )
+              else:
+                  raise SystemExit("autofix_followup timed out waiting for agent")
+
+              payload = with_github_token({
+                  "repo": repo,
+                  "pr_number": pr_number,
+                  "agent_id": agent_id,
+                  "finalize": True,
+                  "auto_merge": True,
+              })
+              if run_id:
+                  payload["run_id"] = run_id
+              if baseline_head_sha:
+                  payload["baseline_head_sha"] = baseline_head_sha
+              if autofix_round is not None:
+                  payload["autofix_round"] = autofix_round
+              code, final = call("autofix_followup", payload, timeout=300)
+              print(f"finalize HTTP {code}: {json.dumps(final)[:800]}")
+              if code != 200:
+                  raise SystemExit(f"autofix_followup finalize failed: HTTP {code}")
+              return final
+
+          def cooldown_wait_seconds(data):
+              try:
+                  raw_cooldown = data.get("cooldown_seconds")
+                  cooldown_s = int(raw_cooldown if raw_cooldown is not None else 120)
+                  age_s = int(data.get("head_age_seconds") or 0)
+                  remaining = max(0, cooldown_s - age_s + 15)
+                  return max(15, min(remaining, 120))
+              except (TypeError, ValueError):
+                  return 60
+
+          auto_merge = {}
+
+          def wait_until_checks_settle():
+              nonlocal auto_merge
+              reason = auto_merge.get("reason") if isinstance(auto_merge, dict) else ""
+              if reason != "checks_pending":
+                  return
+              for i in range(1, 37):
+                  time.sleep(20)
+                  code, data = call(
+                      "review_and_comment_pr",
+                      with_github_token({
+                          "repo": repo,
+                          "pr_number": pr_number,
+                          "auto_merge": True,
+                          "merge_when_ready": True,
+                      }),
+                      timeout=120,
+                  )
+                  settled = data.get("auto_merge") if isinstance(data, dict) else None
+                  reason = settled.get("reason") if isinstance(settled, dict) else ""
+                  usable = (
+                      code == 200
+                      and isinstance(settled, dict)
+                      and (reason or settled.get("merged"))
+                  )
+                  if not usable or reason == "not_ready":
+                      print(
+                          f"check wait {i}/36: HTTP {code} "
+                          f"reason={reason or 'n/a'}; retrying"
+                      )
+                      continue
+                  print(
+                      f"check wait {i}/36: HTTP {code} "
+                      f"reason={reason} merged={settled.get('merged')}"
+                  )
+                  auto_merge = settled
+                  if settled.get("merged") or reason == "pr_already_merged":
+                      print("Merged after checks passed.")
+                      raise SystemExit(0)
+                  if reason != "checks_pending":
+                      return
+              print("Checks still pending after 12 minutes; not merging.")
+
+          round_i = 0
+          cooldown_waits = 0
+          while round_i < max_rounds:
+              round_i += 1
+              print(f"=== conflict heal autofix attempt {round_i}/{max_rounds} ===")
+              code, data = call(
+                  "autofix_pr",
+                  with_github_token({
+                      "repo": repo,
+                      "pr_number": pr_number,
+                      "is_retry": cooldown_waits > 0,
+                  }),
+                  timeout=300,
+              )
+              print(f"autofix_pr HTTP {code}: {json.dumps(data)[:800]}")
+              if code != 200:
+                  err = str(data.get("error") if isinstance(data, dict) else data)
+                  if (
+                      code == 404
+                      or "already merged" in err.lower()
+                      or "not found" in err.lower()
+                  ):
+                      print(f"Autofix skipped; PR may already be merged: {data}")
+                      break
+                  raise SystemExit(f"autofix_pr failed: HTTP {code} {data}")
+
+              if data.get("loop_protection"):
+                  print("Loop protection reached; stopping.")
+                  break
+
+              if data.get("checks_pending"):
+                  if cooldown_waits >= max_cooldown_waits:
+                      print("CI still running after the wait budget; stopping.")
+                      break
+                  cooldown_waits += 1
+                  round_i -= 1
+                  time.sleep(45)
+                  continue
+
+              if data.get("cooldown"):
+                  if cooldown_waits >= max_cooldown_waits:
+                      print("Exceeded cooldown wait budget; stopping.")
+                      break
+                  wait_s = cooldown_wait_seconds(data)
+                  cooldown_waits += 1
+                  round_i -= 1
+                  time.sleep(wait_s)
+                  continue
+
+              if data.get("skipped") or not data.get("launched"):
+                  print(
+                      "Autofix not launched "
+                      f"(reason={data.get('reason') or 'skipped'}). Stopping."
+                  )
+                  break
+
+              agent_id = (data.get("agent_id") or "").strip()
+              if not agent_id:
+                  raise SystemExit("autofix launched but agent_id missing")
+
+              final = wait_and_finalize(
+                  agent_id,
+                  (data.get("run_id") or "").strip(),
+                  baseline_head_sha=(data.get("head_sha") or "").strip() or None,
+                  autofix_round=data.get("autofix_round"),
+              )
+
+              if final.get("checks_pending") and not final.get("ready_to_merge"):
+                  if cooldown_waits >= max_cooldown_waits:
+                      print("CI still running after autofix; stopping.")
+                      break
+                  cooldown_waits += 1
+                  round_i -= 1
+                  time.sleep(45)
+                  continue
+
+              am = final.get("auto_merge") if isinstance(final.get("auto_merge"), dict) else {}
+              if am.get("merged") or final.get("reason") == "pr_already_merged":
+                  print("Merged after re-review; done.")
+                  break
+              if am.get("reason") in ("checks_pending", "checks_failed"):
+                  auto_merge = am
+                  if am.get("reason") == "checks_pending":
+                      wait_until_checks_settle()
+                  if isinstance(auto_merge, dict) and auto_merge.get("merged"):
+                      break
+                  if isinstance(auto_merge, dict) and auto_merge.get("reason") == "checks_failed":
+                      print("Checks failed; continuing autofix.")
+                      continue
+                  print("Checks did not go green; stopping.")
+                  break
+              if final.get("ready_to_merge"):
+                  print("Ready to merge after re-review; done.")
+                  break
+              if final.get("loop_protection"):
+                  print("Loop protection after re-review; done.")
+                  break
+              if not final.get("fixes_pushed", True):
+                  print("No new commits this round; stopping.")
+                  break
+          else:
+              print(f"Completed {max_rounds} autofix attempts in this heal run.")
+          PY
+
   # Gate runs without concurrency so an autofix push does not cancel the
   # in-flight review/autofix job that owns re-review + merge.
   # No job `name:` — callers already report this id as `bigas / gate`.
   gate:
-    if: github.event.action != 'closed'
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
     runs-on: ubuntu-latest
     outputs:
       continue: ${{ steps.gate.outputs.continue }}

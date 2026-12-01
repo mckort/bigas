@@ -336,22 +336,31 @@ class AutofixService:
                 found = marked.get("body") or ""
                 body = found if isinstance(found, str) else ""
 
-        if not body.strip():
-            return {
-                "skipped": True,
-                "reason": "no Bigas review comment found on PR",
-                "pr_url": pr_url,
-                "autofix_count": autofix_count,
-                "minor_autofix_count": minor_autofix_count,
-                "max_iterations": max_iters,
-            }
-
         merge_conflicted = pr_has_merge_conflicts(pr if isinstance(pr, dict) else {})
         base_branch = ""
         if isinstance(pr, dict):
             base = pr.get("base")
             if isinstance(base, dict):
                 base_branch = (base.get("ref") or "").strip()
+
+        if not body.strip():
+            # Base-branch advances can conflict a PR before (or without) a Bigas
+            # review comment. Still launch so the agent can rebase/resolve.
+            if merge_conflicted:
+                body = (
+                    "### Blockers\nNone.\n\n### Important\nNone.\n\n"
+                    "### Minor\nNone.\n\n"
+                    "Ready to merge once merge conflicts are resolved.\n"
+                )
+            else:
+                return {
+                    "skipped": True,
+                    "reason": "no Bigas review comment found on PR",
+                    "pr_url": pr_url,
+                    "autofix_count": autofix_count,
+                    "minor_autofix_count": minor_autofix_count,
+                    "max_iterations": max_iters,
+                }
 
         if autofix_count >= max_iters and not force:
             if (

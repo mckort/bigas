@@ -266,6 +266,7 @@ MUST_DELEGATE_TOOLS = {
     "github_workflow_run": "devops",
     "autofix_pr": "cto",
     "autofix_followup": "cto",
+    "heal_base_conflicts": "cto",
     "fix_failed_deployment": "cto",
     "review_and_comment_pr": "cto",
     "run_qa": "cto",
