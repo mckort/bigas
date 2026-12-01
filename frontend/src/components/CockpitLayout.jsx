@@ -1566,12 +1566,12 @@ export default function CockpitLayout({ user, onSwitchView, onOpenSettings, onOp
 
   const loadMoney = useCallback(async (refresh = false) => {
     setMoneyError('')
-    try {
-      setMoney(await fetchCockpitMoney({ refresh }))
-      if (refresh) await load({ refreshGoals: true })
-    } catch (err) {
-      setMoneyError(err.message || 'Could not load the numbers')
-    }
+    const moneyTask = fetchCockpitMoney({ refresh })
+      .then((res) => setMoney(res))
+      .catch((err) => setMoneyError(err.message || 'Could not load the numbers'))
+    const tasks = [moneyTask]
+    if (refresh) tasks.push(load({ refreshGoals: true }))
+    await Promise.allSettled(tasks)
   }, [load])
 
   useEffect(() => {
