@@ -768,23 +768,34 @@ class TicketService:
         from bigas.tickets.review import infer_agent_url, normalize_review
 
         out = []
+        from bigas.okr.kr_context import format_okr_context_block, resolve_kr_link_context
+
         for key in keys:
             ticket = self.lookup_ticket(key)
             if ticket:
                 review = normalize_review(ticket.get("review"))
-                out.append(
-                    {
-                        "key": ticket["key"],
-                        "summary": ticket.get("title") or ticket["key"],
-                        "status": ticket.get("status"),
-                        "url": ticket.get("url"),
-                        "issue_type": ticket.get("issue_type"),
-                        "fix_version": ticket.get("fix_version"),
-                        "agent_url": infer_agent_url(ticket) or "",
-                        "pr_url": review.get("pr_url") or "",
-                        "pr_title": review.get("pr_title") or "",
-                    }
-                )
+                raw = self._store.get_ticket_by_key(key) or {}
+                okr_ctx = resolve_kr_link_context(self._store, raw)
+                okr_text = format_okr_context_block(okr_ctx)
+                row = {
+                    "key": ticket["key"],
+                    "summary": ticket.get("title") or ticket["key"],
+                    "status": ticket.get("status"),
+                    "url": ticket.get("url"),
+                    "issue_type": ticket.get("issue_type"),
+                    "fix_version": ticket.get("fix_version"),
+                    "agent_url": infer_agent_url(ticket) or "",
+                    "pr_url": review.get("pr_url") or "",
+                    "pr_title": review.get("pr_title") or "",
+                }
+                if ticket.get("parent_kr_id"):
+                    row["parent_kr_id"] = ticket.get("parent_kr_id")
+                if okr_text:
+                    row["okr_context"] = okr_text
+                    if okr_ctx:
+                        row["objective_title"] = okr_ctx.get("objective_title")
+                        row["key_result_title"] = okr_ctx.get("kr_title")
+                out.append(row)
         return out
 
     def list_epics(self, project_key: str) -> List[Dict[str, Any]]:

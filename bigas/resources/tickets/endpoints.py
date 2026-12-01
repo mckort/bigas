@@ -303,6 +303,10 @@ def ticket_detail(ticket_id: str):
     ):
         if key in body:
             fields[key] = body[key]
+    if "parent_kr_id" in body:
+        from bigas.okr.auto_link import KR_LINK_SOURCE_MANUAL
+
+        fields["kr_link_source"] = KR_LINK_SOURCE_MANUAL
     try:
         ticket = service.update_ticket(
             ticket_id,

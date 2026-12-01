@@ -128,12 +128,19 @@ def build_design_user_prompt(
     repo_context: str,
     comments_text: str = "(none)",
     attachments_text: str = "(none)",
+    okr_context: str = "",
 ) -> str:
+    okr_block = (okr_context or "").strip()
+    okr_section = (
+        f"\n\n## OKR context\n{okr_block}\n"
+        if okr_block
+        else ""
+    )
     return f"""Write a software design + implementation plan for this Jira issue.
 
 Issue: {issue_key}
 Summary: {summary}
-
+{okr_section}
 ## Human Brief
 {brief or "(empty)"}
 
@@ -264,12 +271,19 @@ def build_design_user_prompt_marketing(
     repo_context: str,
     comments_text: str = "(none)",
     attachments_text: str = "(none)",
+    okr_context: str = "",
 ) -> str:
+    okr_block = (okr_context or "").strip()
+    okr_section = (
+        f"\n\n## OKR context\n{okr_block}\n"
+        if okr_block
+        else ""
+    )
     return f"""Write a website/marketing implementation plan for this Jira issue.
 
 Issue: {issue_key}
 Summary: {summary}
-
+{okr_section}
 ## Human Brief
 {brief or "(empty)"}
 
@@ -372,13 +386,20 @@ def build_implement_prompt_product(
     repo: str,
     attachments_text: str = "(none)",
     base_branch: str = "main",
+    okr_context: str = "",
 ) -> str:
     base_branch = base_branch or "main"
+    okr_block = (okr_context or "").strip()
+    okr_section = (
+        f"\n\n## OKR context\n{okr_block}\n"
+        if okr_block
+        else ""
+    )
     return f"""You are implementing a Jira issue in repository {repo}.
 
 Issue: {issue_key}
 Summary: {summary}
-
+{okr_section}
 ## Human Brief
 {brief or "(empty)"}
 
@@ -420,13 +441,20 @@ def build_implement_prompt_marketing(
     repo: str,
     attachments_text: str = "(none)",
     base_branch: str = "main",
+    okr_context: str = "",
 ) -> str:
     base_branch = base_branch or "main"
+    okr_block = (okr_context or "").strip()
+    okr_section = (
+        f"\n\n## OKR context\n{okr_block}\n"
+        if okr_block
+        else ""
+    )
     return f"""You are implementing a marketing/website Jira issue in repository {repo}.
 
 Issue: {issue_key}
 Summary: {summary}
-
+{okr_section}
 ## Human Brief
 {brief or "(empty)"}
 

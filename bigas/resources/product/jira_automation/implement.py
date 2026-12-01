@@ -565,6 +565,9 @@ class ImplementHandler:
             raw_comments = []
         comments_text = format_human_comments(raw_comments)
         attachments_text = attachments_text_for_issue(self._jira, issue_key)
+        from bigas.okr.kr_context import okr_context_for_issue_key
+
+        okr_context = okr_context_for_issue_key(issue_key)
         direct_implement = not _has_text(plan) and not _has_text(research)
 
         if not can_launch_implement(
@@ -590,6 +593,7 @@ class ImplementHandler:
             repo=repo,
             attachments_text=attachments_text,
             base_branch=base_branch,
+            okr_context=okr_context,
         )
         repo_url = f"https://github.com/{repo}"
         agent_name = f"Bigas implement {issue_key} {_slugify(summary)}"[:100]
