@@ -487,6 +487,9 @@ def _touch_agent_last_used(agent: Dict[str, Any], tool: str, now: float) -> None
         if fresh:
             fresh["last_used_at"] = now
             fresh["last_tool"] = tool
+            # The caller's dict is often the cached agent. Update it too so a
+            # later call in the same 60s window does not save again.
+            agent["last_used_at"] = now
             _save_agent(fresh)
 
 
@@ -521,14 +524,25 @@ def audit(
     now = entry["ts"]
     try:
         audit_id = get_gateway_store().add_audit(agent["id"], entry)
-        _touch_agent_last_used(agent, tool, now)
-        return audit_id
     except Exception:
         if fail_closed:
             logger.exception("Gateway audit write failed (fail-closed) for %s", agent.get("id"))
             raise GatewayAuditError("Audit log persistence failure: action aborted") from None
         logger.exception("Gateway audit write failed for %s", agent.get("id"))
         return None
+    try:
+        _touch_agent_last_used(agent, tool, now)
+    except Exception:
+        logger.exception("Gateway last-used update failed for %s", agent.get("id"))
+    return audit_id
+
+
+def _completed_audit_code(exec_status: str) -> str:
+    if exec_status == "success":
+        return "ok"
+    if exec_status == "failure":
+        return "error"
+    return ""
 
 
 def complete_audit_outcome(
@@ -538,10 +552,13 @@ def complete_audit_outcome(
     status: Optional[int] = None,
     ms: Optional[int] = None,
     exec_status: str = "",
+    code: Optional[str] = None,
 ) -> None:
     if agent.get("kind") == OWNER or not audit_id:
         return
-    patch = {"status": status, "ms": ms, "exec_status": exec_status}
+    if code is None:
+        code = _completed_audit_code(exec_status)
+    patch = {"status": status, "ms": ms, "exec_status": exec_status, "code": code}
     try:
         get_gateway_store().update_audit(agent["id"], audit_id, patch)
     except Exception:

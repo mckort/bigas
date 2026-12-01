@@ -492,16 +492,47 @@ def _gateway_call(app: Flask, agent: dict, selected: dict, arguments: dict) -> d
             )
 
     started = _time.time()
-    status_code, body, text = gateway.dispatch_with_owner_key(app, agent=agent)(
-        selected.get("path") or "", (selected.get("method") or "POST").upper(), args
-    )
+    try:
+        status_code, body, text = gateway.dispatch_with_owner_key(app, agent=agent)(
+            selected.get("path") or "", (selected.get("method") or "POST").upper(), args
+        )
+    except Exception:
+        logger.exception("Gateway tool dispatch failed for %s", tool_name)
+        duration_ms = int((_time.time() - started) * 1000)
+        if reserved_id:
+            gateway.complete_audit_outcome(
+                agent,
+                reserved_id,
+                status=500,
+                ms=duration_ms,
+                exec_status="failure",
+                code="error",
+            )
+        else:
+            gateway.audit(
+                agent,
+                tool_name,
+                "allowed",
+                tier=decision.tier,
+                code="error",
+                status=500,
+                ms=duration_ms,
+                arguments=args,
+                exec_status="failure",
+            )
+        return _gateway_result({"error": "Tool execution failed", "code": "dispatch_failed"}, True)
     gateway.count_usage(agent, decision.counters)
     gateway.record_monthly_call(agent, tool_name)
     duration_ms = int((_time.time() - started) * 1000)
     exec_status = "success" if status_code < 400 else "failure"
     if reserved_id:
         gateway.complete_audit_outcome(
-            agent, reserved_id, status=status_code, ms=duration_ms, exec_status=exec_status
+            agent,
+            reserved_id,
+            status=status_code,
+            ms=duration_ms,
+            exec_status=exec_status,
+            code="ok" if exec_status == "success" else "error",
         )
     else:
         gateway.audit(
