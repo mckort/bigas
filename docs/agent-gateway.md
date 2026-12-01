@@ -107,6 +107,23 @@ python -m bigas.gateway budget grok-growth --resume
 
 `fetch_ai_usage` includes a `gateway_agents` block when the gateway is on (for the CFO view).
 
+## Verify an external agent (automated E2E)
+
+The repo includes a deterministic harness that pretends to be an outside MCP client (not Bigas's own chat agents). It turns the gateway on in-process, mints a **Propose** agent token, seeds a goal-linked board task (`parent_kr_id`), and walks this tool sequence over `POST /mcp`:
+
+1. `gateway_whoami` — confirm level and that ticket tools are allowed.
+2. `lookup_ticket` — read the task and its `parent_kr_id`.
+3. `search_tickets` — find the same task with JQL.
+4. `update_ticket` — move the card to **Done**.
+
+The test scans every JSON-RPC payload for common credential patterns (`ghp_`, `sk-`, GCP service account JSON, private keys) and asserts none appear. It also checks that **Operate**-tier tools are refused for a Propose token.
+
+```bash
+pytest tests/e2e/test_agent_mcp_goal_task.py -v
+```
+
+Goal-linked work uses the normal board MCP tools; there is no separate OKR tool namespace.
+
 ## Not in this version
 
 Per-argument rules (for example "only this repo"), approve-for-24-hours grants, and proxying other MCP servers (Accounted, GitHub) through the same levels. Advanced: an agent's tool list can be narrowed with `allow_tools` / `deny_tools` through `PATCH /api/gateway/agents/<id>`.
