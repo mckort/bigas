@@ -2,7 +2,7 @@
 
 List-price visibility for Bigas AI spend plus GCP invoice line items and Tavily:
 
-1. **Per autofix round** — Discord includes Cursor token usage + list-price estimate when `autofix_followup` finalizes.
+1. **Per Cursor cloud agent** — Autofix (`Bigas autofix …` → feature `cto_autofix`) and board Implement (`Bigas implement …` → `cto_implement`) appear in usage totals. Discord still includes the estimate when `autofix_followup` finalizes.
 2. **Per LLM call** — `get_llm_client()` wraps the provider client and emits `event: llm_usage` (chat, PR review, marketing, Jira, …).
 3. **Historical / weekly** — modular `UsageProvider`s fetch the last N days without a local event store. Cloud Scheduler (`bigas-cto-ai-usage-weekly`, Sunday 16:00) posts numbers + LLM analysis to the **CFO** chat thread.
 

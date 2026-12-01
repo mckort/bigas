@@ -26,6 +26,7 @@ import {
   shipConfirmPrompt,
 } from '../lib/deployProgress'
 import { WEEKLY_ACTIONS, cursorPrompt, openAgentThread, sendToAgent, timeAgo } from '../lib/cockpit'
+import { agentTileSummary, agentTimeLabel, mergeAgentStatus } from '../lib/agentStatus'
 import { cycleTimeLabel, formatHours } from '../lib/cycleTime'
 import { featureEnabled } from '../lib/features'
 import { linkify } from '../lib/linkify'
@@ -1045,10 +1046,65 @@ function CompanyBreakdown({ company }) {
   )
 }
 
+function AgentStatusBreakdown({ week, money }) {
+  const rows = mergeAgentStatus(week, money)
+  const moneyReady = Boolean(money?.ai?.configured || money?.ai?.error)
+  return (
+    <div>
+      <p className="text-sm text-muted mb-3">
+        Averages over the last 7 days by agent type. Implement time uses board cycle stamps; cost is list
+        price. Monthly budgets land with BIG-233.
+      </p>
+      {!moneyReady && !money && (
+        <p className="text-xs text-muted mb-3">Loading AI spend… time averages still show when available.</p>
+      )}
+      {money?.ai?.error && <p className="text-sm text-red-600 mb-3">{money.ai.error}</p>}
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wider text-muted">
+              <th className="py-1.5 pr-3 font-semibold">Agent</th>
+              <th className="py-1.5 pr-3 font-semibold">Avg time</th>
+              <th className="py-1.5 pr-3 font-semibold">Cost</th>
+              <th className="py-1.5 pr-3 font-semibold">$/call</th>
+              <th className="py-1.5 font-semibold">Budget</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => {
+              const time = agentTimeLabel(row)
+              return (
+                <tr key={row.id} className="border-t border-border">
+                  <td className="py-2 pr-3 font-medium">{row.label}</td>
+                  <td className="py-2 pr-3 text-muted">
+                    {row.id === 'implement'
+                      ? time || (week?.cycle_sample_count == null && week?.shipped == null ? '…' : '—')
+                      : '—'}
+                  </td>
+                  <td className="py-2 pr-3 tabular-nums">
+                    {row.cost_usd == null ? '—' : formatAmount(row.cost_usd, 'USD')}
+                  </td>
+                  <td className="py-2 pr-3 tabular-nums text-muted">
+                    {row.cost_per_call == null ? '—' : formatAmount(row.cost_per_call, 'USD')}
+                  </td>
+                  <td className="py-2 tabular-nums text-muted" title="Per-agent budgets (BIG-233)">
+                    {row.budget_usd == null ? '—' : formatAmount(row.budget_usd, 'USD')}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
 function WeekBreakdown({ kind, companyLabel, week, money, release, onOpenCard, onOpenRelease }) {
   if (kind === 'shipped') return <ShippedBreakdown week={week} onOpenCard={onOpenCard} />
   if (kind === 'releases' && release) return <ReleaseIssues release={release} onOpenCard={onOpenCard} />
   if (kind === 'releases') return <ReleasesBreakdown week={week} onOpenRelease={onOpenRelease} />
+  if (kind === 'agents') return <AgentStatusBreakdown week={week} money={money} />
   if (kind === 'ai') return <SpendBreakdown money={money} />
   if (kind === 'company') {
     const company = (money?.books?.companies || []).find((row) => row.label === companyLabel)
@@ -1087,32 +1143,14 @@ function WeekTiles({ week, money, moneyError, onOpen }) {
     const avgPr = formatHours(week.avg_hours_to_pr)
     const avgMerge = formatHours(week.avg_hours_to_merge)
     const cycleLoading = week.cycle_sample_count == null && week.shipped == null
+    const agentRows = mergeAgentStatus(week, money)
     tiles.push(
       <Tile
-        key="cycle-pr"
-        label="Avg to PR, 7 days"
-        value={cycleLoading ? '…' : avgPr || '—'}
-        sub={
-          cycleLoading
-            ? 'Loading…'
-            : week.cycle_pr_sample_count
-              ? `${week.cycle_pr_sample_count} card${week.cycle_pr_sample_count === 1 ? '' : 's'} with stamps`
-              : 'Needs In Progress → PR stamps'
-        }
-      />,
-    )
-    tiles.push(
-      <Tile
-        key="cycle-merge"
-        label="Avg to merge, 7 days"
-        value={cycleLoading ? '…' : avgMerge || '—'}
-        sub={
-          cycleLoading
-            ? 'Loading…'
-            : week.cycle_sample_count
-              ? `${week.cycle_sample_count} card${week.cycle_sample_count === 1 ? '' : 's'} with stamps`
-              : 'Needs In Progress → merge stamps'
-        }
+        key="agents"
+        label="Agents, 7 days"
+        value={cycleLoading ? '…' : avgMerge || avgPr || '—'}
+        sub={cycleLoading ? 'Loading…' : agentTileSummary(agentRows)}
+        onClick={() => onOpen('agents')}
       />,
     )
   }
@@ -2425,6 +2463,7 @@ export default function CockpitLayout({ user, onSwitchView, onOpenSettings, onOp
     const titles = {
       shipped: 'Cards shipped, 7 days',
       releases: 'Releases, 7 days',
+      agents: 'Agent status, 7 days',
       ai: 'AI and cloud spend, 7 days',
     }
     const release =
@@ -2597,6 +2636,21 @@ export default function CockpitLayout({ user, onSwitchView, onOpenSettings, onOp
               moneyError={moneyError}
               onOpen={(kind, company) => setDrawer({ type: 'breakdown', kind, company })}
             />
+            {(data?.week || money?.ai) && (
+              <div className="mt-3 rounded-xl border border-border bg-surface/40 px-3 py-3">
+                <div className="flex items-center gap-2 mb-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Agent status</h3>
+                  <button
+                    type="button"
+                    onClick={() => setDrawer({ type: 'breakdown', kind: 'agents' })}
+                    className="btn-ghost text-[11px] px-2 py-0.5 min-h-[28px] ml-auto"
+                  >
+                    Open
+                  </button>
+                </div>
+                <AgentStatusBreakdown week={data?.week} money={money} />
+              </div>
+            )}
           </Section>
 
           <Section id="working" title="AI working" count={counts.working} mobileTab={tab}>
