@@ -18,6 +18,7 @@ from bigas.okr.strip import (
     _pick_primary_kr,
     build_goals_strip,
     objective_strip_card,
+    reset_goals_strip_cache_for_tests,
 )
 from bigas.tickets import store as ticket_store_module
 from bigas.tickets.store import get_ticket_store
@@ -37,8 +38,10 @@ def _reset_store(monkeypatch):
     ):
         monkeypatch.delenv(key, raising=False)
     ticket_store_module._store = None
+    reset_goals_strip_cache_for_tests()
     yield
     ticket_store_module._store = None
+    reset_goals_strip_cache_for_tests()
 
 
 def _seed_active_objective(store):
@@ -150,6 +153,28 @@ def test_build_goals_strip_empty_when_terminal():
         ],
     )
     assert build_goals_strip(store, user_id=USER) is None
+
+
+def test_build_goals_strip_caches_for_a_day(monkeypatch):
+    from bigas.okr import strip as strip_mod
+    from bigas.okr.dashboard import build_okr_dashboard
+
+    store = get_ticket_store()
+    _seed_active_objective(store)
+    calls = {"n": 0}
+
+    def spy(store_arg, *, user_id):
+        calls["n"] += 1
+        return build_okr_dashboard(store_arg, user_id=user_id)
+
+    monkeypatch.setattr(strip_mod, "build_okr_dashboard", spy)
+    first = build_goals_strip(store, user_id=USER)
+    second = build_goals_strip(store, user_id=USER)
+    assert first and second and first[0]["primary_kr"]["current"] == 2
+    assert calls["n"] == 1
+    refreshed = build_goals_strip(store, user_id=USER, refresh=True)
+    assert refreshed and refreshed[0]["primary_kr"]["current"] == 2
+    assert calls["n"] == 2
 
 
 def test_forecast_rejects_unparseable_numbers():

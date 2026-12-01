@@ -706,28 +706,35 @@ def cockpit():
 
     ``part=shell`` skips the board scan and the git compare so the page can
     paint This week, Ship, and AI working. ``part=needs`` (and the default)
-    is the full model, including Needs you.
+    is the full model, including Needs you. ``refresh_goals=1`` bypasses the
+    daily Goals strip cache (same cadence as money).
     """
     from bigas.cockpit import load_cockpit
 
     part = (request.args.get("part") or "all").strip().lower()
     if part not in {"all", "shell", "needs"}:
         return jsonify({"error": "part must be all, shell, or needs"}), 400
+    refresh_goals = str(request.args.get("refresh_goals") or "").lower() in {
+        "1",
+        "true",
+        "yes",
+    }
     if part == "shell":
         return jsonify(
             load_cockpit(
                 g.chat_user["uid"],
                 include_tickets=False,
                 include_freshness=False,
+                refresh_goals=refresh_goals,
             )
         )
-    return jsonify(load_cockpit(g.chat_user["uid"]))
+    return jsonify(load_cockpit(g.chat_user["uid"], refresh_goals=refresh_goals))
 
 
 @tickets_bp.route("/api/cockpit/money", methods=["GET"])
 @require_chat_auth
 def cockpit_money():
-    """Month-to-date books and AI spend for the cockpit (cached 15 minutes)."""
+    """Month-to-date books and AI spend for the cockpit (cached 24 hours)."""
     from bigas.cockpit_money import money_summary
 
     refresh = str(request.args.get("refresh") or "").lower() in {"1", "true", "yes"}

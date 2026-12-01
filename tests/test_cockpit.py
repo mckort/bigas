@@ -1089,6 +1089,12 @@ def test_preparing_prepare_poll_shows_on_ship_and_ai_working():
     assert working[0]["stage"] == "Preparing the release"
 
 
+def test_money_summary_cache_ttl_is_one_day():
+    from bigas import cockpit_money
+
+    assert cockpit_money.CACHE_SECONDS == 24 * 60 * 60
+
+
 def test_money_summary_reports_each_source_and_caches(monkeypatch):
     from bigas import cockpit_money
 

@@ -1065,12 +1065,15 @@ def load_cockpit(
     *,
     include_tickets: bool = True,
     include_freshness: bool = True,
+    refresh_goals: bool = False,
 ) -> Dict[str, Any]:
     """Load boards, tickets, devops threads and releases for one user.
 
     The shell (``include_tickets`` and ``include_freshness`` false) skips the
     board scan, the git compare, and the staging reachability check so This
     week, Ship, and AI working can render before Needs you.
+
+    Goals strip status is cached for a day; ``refresh_goals`` forces a rebuild.
     """
     from bigas.chat.db import get_chat_store
     from bigas.tickets.releases import list_releases
@@ -1207,7 +1210,9 @@ def load_cockpit(
         from bigas.tickets.store import get_ticket_store
 
         if feature_enabled("objectives"):
-            goals = build_goals_strip(get_ticket_store(), user_id=user_id)
+            goals = build_goals_strip(
+                get_ticket_store(), user_id=user_id, refresh=refresh_goals
+            )
     except Exception:
         logger.warning("Cockpit could not load goals strip", exc_info=True)
 

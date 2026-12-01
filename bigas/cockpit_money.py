@@ -2,7 +2,8 @@
 
 Slow sources (Accounted, usage providers such as BigQuery billing), so the
 cockpit loads this separately from ``/api/cockpit`` and the result is cached
-for ``CACHE_SECONDS``. Each source fails on its own; the tile shows the error.
+for ``CACHE_SECONDS`` (daily). Cards shipped / releases stay on the live week
+stats. Each source fails on its own; the tile shows the error.
 
 Books need ``ACCOUNTED_API_KEY`` and ``ACCOUNTED_CFO_COMPANIES`` (one
 ``Label:company-uuid`` per line). AI spend uses ``BIGAS_USAGE_PROVIDERS``.
@@ -19,7 +20,7 @@ from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-CACHE_SECONDS = 15 * 60
+CACHE_SECONDS = 24 * 60 * 60
 _cache: Dict[str, Any] = {"at": 0.0, "value": None}
 _lock = threading.Lock()
 
