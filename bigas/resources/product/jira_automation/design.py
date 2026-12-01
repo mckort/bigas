@@ -99,6 +99,9 @@ class DesignPlanHandler:
         labels = fields.get("labels") or []
         workstream = resolve_workstream(labels)
         system_prompt, build_user_prompt = design_prompts_for(workstream)
+        from bigas.okr.kr_context import okr_context_for_issue_key
+
+        okr_context = okr_context_for_issue_key(issue_key)
         hints.extend(str(l) for l in labels[:5])
         if research:
             hints.append(research[:80])
@@ -113,6 +116,7 @@ class DesignPlanHandler:
             repo_context=repo_context,
             comments_text=comments_text,
             attachments_text=attachments_text,
+            okr_context=okr_context,
         )
         try:
             plan_body = self._llm.complete(

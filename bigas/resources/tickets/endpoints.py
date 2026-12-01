@@ -295,6 +295,7 @@ def ticket_detail(ticket_id: str):
         "up_next",
         "parent_key",
         "parent_kr_id",
+        "kr_link_source",
         "key_results",
         "okr_cycle",
         "okr_owner",
@@ -303,6 +304,13 @@ def ticket_detail(ticket_id: str):
     ):
         if key in body:
             fields[key] = body[key]
+    # A parent_kr_id change is a human link. An explicit kr_link_source
+    # (including null) wins so a caller can clear a manual stamp and let
+    # auto-link run again.
+    if "parent_kr_id" in body and "kr_link_source" not in body:
+        from bigas.okr.auto_link import KR_LINK_SOURCE_MANUAL
+
+        fields["kr_link_source"] = KR_LINK_SOURCE_MANUAL
     try:
         ticket = service.update_ticket(
             ticket_id,

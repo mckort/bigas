@@ -1,0 +1,44 @@
+# Deterministic KR auto-link fixtures (threshold + preconditions). No live LLM.
+id: okr-kr-auto-link
+name: OKR card-to-KR auto-link
+source: https://github.com/mckort/bigas
+baseline_model: gemini:gemini-3.8-flash
+fixture:
+  company: Bigas
+  url: https://github.com/mckort/bigas
+  input: |
+    {
+      "cases": [
+        {
+          "id": "clear_match",
+          "ticket": {},
+          "candidates": [{"kr_id": "kr-orders01", "kr_title": "Increase orders"}],
+          "match": {"kr_id": "kr-orders01", "confidence": 0.91, "reason": "Homepage CTA"},
+          "expected_linked": true
+        },
+        {
+          "id": "unrelated_low_confidence",
+          "ticket": {},
+          "candidates": [{"kr_id": "kr-orders01", "kr_title": "Increase orders"}],
+          "match": {"kr_id": "kr-orders01", "confidence": 0.35, "reason": "Weak guess"},
+          "expected_linked": false
+        },
+        {
+          "id": "manual_override",
+          "ticket": {"kr_link_source": "manual"},
+          "candidates": [{"kr_id": "kr-orders01", "kr_title": "Increase orders"}],
+          "match": {"kr_id": "kr-orders01", "confidence": 0.99, "reason": "Should not link"},
+          "expected_linked": false
+        },
+        {
+          "id": "no_kr_id",
+          "ticket": {},
+          "candidates": [{"kr_id": "kr-orders01", "kr_title": "Increase orders"}],
+          "match": {"kr_id": null, "confidence": 0.0, "reason": "Unrelated"},
+          "expected_linked": false
+        }
+      ]
+    }
+rubric: |
+  Score whether auto-link preconditions and confidence threshold behave conservatively:
+  high-confidence clear matches link; low confidence, null kr_id, and manual cards do not.

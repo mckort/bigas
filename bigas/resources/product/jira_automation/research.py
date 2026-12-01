@@ -210,6 +210,27 @@ class ResearchDescribeHandler:
         if not research_body:
             raise ResearchHandlerError("LLM returned empty research body")
 
+        project = fields.get("project") if isinstance(fields.get("project"), dict) else {}
+        project_key = (project.get("key") or "").strip().upper()
+        kr_auto_link: Dict[str, Any] = {}
+        try:
+            from bigas.okr.auto_link import maybe_auto_link_after_research
+
+            kr_auto_link = maybe_auto_link_after_research(
+                self._jira,
+                issue_key=issue_key,
+                summary=summary,
+                brief=brief,
+                research_body=research_body,
+                llm=self._llm,
+                project_key=project_key,
+            )
+            suffix = str(kr_auto_link.get("research_suffix") or "")
+            if suffix:
+                research_body = f"{research_body.rstrip()}{suffix}"
+        except Exception:
+            logger.warning("KR auto-link step failed for %s", issue_key, exc_info=True)
+
         # Strip accidental outer headings if the model ignored instructions
         for prefix in ("## AI Research (Bigas)", "## Brief", "# AI Research"):
             if research_body.lower().startswith(prefix.lower()):
@@ -248,4 +269,5 @@ class ResearchDescribeHandler:
             "moved_to": approval_status,
             "research_chars": len(research_body),
             "human_comments_included": comments_text != "(none)",
+            "kr_auto_link": kr_auto_link or None,
         }

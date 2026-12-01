@@ -118,6 +118,7 @@ def _compose_ticket(
     labels: List[str],
     parent_key: Optional[str],
     parent_kr_id: Optional[str],
+    kr_link_source: Optional[str],
     thread_id: Optional[str],
     project_key: Optional[str],
     key_results: Optional[List[Dict[str, Any]]],
@@ -144,6 +145,7 @@ def _compose_ticket(
         "marketing": has_marketing(normalized),
         "parent_key": parent_key,
         "parent_kr_id": parent_kr_id,
+        "kr_link_source": (kr_link_source or "").strip().lower() or None,
         "thread_id": thread_id,
         "key_results": normalize_key_results(key_results),
         "okr_cycle": (okr_cycle or "").strip() or None,
@@ -216,6 +218,7 @@ def _prepare_ticket_values(
         "labels": labels_norm,
         "parent_key": parent,
         "parent_kr_id": kr_id,
+        "kr_link_source": None,
         "thread_id": (thread_id or "").strip() or None,
         "project_key": proj,
         "key_results": normalize_key_results(key_results),
@@ -246,6 +249,7 @@ def _apply_ticket_field_updates(
         "labels",
         "parent_key",
         "parent_kr_id",
+        "kr_link_source",
         "key_results",
         "okr_cycle",
         "okr_owner",
@@ -336,6 +340,12 @@ def _apply_ticket_field_updates(
             updates["parent_key"] = pk if pk and _ISSUE_KEY_RE.match(pk) else None
         elif key == "parent_kr_id":
             updates["parent_kr_id"] = (value or "").strip() or None
+        elif key == "kr_link_source":
+            src = (value or "").strip().lower()
+            if src in {"ai", "manual"}:
+                updates["kr_link_source"] = src
+            elif src in {"", "none", "null"}:
+                updates["kr_link_source"] = None
         elif key == "key_results":
             updates["key_results"] = normalize_key_results(value)
         elif key == "okr_cycle":

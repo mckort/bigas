@@ -259,6 +259,46 @@ def test_create_objective_and_link_task_to_kr(client):
     assert body["parent_kr_id"] == "kr-abcd1234"
 
 
+def test_ticket_detail_can_clear_kr_link_source(client):
+    board = _project_board(client)
+    created = client.post(
+        f"/api/boards/{board['board_id']}/tickets",
+        headers=_auth_headers(),
+        data=json.dumps({"title": "Instrument WAF event"}),
+    )
+    ticket = created.get_json()["ticket"]
+    linked = client.put(
+        f"/api/tickets/{ticket['ticket_id']}",
+        headers=_auth_headers(),
+        data=json.dumps({"parent_kr_id": "kr-abcd1234"}),
+    )
+    assert linked.status_code == 200
+    store = get_ticket_store()
+    live = store.get_ticket(ticket["ticket_id"])
+    assert live.get("parent_kr_id") == "kr-abcd1234"
+    assert live.get("kr_link_source") == "manual"
+
+    cleared = client.put(
+        f"/api/tickets/{ticket['ticket_id']}",
+        headers=_auth_headers(),
+        data=json.dumps({"kr_link_source": None}),
+    )
+    assert cleared.status_code == 200
+    live = store.get_ticket(ticket["ticket_id"])
+    assert live.get("parent_kr_id") == "kr-abcd1234"
+    assert live.get("kr_link_source") is None
+
+    reset = client.put(
+        f"/api/tickets/{ticket['ticket_id']}",
+        headers=_auth_headers(),
+        data=json.dumps({"parent_kr_id": None, "kr_link_source": None}),
+    )
+    assert reset.status_code == 200
+    live = store.get_ticket(ticket["ticket_id"])
+    assert not live.get("parent_kr_id")
+    assert live.get("kr_link_source") is None
+
+
 def test_research_proposes_key_results(client):
     board = _project_board(client)
     created = client.post(
