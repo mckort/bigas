@@ -21,6 +21,7 @@ from bigas.okr.model import (
     is_objective,
     kr_health,
     kr_progress,
+    normalize_key_result,
     objective_achieved,
     promote_objective_type,
 )
@@ -156,6 +157,20 @@ def _auth_headers():
 def _project_board(client):
     boards = client.get("/api/boards", headers=_auth_headers()).get_json()["boards"]
     return next(b for b in boards if b.get("project_key"))
+
+
+def test_normalize_key_result_accepts_board_source():
+    kr = normalize_key_result(
+        {
+            "title": "Increase Done board tasks from 2 to 10",
+            "source": "board",
+            "baseline": 2,
+            "target": 10,
+            "current": 2,
+        }
+    )
+    assert kr is not None
+    assert kr["source"] == "board"
 
 
 def test_label_objective_promotes_issue_type():

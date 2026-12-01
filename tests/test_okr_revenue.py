@@ -532,6 +532,28 @@ def test_infer_kr_source_splits_store_stripe_and_accounted():
     assert _infer_kr_source({"baseline": 640}, lined) == "accounted"
 
 
+def test_infer_kr_source_splits_board_and_jira():
+    from bigas.okr.loop import GoalSnapshot, _infer_kr_source
+
+    board = GoalSnapshot(
+        kind="objective",
+        phase="research",
+        key="BIG-1",
+        title="t",
+        evidence={"board_tickets": "- BIG-9 [Task/Done]: Ship board source (count 3)"},
+    )
+    jira = GoalSnapshot(
+        kind="objective",
+        phase="research",
+        key="BIG-1",
+        title="t",
+        evidence={"jira": "Open Jira issues: 3 in To Do"},
+    )
+    assert _infer_kr_source({"baseline": 3}, board) == "board"
+    assert _infer_kr_source({"baseline": 3}, jira) == "jira"
+    assert _infer_kr_source({"source": "board"}, board) == "board"
+
+
 def test_gather_okr_evidence_exposes_each_revenue_source(monkeypatch):
     from bigas.okr.context import gather_okr_evidence
 

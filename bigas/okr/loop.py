@@ -55,7 +55,7 @@ Key Result title into a ticket. Do not create analytics-wiring tickets
 Rules:
 - Key Results are measurable from→to improvements grounded in evidence.
 - Title shape: Increase <parameter> from <baseline> to <target> (or Decrease).
-- Set source to ga4|stripe|store|accounted|ads|github|jira|manual when you know where the number is.
+- Set source to ga4|stripe|store|accounted|ads|github|jira|board|manual when you know where the number is. Use board for internal board task counts; jira only when the metric is in Jira Cloud.
 - Tasks are concrete actions that would move a KR (or an Epic), scoped to one
   person or AI agent. Prefer fewer, sharper tickets (1–3 per KR, at most 10).
 - During plan: reconstruct the funnel (traffic → store visit → signup → paying),
@@ -96,7 +96,18 @@ _KR_TITLE_RE = re.compile(
     re.I,
 )
 _KNOWN_SOURCES = frozenset(
-    {"ga4", "stripe", "store", "accounted", "ads", "github", "jira", "manual", "unknown"}
+    {
+        "ga4",
+        "stripe",
+        "store",
+        "accounted",
+        "ads",
+        "github",
+        "jira",
+        "board",
+        "manual",
+        "unknown",
+    }
 )
 
 
@@ -129,7 +140,7 @@ KR_ITEM_SCHEMA = {
         "current": {"type": "number"},
         "source": {
             "type": "string",
-            "description": "ga4|stripe|store|accounted|ads|github|jira|manual|unknown. Use ga4/stripe/store/accounted when the number is in the evidence pack.",
+            "description": "ga4|stripe|store|accounted|ads|github|jira|board|manual|unknown. Use board for internal board tasks; jira for Jira Cloud. Prefer ga4/stripe/store/accounted when the number is in the evidence pack.",
         },
         "measurable": {"type": "boolean"},
         "measurement_gap": {"type": "string"},
@@ -503,8 +514,10 @@ def _infer_kr_source(kr: Dict[str, Any], snapshot: GoalSnapshot) -> str:
             return "ads"
         if "git" in key:
             return "github"
-        if "jira" in key or "board" in key:
+        if "jira" in key:
             return "jira"
+        if "board" in key:
+            return "board"
     return raw if raw in _KNOWN_SOURCES else "unknown"
 
 

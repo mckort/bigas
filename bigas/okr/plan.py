@@ -283,9 +283,9 @@ def okr_plan_system() -> str:
 
 The Objective and its Key Results already exist. KRs are the scoreboard — never
 turn a KR into a ticket, and never create tickets whose only job is to pull
-analytics (GA4 / GitHub / Jira snapshots, “wire weekly”, instrumentation of a
-source that already has a number). Design and plan itself reads live evidence
-and updates KR current values.
+analytics (GA4 / GitHub / Jira / internal board snapshots, “wire weekly”,
+instrumentation of a source that already has a number). Design and plan itself
+reads live evidence and updates KR current values.
 
 How to work:
 1. From the evidence pack (GA4, ads, store, revenue, site, board), reconstruct
