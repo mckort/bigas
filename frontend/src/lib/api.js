@@ -516,7 +516,7 @@ export async function denyGatewayRequest(approvalId, note = '') {
   })
 }
 
-export async function fetchAgentRuns({ agent, card_id, outcome, limit = 50, cursor } = {}) {
+export async function fetchAgentRuns({ agent, card_id, outcome, limit = 50, cursor, signal } = {}) {
   const params = new URLSearchParams()
   if (agent) params.set('agent', agent)
   if (card_id) params.set('card_id', card_id)
@@ -524,7 +524,7 @@ export async function fetchAgentRuns({ agent, card_id, outcome, limit = 50, curs
   if (limit) params.set('limit', String(limit))
   if (cursor) params.set('cursor', cursor)
   const qs = params.toString()
-  return apiFetch(`/api/agent-runs${qs ? `?${qs}` : ''}`)
+  return apiFetch(`/api/agent-runs${qs ? `?${qs}` : ''}`, { signal })
 }
 
 export async function fetchTicketAgentRuns(issueKey, { limit = 20 } = {}) {

@@ -1,19 +1,33 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchAgentRuns } from '../lib/api'
 import RunReceiptCard from './RunReceiptCard'
 
-const OUTCOMES = ['', 'PR opened', 'card moved', 'deploy done', 'failed', 'aborted', 'completed', 'timed out']
+const OUTCOMES = ['', 'PR opened', 'PR reviewed', 'card moved', 'deploy done', 'failed', 'aborted', 'completed', 'timed out']
 
 export default function AgentRunsPanel({ Section, mobileTab, agents = [] }) {
   const [runs, setRuns] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
   const [agent, setAgent] = useState('')
   const [cardId, setCardId] = useState('')
   const [outcome, setOutcome] = useState('')
+  const [nextCursor, setNextCursor] = useState(null)
+  const requestSeq = useRef(0)
+  const abortRef = useRef(null)
 
-  const load = useCallback(async () => {
-    setLoading(true)
+  const loadPage = useCallback(async (cursor) => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const seq = ++requestSeq.current
+    const append = Boolean(cursor)
+    if (append) setLoadingMore(true)
+    else {
+      setLoading(true)
+      setRuns([])
+      setNextCursor(null)
+    }
     setError('')
     try {
       const res = await fetchAgentRuns({
@@ -21,19 +35,35 @@ export default function AgentRunsPanel({ Section, mobileTab, agents = [] }) {
         card_id: cardId || undefined,
         outcome: outcome || undefined,
         limit: 40,
+        cursor: cursor || undefined,
+        signal: controller.signal,
       })
-      setRuns(res.runs || [])
+      if (seq !== requestSeq.current) return
+      const page = res.runs || []
+      setRuns((prev) => (append ? [...prev, ...page] : page))
+      setNextCursor(res.next_cursor || null)
     } catch (err) {
+      if (seq !== requestSeq.current || err?.name === 'AbortError') return
       setError(err.message || 'Could not load agent runs')
-      setRuns([])
+      if (!append) {
+        setRuns([])
+        setNextCursor(null)
+      }
     } finally {
-      setLoading(false)
+      if (seq === requestSeq.current) {
+        setLoading(false)
+        setLoadingMore(false)
+      }
     }
   }, [agent, cardId, outcome])
 
   useEffect(() => {
-    load()
-  }, [load])
+    loadPage()
+    return () => {
+      abortRef.current?.abort()
+      requestSeq.current += 1
+    }
+  }, [loadPage])
 
   return (
     <Section id="agent-runs" pane="needs" title="Agent runs" count={runs.length || null} mobileTab={mobileTab}>
@@ -90,6 +120,16 @@ export default function AgentRunsPanel({ Section, mobileTab, agents = [] }) {
           </li>
         ))}
       </ul>
+      {nextCursor && !loading && (
+        <button
+          type="button"
+          className="btn-secondary mt-3"
+          disabled={loadingMore}
+          onClick={() => loadPage(nextCursor)}
+        >
+          {loadingMore ? 'Loading…' : 'Load more'}
+        </button>
+      )}
     </Section>
   )
 }

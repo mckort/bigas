@@ -35,21 +35,28 @@ export function runReceiptMarkdown(run) {
 
 function CopyMarkdown({ run }) {
   const [done, setDone] = useState(false)
+  const [copyError, setCopyError] = useState('')
   return (
     <button
       type="button"
+      title={copyError || undefined}
       className="btn-secondary text-xs px-2.5 py-1 min-h-[44px] min-w-[44px]"
       onClick={async () => {
         try {
+          if (!navigator.clipboard?.writeText) {
+            throw new Error('Clipboard unavailable')
+          }
           await navigator.clipboard.writeText(runReceiptMarkdown(run))
+          setCopyError('')
           setDone(true)
           setTimeout(() => setDone(false), 1500)
         } catch {
           setDone(false)
+          setCopyError('Could not copy')
         }
       }}
     >
-      {done ? 'Copied' : 'Copy markdown'}
+      {copyError ? 'Copy failed' : done ? 'Copied' : 'Copy markdown'}
     </button>
   )
 }
@@ -79,14 +86,14 @@ export default function RunReceiptCard({ run, compact = false }) {
         <span className="text-[11px] uppercase tracking-wide text-muted flex-shrink-0">{run.outcome || run.status}</span>
       </div>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-        <span className="text-muted">Started</span>
-        <span className="truncate">{formatTs(run.started_at)}</span>
-        <span className="text-muted">Duration</span>
-        <span>{formatDuration(run.duration_seconds)}</span>
-        <span className="text-muted">Tools</span>
-        <span>{run.tool_calls_count}</span>
-        <span className="text-muted">Cost</span>
-        <span>{run.cost_display || 'unknown'}</span>
+        <dt className="text-muted">Started</dt>
+        <dd className="truncate m-0">{formatTs(run.started_at)}</dd>
+        <dt className="text-muted">Duration</dt>
+        <dd className="m-0">{formatDuration(run.duration_seconds)}</dd>
+        <dt className="text-muted">Tools</dt>
+        <dd className="m-0">{run.tool_calls_count}</dd>
+        <dt className="text-muted">Cost</dt>
+        <dd className="m-0">{run.cost_display || 'unknown'}</dd>
       </dl>
       {tools.length > 0 && (
         <div className="flex flex-wrap gap-1">
