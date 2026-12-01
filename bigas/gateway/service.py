@@ -20,7 +20,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from bigas.gateway import budget, policy
 from bigas.gateway.policy import ALLOW, DENY, LEVELS, OWNER, Decision
 from bigas.gateway.store import get_gateway_store, window_key
-from bigas.gateway.tiers import TIER_LABELS, is_financial, is_irreversible, tool_tier
+from bigas.gateway.tiers import ACT, PROPOSE, TIER_LABELS, is_financial, is_irreversible, tool_tier
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +73,10 @@ GATEWAY_TOOL_NAMES = {t["name"] for t in GATEWAY_TOOLS}
 
 class GatewayError(ValueError):
     """A request the owner made that cannot be done (shown to them as is)."""
+
+
+class GatewayAuditError(RuntimeError):
+    """Audit log could not be written (mutating tools fail closed on this)."""
 
 
 # ---------------------------------------------------------------- config
@@ -442,6 +446,53 @@ def record_monthly_call(agent: Dict[str, Any], tool: str, *, spend: float = 0.0)
 # ---------------------------------------------------------------- audit
 
 
+def is_mutating_tier(tier: str) -> bool:
+    return tier in (PROPOSE, ACT)
+
+
+def _audit_entry(
+    agent: Dict[str, Any],
+    tool: str,
+    decision: str,
+    *,
+    tier: str = "",
+    code: str = "",
+    status: Optional[int] = None,
+    approval_id: str = "",
+    ms: Optional[int] = None,
+    arguments: Optional[Dict[str, Any]] = None,
+    exec_status: str = "",
+) -> Dict[str, Any]:
+    return {
+        "ts": time.time(),
+        "agent_id": agent["id"],
+        "agent_name": agent.get("name") or agent["id"],
+        "access_level": agent.get("level") or "",
+        "tool": tool,
+        "tier": tier or tool_tier(tool),
+        "decision": decision,
+        "code": code,
+        "status": status,
+        "exec_status": exec_status,
+        "approval_id": approval_id or None,
+        "ms": ms,
+        "args": sorted((arguments or {}).keys()),
+    }
+
+
+def _touch_agent_last_used(agent: Dict[str, Any], tool: str, now: float) -> None:
+    last = agent.get("last_used_at") or 0
+    if now - last > 60:
+        fresh = get_gateway_store().get_agent(agent["id"])
+        if fresh:
+            fresh["last_used_at"] = now
+            fresh["last_tool"] = tool
+            # The caller's dict is often the cached agent. Update it too so a
+            # later call in the same 60s window does not save again.
+            agent["last_used_at"] = now
+            _save_agent(fresh)
+
+
 def audit(
     agent: Dict[str, Any],
     tool: str,
@@ -453,36 +504,96 @@ def audit(
     approval_id: str = "",
     ms: Optional[int] = None,
     arguments: Optional[Dict[str, Any]] = None,
-) -> None:
+    exec_status: str = "",
+    fail_closed: bool = False,
+) -> Optional[str]:
     if agent.get("kind") == OWNER:
-        return  # owner calls stay as today; the gateway logs outside agents
-    now = time.time()
-    entry = {
-        "ts": now,
-        "tool": tool,
-        "tier": tier or tool_tier(tool),
-        "decision": decision,
-        "code": code,
-        "status": status,
-        "approval_id": approval_id,
-        "ms": ms,
-        "args": sorted((arguments or {}).keys()),
-    }
+        return None  # owner calls stay as today; the gateway logs outside agents
+    entry = _audit_entry(
+        agent,
+        tool,
+        decision,
+        tier=tier,
+        code=code,
+        status=status,
+        approval_id=approval_id,
+        ms=ms,
+        arguments=arguments,
+        exec_status=exec_status,
+    )
+    now = entry["ts"]
     try:
-        get_gateway_store().add_audit(agent["id"], entry)
-        last = agent.get("last_used_at") or 0
-        if now - last > 60:
-            fresh = get_gateway_store().get_agent(agent["id"])
-            if fresh:
-                fresh["last_used_at"] = now
-                fresh["last_tool"] = tool
-                _save_agent(fresh)
+        audit_id = get_gateway_store().add_audit(agent["id"], entry)
     except Exception:
+        if fail_closed:
+            logger.exception("Gateway audit write failed (fail-closed) for %s", agent.get("id"))
+            raise GatewayAuditError("Audit log persistence failure: action aborted") from None
         logger.exception("Gateway audit write failed for %s", agent.get("id"))
+        return None
+    try:
+        _touch_agent_last_used(agent, tool, now)
+    except Exception:
+        logger.exception("Gateway last-used update failed for %s", agent.get("id"))
+    return audit_id
 
 
-def recent_activity(agent_id: str, limit: int = 30) -> List[Dict[str, Any]]:
-    return get_gateway_store().list_audit(agent_id, limit=limit)
+def _completed_audit_code(exec_status: str) -> str:
+    if exec_status == "success":
+        return "ok"
+    if exec_status == "failure":
+        return "error"
+    return ""
+
+
+def complete_audit_outcome(
+    agent: Dict[str, Any],
+    audit_id: str,
+    *,
+    status: Optional[int] = None,
+    ms: Optional[int] = None,
+    exec_status: str = "",
+    code: Optional[str] = None,
+) -> None:
+    if agent.get("kind") == OWNER or not audit_id:
+        return
+    if code is None:
+        code = _completed_audit_code(exec_status)
+    patch = {"status": status, "ms": ms, "exec_status": exec_status, "code": code}
+    try:
+        get_gateway_store().update_audit(agent["id"], audit_id, patch)
+    except Exception:
+        logger.exception("Gateway audit outcome update failed for %s", agent.get("id"))
+
+
+def reserve_mutating_audit(
+    agent: Dict[str, Any],
+    tool: str,
+    *,
+    tier: str,
+    arguments: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Fail-closed pre-dispatch audit reservation for Propose and Act tools."""
+    audit_id = audit(
+        agent,
+        tool,
+        "allowed",
+        tier=tier,
+        code="pre_exec",
+        arguments=arguments,
+        exec_status="pending",
+        fail_closed=True,
+    )
+    return audit_id or ""
+
+
+def recent_activity(
+    agent_id: str,
+    limit: int = 30,
+    *,
+    since: Optional[float] = None,
+    until: Optional[float] = None,
+) -> List[Dict[str, Any]]:
+    return get_gateway_store().list_audit(agent_id, limit=limit, since=since, until=until)
 
 
 # ---------------------------------------------------------------- approvals
@@ -579,7 +690,13 @@ def deny_approval(approval_id: str, *, by: str = "", note: str = "") -> Dict[str
     get_gateway_store().put_approval(approval)
     agent = get_gateway_store().get_agent(approval["agent_id"])
     if agent:
-        audit(agent, approval["tool"], "denied_by_owner", approval_id=approval_id)
+        audit(
+            agent,
+            approval["tool"],
+            "denied_by_owner",
+            approval_id=approval_id,
+            exec_status="aborted",
+        )
         try:
             from bigas.gateway import receipts
 
@@ -608,6 +725,16 @@ def approve_approval(
         raise GatewayError("The agent behind this request was removed.")
     recheck = check(agent, approval["tool"])
     if recheck.outcome == DENY:
+        audit(
+            agent,
+            approval["tool"],
+            "denied",
+            tier=recheck.tier,
+            code=recheck.code,
+            approval_id=approval_id,
+            arguments=approval.get("arguments"),
+            exec_status="aborted",
+        )
         raise GatewayError(f"Can't run it now: {recheck.reason}")
 
     approval.update({"status": "executing", "decided_at": time.time(), "decided_by": by})
@@ -635,6 +762,7 @@ def approve_approval(
         # Count the run, not the earlier hold. Operate tools always wait for approval,
         # so this is what monthly call and operate caps see.
         record_monthly_call(agent, approval["tool"])
+    ok = (approval.get("result_status") or 500) < 400
     audit(
         agent,
         approval["tool"],
@@ -643,6 +771,7 @@ def approve_approval(
         approval_id=approval_id,
         ms=int((time.time() - started) * 1000),
         arguments=approval.get("arguments"),
+        exec_status="success" if ok else "failure",
     )
     try:
         from bigas.gateway import receipts

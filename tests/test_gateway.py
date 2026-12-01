@@ -311,6 +311,165 @@ def test_agent_deny_explains_why():
     assert "Look access" in result["content"][0]["text"]
 
 
+def test_gateway_whoami_writes_audit_row():
+    _, token = gw.connect_agent("grok", "operate")
+    _call(_app().test_client(), token, "gateway_whoami")
+    rows = gw.recent_activity("grok")
+    assert any(r["tool"] == "gateway_whoami" and r["decision"] == "allowed" for r in rows)
+    assert rows[0].get("exec_status") == "success"
+    assert rows[0].get("agent_id") == "grok"
+
+
+def test_approve_recheck_deny_writes_audit(monkeypatch):
+    app = _app()
+    _, token = gw.connect_agent("grok", "operate")
+    pending = _call(app.test_client(), token, "trigger_deployment", {})["structuredContent"]
+    real_check = gw.check
+
+    def deny_trigger(agent, tool):
+        if tool == "trigger_deployment":
+            return policy.Decision(policy.DENY, ACT, "Paused now", "paused")
+        return real_check(agent, tool)
+
+    monkeypatch.setattr(gw, "check", deny_trigger)
+    with pytest.raises(gw.GatewayError, match="Can't run"):
+        gw.approve_approval(pending["approval_id"], dispatch=gw.dispatch_with_owner_key(app))
+    rows = gw.recent_activity("grok")
+    assert any(r["decision"] == "denied" and r["tool"] == "trigger_deployment" for r in rows)
+
+
+def test_mutating_tool_aborts_when_pre_audit_fails(monkeypatch):
+    from bigas.gateway.store import get_gateway_store
+
+    store = get_gateway_store()
+    original = store.add_audit
+
+    def fail_pre_exec(agent_id, entry):
+        if entry.get("exec_status") == "pending":
+            raise RuntimeError("storage down")
+        return original(agent_id, entry)
+
+    monkeypatch.setattr(store, "add_audit", fail_pre_exec)
+    app = _app()
+    _, token = gw.connect_agent("grok", "propose")
+    result = _call(app.test_client(), token, "create_ticket", {"title": "x"})
+    assert result["isError"] is True
+    assert "audit" in result["content"][0]["text"].lower()
+    assert not any(c[0] == "create_ticket" for c in app.config["CALLS"])
+
+
+def test_look_tool_still_runs_when_audit_write_fails(monkeypatch):
+    from bigas.gateway.store import get_gateway_store
+
+    store = get_gateway_store()
+
+    def fail_all(agent_id, entry):
+        raise RuntimeError("storage down")
+
+    monkeypatch.setattr(store, "add_audit", fail_all)
+    app = _app()
+    _, token = gw.connect_agent("grok", "look")
+    result = _call(app.test_client(), token, "get_latest_report")
+    assert result["isError"] is False
+    assert app.config["CALLS"][-1][0] == "get_latest_report"
+
+
+def test_mutating_completion_replaces_pre_exec_code():
+    app = _app()
+    _, token = gw.connect_agent("grok", "propose")
+    result = _call(app.test_client(), token, "create_ticket", {"title": "x"})
+    assert result["isError"] is False
+    row = gw.recent_activity("grok")[0]
+    assert row["tool"] == "create_ticket"
+    assert row["exec_status"] == "success"
+    assert row["code"] == "ok"
+
+
+def test_mutating_http_failure_sets_error_code(monkeypatch):
+    app = _app()
+
+    def fail(path, method, args):
+        return 422, {"error": "nope"}, "nope"
+
+    monkeypatch.setattr(gw, "dispatch_with_owner_key", lambda app, agent=None: fail)
+    _, token = gw.connect_agent("grok", "propose")
+    result = _call(app.test_client(), token, "create_ticket", {"title": "x"})
+    assert result["isError"] is True
+    row = next(r for r in gw.recent_activity("grok") if r["tool"] == "create_ticket")
+    assert row["exec_status"] == "failure"
+    assert row["status"] == 422
+    assert row["code"] == "error"
+
+
+def test_mutating_dispatch_exception_completes_audit(monkeypatch):
+    app = _app()
+
+    def explode(path, method, args):
+        raise RuntimeError("handler exploded")
+
+    monkeypatch.setattr(gw, "dispatch_with_owner_key", lambda app, agent=None: explode)
+    _, token = gw.connect_agent("grok", "propose")
+    result = _call(app.test_client(), token, "create_ticket", {"title": "x"})
+    assert result["isError"] is True
+    assert "failed" in result["content"][0]["text"].lower()
+    rows = [r for r in gw.recent_activity("grok") if r["tool"] == "create_ticket"]
+    assert len(rows) == 1
+    assert rows[0]["exec_status"] == "failure"
+    assert rows[0]["status"] == 500
+    assert rows[0]["code"] == "error"
+    assert not any(c[0] == "create_ticket" for c in app.config["CALLS"])
+
+
+def test_last_used_failure_does_not_abort_mutating_tool(monkeypatch):
+    app = _app()
+    _, token = gw.connect_agent("grok", "propose")
+
+    def boom(agent):
+        raise RuntimeError("firestore conflict")
+
+    monkeypatch.setattr(gw, "_save_agent", boom)
+    result = _call(app.test_client(), token, "create_ticket", {"title": "x"})
+    assert result["isError"] is False
+    row = next(r for r in gw.recent_activity("grok") if r["tool"] == "create_ticket")
+    assert row["exec_status"] == "success"
+    assert row["code"] == "ok"
+
+
+def test_touch_updates_caller_last_used_at(monkeypatch):
+    agent, _token = gw.connect_agent("grok", "look")
+    store = gw.get_gateway_store()
+    saves = {"n": 0}
+    real_put = store.put_agent
+
+    def counting_put(row):
+        saves["n"] += 1
+        return real_put(row)
+
+    monkeypatch.setattr(store, "put_agent", counting_put)
+    gw.audit(agent, "get_latest_report", "allowed", exec_status="success")
+    assert agent.get("last_used_at")
+    after_first = saves["n"]
+    assert after_first == 1
+    gw.audit(agent, "get_latest_report", "allowed", exec_status="success")
+    assert saves["n"] == after_first
+
+
+def test_list_audit_filters_by_timestamp_range():
+    import time as _time
+
+    app = _app()
+    client = app.test_client()
+    _, token = gw.connect_agent("grok2", "look")
+    _call(client, token, "get_latest_report")
+    mid = _time.time()
+    _time.sleep(0.01)
+    _call(client, token, "get_latest_report")
+    from bigas.gateway.store import get_gateway_store
+
+    rows = get_gateway_store().list_audit("grok2", limit=10, since=mid)
+    assert len(rows) == 1
+
+
 def test_agent_allowed_call_runs_with_owner_credential_and_strips_intent():
     app = _app()
     _, token = gw.connect_agent("grok", "propose")

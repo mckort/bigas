@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import logging
 import os
+import secrets
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -113,17 +114,40 @@ class MemoryGatewayStore:
             return self._counters.get(key, 0)
 
     # Audit
-    def add_audit(self, agent_id: str, entry: dict) -> None:
+    def add_audit(self, agent_id: str, entry: dict) -> str:
+        row = copy.deepcopy(entry)
+        row.setdefault("id", secrets.token_urlsafe(9))
         cutoff = _now() - AUDIT_RETENTION_SECONDS
         with self._lock:
             rows = self._audit.setdefault(agent_id, [])
-            rows.append(copy.deepcopy(entry))
+            rows.append(row)
             self._audit[agent_id] = [r for r in rows if (r.get("ts") or 0) >= cutoff][-1000:]
+        return row["id"]
 
-    def list_audit(self, agent_id: str, limit: int = 50) -> List[dict]:
+    def update_audit(self, agent_id: str, audit_id: str, patch: dict) -> None:
+        with self._lock:
+            rows = self._audit.get(agent_id, [])
+            for row in rows:
+                if row.get("id") == audit_id:
+                    row.update(copy.deepcopy(patch))
+                    return
+        raise KeyError(f"audit row {audit_id!r} not found for agent {agent_id!r}")
+
+    def list_audit(
+        self,
+        agent_id: str,
+        limit: int = 50,
+        *,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+    ) -> List[dict]:
         cutoff = _now() - AUDIT_RETENTION_SECONDS
         with self._lock:
             rows = [copy.deepcopy(r) for r in self._audit.get(agent_id, []) if (r.get("ts") or 0) >= cutoff]
+        if since is not None:
+            rows = [r for r in rows if (r.get("ts") or 0) >= since]
+        if until is not None:
+            rows = [r for r in rows if (r.get("ts") or 0) <= until]
         rows.sort(key=lambda r: r.get("ts") or 0, reverse=True)
         return rows[:limit]
 
@@ -307,20 +331,37 @@ class FirestoreGatewayStore:
             return 0
         return int((snap.to_dict() or {}).get("count") or 0)
 
-    def add_audit(self, agent_id: str, entry: dict) -> None:
+    def add_audit(self, agent_id: str, entry: dict) -> str:
         row = dict(entry)
+        audit_id = row.setdefault("id", secrets.token_urlsafe(9))
         # A Firestore TTL policy on `expire_at` deletes old rows (see docs/agent-gateway.md).
         row["expire_at"] = _ts((entry.get("ts") or _now()) + AUDIT_RETENTION_SECONDS)
-        self._agents.document(agent_id).collection("gateway_audit").add(row)
+        self._agents.document(agent_id).collection("gateway_audit").document(audit_id).set(row)
+        return audit_id
 
-    def list_audit(self, agent_id: str, limit: int = 50) -> List[dict]:
+    def update_audit(self, agent_id: str, audit_id: str, patch: dict) -> None:
+        ref = self._agents.document(agent_id).collection("gateway_audit").document(audit_id)
+        row = dict(patch)
+        if "ts" in row and row["ts"] is not None:
+            row["expire_at"] = _ts(float(row["ts"]) + AUDIT_RETENTION_SECONDS)
+        ref.set(row, merge=True)
+
+    def list_audit(
+        self,
+        agent_id: str,
+        limit: int = 50,
+        *,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+    ) -> List[dict]:
         cutoff = _now() - AUDIT_RETENTION_SECONDS
-        query = (
-            self._agents.document(agent_id)
-            .collection("gateway_audit")
-            .order_by("ts", direction=self._firestore.Query.DESCENDING)
-            .limit(limit)
-        )
+        collection = self._agents.document(agent_id).collection("gateway_audit")
+        query = collection.order_by("ts", direction=self._firestore.Query.DESCENDING)
+        if since is not None:
+            query = query.where("ts", ">=", since)
+        if until is not None:
+            query = query.where("ts", "<=", until)
+        query = query.limit(limit)
         rows = []
         for d in query.stream():
             row = d.to_dict() or {}
