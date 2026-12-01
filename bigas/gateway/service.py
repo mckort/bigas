@@ -20,7 +20,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from bigas.gateway import budget, policy
 from bigas.gateway.policy import ALLOW, DENY, LEVELS, OWNER, Decision
 from bigas.gateway.store import get_gateway_store, window_key
-from bigas.gateway.tiers import TIER_LABELS, tool_tier
+from bigas.gateway.tiers import TIER_LABELS, is_financial, is_irreversible, tool_tier
 
 logger = logging.getLogger(__name__)
 
@@ -739,6 +739,9 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
         }
     level = LEVELS.get(agent.get("level") or "", {})
     groups = policy.explain(agent, tool_names)
+    visible = [t for t in tool_names if policy.tool_visible(agent, t)]
+    irreversible = sorted(t for t in visible if is_irreversible(t))
+    financial = sorted(t for t in visible if is_financial(t))
     limits = policy.level_limits(agent)
     used = _used(agent)
     pending = [
@@ -746,6 +749,14 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
         for a in get_gateway_store().list_approvals(agent_id=agent["id"], status="pending", limit=20)
     ]
     budget_info = budget.budget_view(agent)
+    tips = [
+        f"Add an '{INTENT_ARG}' argument (one sentence) to any call to tell the owner why.",
+        "Tools that need approval return an approval_id at once; poll get_approval_status.",
+    ]
+    if irreversible or financial:
+        tips.append(
+            "Irreversible and financial tools always need owner approval, even at Operate level."
+        )
     return {
         "agent": agent.get("name"),
         "level": agent.get("level"),
@@ -753,15 +764,22 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
         "paused": bool(agent.get("suspended")) or is_paused(),
         "runs_directly": groups["runs"],
         "needs_owner_approval": groups["needs_approval"],
+        "irreversible_tools": irreversible,
+        "financial_tools": financial,
+        "safety_tags": {
+            t: {
+                "tier": tool_tier(t),
+                "irreversible": is_irreversible(t),
+                "financial": is_financial(t),
+            }
+            for t in sorted(set(irreversible) | set(financial))
+        },
         "limits": {
             policy.LIMIT_LABELS[k]: {"used": used.get(k, 0), "max": v} for k, v in limits.items()
         },
         "budget": budget_info,
         "open_approval_requests": pending,
-        "tips": [
-            f"Add an '{INTENT_ARG}' argument (one sentence) to any call to tell the owner why.",
-            "Tools that need approval return an approval_id at once; poll get_approval_status.",
-        ],
+        "tips": tips,
     }
 
 

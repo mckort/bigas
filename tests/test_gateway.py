@@ -8,7 +8,8 @@ from app import register_mcp_jsonrpc_routes
 from bigas.gateway import policy
 from bigas.gateway import service as gw
 from bigas.gateway.store import reset_gateway_store_for_tests
-from bigas.gateway.tiers import ACT, LOOK, NEVER, PROPOSE, tool_tier
+from bigas.gateway import tiers
+from bigas.gateway.tiers import ACT, IRREVERSIBLE_TOOLS, LOOK, NEVER, PROPOSE, tool_tier
 from bigas.oauth.store import reset_oauth_store_for_tests
 
 OWNER_KEY = "owner-key-123"
@@ -181,7 +182,99 @@ def test_deny_list_and_allow_list_only_narrow():
     agent = {"id": "g", "name": "grok", "kind": "agent", "level": "operate", "deny_tools": ["create_*"]}
     assert policy.decide(agent, "create_ticket").code == "denied_tool"
     agent = {"id": "g", "name": "grok", "kind": "agent", "level": "look", "allow_tools": ["*"]}
-    assert policy.decide(agent, "trigger_deployment").outcome == policy.DENY
+    assert policy.decide(agent, "trigger_deployment").outcome == policy.HOLD
+    assert policy.decide(agent, "trigger_deployment").code == "approval_required_safety_tier"
+
+
+def test_safety_tags_classify_irreversible_tools():
+    assert "trigger_deployment" in IRREVERSIBLE_TOOLS
+    assert tiers.is_irreversible("trigger_deployment")
+    assert not tiers.is_financial("trigger_deployment")
+    assert not tiers.requires_safety_approval("create_ticket")
+    assert "create_github_pr" not in IRREVERSIBLE_TOOLS
+    assert not tiers.requires_safety_approval("create_github_pr")
+
+
+def test_create_github_pr_is_a_propose_action():
+    agent = {"id": "g", "name": "grok", "kind": "agent", "level": "propose"}
+    d = policy.decide(agent, "create_github_pr")
+    assert d.outcome == policy.ALLOW
+    assert d.counters == ["calls_per_hour", "proposals_per_day"]
+    capped = policy.decide(agent, "create_github_pr", used={"proposals_per_day": 20})
+    assert capped.outcome == policy.DENY and capped.code == "limit_reached"
+    look = dict(agent, level="look")
+    assert policy.decide(look, "create_github_pr").code == "level_too_low"
+
+
+@pytest.mark.parametrize("level", ["look", "propose", "operate"])
+def test_safety_approval_requests_capped_at_every_level(level):
+    agent = {"id": "g", "name": "grok", "kind": "agent", "level": level}
+    assert policy.level_limits(agent)["approval_requests_per_day"] == 10
+    held = policy.decide(agent, "trigger_deployment", used={"approval_requests_per_day": 9})
+    assert held.outcome == policy.HOLD
+    assert held.counters == ["calls_per_hour", "approval_requests_per_day"]
+    denied = policy.decide(agent, "trigger_deployment", used={"approval_requests_per_day": 10})
+    assert denied.outcome == policy.DENY and denied.code == "limit_reached"
+
+
+def test_safety_counters_skip_limits_the_level_does_not_set(monkeypatch):
+    custom = {
+        **policy.LEVELS,
+        "look": {**policy.LEVELS["look"], "limits": {"calls_per_hour": 300}},
+    }
+    monkeypatch.setattr(policy, "LEVELS", custom)
+    agent = {"id": "g", "name": "grok", "kind": "agent", "level": "look"}
+    d = policy.decide(agent, "trigger_deployment")
+    assert d.outcome == policy.HOLD
+    assert d.counters == ["calls_per_hour"]
+
+
+def test_higher_tier_safety_tools_stay_hidden_unless_allowed():
+    look = {"id": "g", "name": "grok", "kind": "agent", "level": "look"}
+    assert policy.tool_visible(look, "get_latest_report")
+    assert not policy.tool_visible(look, "trigger_deployment")
+    assert not policy.tool_visible(look, "cherry_pick_hotfix")
+    assert not policy.tool_visible(look, "create_github_pr")
+    granted = dict(look, allow_tools=["trigger_deployment"])
+    assert policy.tool_visible(granted, "trigger_deployment")
+    assert not policy.tool_visible(granted, "cherry_pick_hotfix")
+    propose = dict(look, level="propose")
+    assert policy.tool_visible(propose, "create_github_pr")
+    assert policy.tool_visible(propose, "fix_failed_deployment")
+    assert not policy.tool_visible(propose, "trigger_deployment")
+    operate = dict(look, level="operate")
+    assert policy.tool_visible(operate, "trigger_deployment")
+
+
+@pytest.mark.parametrize("level", ["look", "propose", "operate"])
+def test_irreversible_tool_always_held_for_outside_agents(level):
+    agent = {"id": "g", "name": "grok", "kind": "agent", "level": level}
+    d = policy.decide(agent, "trigger_deployment")
+    assert d.outcome == policy.HOLD
+    assert d.code == "approval_required_safety_tier"
+
+
+def test_propose_irreversible_held_not_allowed_at_propose_level():
+    agent = {"id": "g", "name": "grok", "kind": "agent", "level": "propose"}
+    d = policy.decide(agent, "fix_failed_deployment")
+    assert d.outcome == policy.HOLD
+    assert d.code == "approval_required_safety_tier"
+
+
+def test_financial_tool_always_held(monkeypatch):
+    monkeypatch.setattr(tiers, "FINANCIAL_TOOLS", frozenset({"paid_campaign_tool"}))
+    agent = {"id": "g", "name": "grok", "kind": "agent", "level": "operate"}
+    d = policy.decide(agent, "paid_campaign_tool")
+    assert d.outcome == policy.HOLD
+    assert d.code == "approval_required_safety_tier"
+    assert "financial" in d.reason
+
+
+def test_operate_act_still_held_for_safety_untagged_act():
+    agent = {"id": "g", "name": "grok", "kind": "agent", "level": "operate"}
+    assert "list_board_recipients" not in IRREVERSIBLE_TOOLS
+    assert policy.decide(agent, "list_board_recipients").outcome == policy.HOLD
+    assert policy.decide(agent, "list_board_recipients").code == "needs_approval"
 
 
 # ------------------------------------------------------------------ /mcp integration
@@ -206,6 +299,7 @@ def test_agent_sees_only_its_tools_plus_gateway_tools():
     names = {t["name"] for t in resp.get_json()["result"]["tools"]}
     assert "get_latest_report" in names
     assert "create_ticket" not in names
+    assert "trigger_deployment" not in names
     assert {"gateway_whoami", "get_approval_status", "list_my_approvals"} <= names
 
 
@@ -310,8 +404,32 @@ def test_whoami_explains_level_and_limits():
     data = result["structuredContent"]
     assert data["level"] == "operate"
     assert "trigger_deployment" in data["needs_owner_approval"]
+    assert "trigger_deployment" in data["irreversible_tools"]
+    assert data["financial_tools"] == []
+    assert data["safety_tags"]["trigger_deployment"]["irreversible"] is True
     assert "get_latest_report" in data["runs_directly"]
     assert "calls per hour" in data["limits"]
+
+
+def test_look_agent_irreversible_mcp_hold_not_denied():
+    app = _app()
+    client = app.test_client()
+    agent, token = gw.connect_agent("grok", "look")
+    gw.update_agent(agent["id"], allow_tools=["*"])
+    result = _call(client, token, "trigger_deployment", {"project": "GPW"})
+    assert result["isError"] is False
+    assert result["structuredContent"]["status"] == "pending_approval"
+    assert not any(c[0] == "trigger_deployment" for c in app.config["CALLS"])
+
+
+def test_propose_agent_irreversible_mcp_hold():
+    app = _app()
+    client = app.test_client()
+    agent, token = gw.connect_agent("grok", "propose")
+    gw.update_agent(agent["id"], allow_tools=["trigger_deployment"])
+    result = _call(client, token, "trigger_deployment", {})
+    assert result["isError"] is False
+    assert result["structuredContent"]["status"] == "pending_approval"
 
 
 def test_agent_cannot_read_other_agents_approvals():

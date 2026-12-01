@@ -30,15 +30,19 @@ Pick one level per agent. Start low; you can change the level later without a ne
 
 | Level | The agent can | Needs you for | Limits |
 |---|---|---|---|
-| **Look** | Read reports, analytics, tickets, deploy status | nothing | 300 calls/hour |
-| **Propose** | Look, plus create tickets, PRs, drafts, PR reviews | nothing (all reviewable or reversible) | + 20 proposals/day (default; editable per agent) |
-| **Operate** | Propose, plus ask to deploy, release, cherry-pick | each of those, one by one | + 10 approval requests/day (defaults; editable per agent) |
+| **Look** | Read reports, analytics, tickets, deploy status | nothing | 300 calls/hour and 10 approval requests/day |
+| **Propose** | Look, plus create tickets, PRs, drafts, PR reviews | nothing (all reviewable or reversible) | + 20 proposals/day (defaults; editable per agent) |
+| **Operate** | Propose, plus ask to deploy, release, cherry-pick | each of those, one by one | same defaults; editable per agent |
 
 Every tool has a tier: **Look**, **Propose**, **Act** or **Never** (`bigas/gateway/tiers.py`). A new tool that is not classified counts as **Act**, so it waits for you until someone gives it a tier. **Never** tools (cleanup jobs, OAuth code exchange, webhooks) are off for every outside agent.
 
+Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). An outside agent at **any** level — Look, Propose or Operate — always waits for your approval on those tools; Operate cannot bypass them. Each of those requests counts toward **10 approval requests per day** at every level, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag. Owner credentials still run everything directly.
+
+Opening a pull request (`create_github_pr`) is not in that set. It stays a Propose action: Propose agents open it directly, and it counts toward proposals per day. `tools/list` follows the level, so a safety-tagged tool from a higher tier stays hidden unless that agent's `allow_tools` names it.
+
 ## Approvals
 
-When an Operate agent calls an Act tool, Bigas stores the call exactly as sent and answers the agent at once with an `approval_id`. You see the request at the top of **Needs you**, with the agent's reason (agents can add an `_intent` argument), what it will send, and **Approve and run** or **Deny**. Discord gets a short message if `DISCORD_WEBHOOK_URL_GATEWAY` (or the Chief of Staff or Product webhook) is set.
+When an outside agent calls a tool that needs you — an Act tool at Operate level, or any irreversible or financial tool at any level — Bigas stores the call exactly as sent and answers the agent at once with an `approval_id`. You see the request at the top of **Needs you**, with the agent's reason (agents can add an `_intent` argument), what it will send, and **Approve and run** or **Deny**. Discord gets a short message if `DISCORD_WEBHOOK_URL_GATEWAY` (or the Chief of Staff or Product webhook) is set.
 
 - Approve runs the stored call, not a new one. If it was changed after it was made, Bigas refuses to run it.
 - Pause, level and limits are checked again when you approve.
@@ -47,7 +51,7 @@ When an Operate agent calls an Act tool, Bigas stores the call exactly as sent a
 
 ## What the agent sees
 
-- `tools/list` shows only the tools its level allows, plus three gateway tools: `gateway_whoami`, `get_approval_status`, `list_my_approvals`.
+- `tools/list` shows only the tools its level allows, plus three gateway tools: `gateway_whoami`, `get_approval_status`, `list_my_approvals`. A safety-tagged tool from a higher tier is included only when `allow_tools` names it.
 - A refused call says why in one sentence (for example: "create_ticket is a Propose tool and grok-growth has Look access. The owner can raise it to Propose in the cockpit.").
 - Agent tokens work only on `POST /mcp`, in the `Authorization` header. They are refused on `/mcp/tools/*`, the cockpit API and in the URL.
 
