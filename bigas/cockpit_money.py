@@ -51,6 +51,9 @@ _TIER_LABELS = {
 _FEATURE_LABELS = {
     "cto_pr_review": "PR review",
     "cto_autofix": "Autofix",
+    "cto_implement": "Implement",
+    "jira_research": "Research",
+    "jira_design": "Design",
     "llm.living_analysis": "Living analysis",
     "llm.analysis": "Company analysis",
 }
@@ -273,7 +276,30 @@ def _books(today: date) -> Dict[str, Any]:
     return {"configured": True, "companies": rows}
 
 
+def _feature_cost_map(report: Dict[str, Any], breakdown: Dict[str, Any]) -> Dict[str, float]:
+    """Prefer list-price feature rows from the breakdown; fall back to totals."""
+    out: Dict[str, float] = {}
+    for row in breakdown.get("features") or []:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("name") or "").strip()
+        amount = _num(row.get("amount"))
+        if name and amount is not None:
+            out[name] = amount
+    if out:
+        return out
+    totals = report.get("totals") if isinstance(report.get("totals"), dict) else {}
+    raw = totals.get("by_feature")
+    if isinstance(raw, dict):
+        for name, value in raw.items():
+            amount = _num(value)
+            if amount is not None:
+                out[str(name)] = amount
+    return out
+
+
 def _ai_spend() -> Dict[str, Any]:
+    from bigas.cockpit_agents import build_agent_status
     from bigas.resources.cto.usage.service import enrich_with_prior_period, fetch_ai_usage
 
     if not (os.environ.get("BIGAS_USAGE_PROVIDERS") or "").strip():
@@ -302,6 +328,11 @@ def _ai_spend() -> Dict[str, Any]:
         raw_errors = report.get("errors") or []
         if not isinstance(raw_errors, list):
             raw_errors = [raw_errors]
+        breakdown = _spend_breakdown(report)
+        agents = build_agent_status(
+            feature_costs=_feature_cost_map(report, breakdown),
+            feature_calls=_call_counts(totals.get("activity_by_feature")),
+        )
         return {
             "configured": True,
             "currency": "USD",
@@ -309,7 +340,8 @@ def _ai_spend() -> Dict[str, Any]:
             "prior_week": before,
             "change_pct": change,
             "top": [{"name": k, "amount": _num(v)} for k, v in ranked[:3]],
-            "breakdown": _spend_breakdown(report),
+            "breakdown": breakdown,
+            "agents": agents,
             "errors": [e.get("provider") if isinstance(e, dict) else str(e) for e in raw_errors],
         }
     except Exception as exc:

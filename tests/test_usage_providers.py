@@ -881,6 +881,13 @@ class CursorProviderTests(unittest.TestCase):
                     "latestRunId": "run-1",
                 },
                 {
+                    "id": "bc-impl",
+                    "name": "Bigas implement BIG-12 Fix login",
+                    "createdAt": "2026-08-09T12:00:00.000Z",
+                    "url": "https://cursor.com/agents/bc-impl",
+                    "latestRunId": "run-2",
+                },
+                {
                     "id": "bc-other",
                     "name": "Manual agent",
                     "createdAt": "2026-08-09T11:00:00.000Z",
@@ -907,10 +914,12 @@ class CursorProviderTests(unittest.TestCase):
         start = datetime(2026, 8, 3, tzinfo=timezone.utc)
         end = datetime(2026, 8, 10, tzinfo=timezone.utc)
         events = provider.fetch_usage(start=start, end=end, feature_prefix="cto_")
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0].source_id, "bc-new")
-        self.assertEqual(events[0].meta.get("repo"), "acme/app")
-        self.assertIsNotNone(events[0].est_cost_usd)
+        by_id = {ev.source_id: ev for ev in events}
+        self.assertEqual(set(by_id), {"bc-new", "bc-impl"})
+        self.assertEqual(by_id["bc-new"].feature, "cto_autofix")
+        self.assertEqual(by_id["bc-new"].meta.get("repo"), "acme/app")
+        self.assertEqual(by_id["bc-impl"].feature, "cto_implement")
+        self.assertIsNotNone(by_id["bc-new"].est_cost_usd)
 
 
 class GcpBillingTests(unittest.TestCase):
