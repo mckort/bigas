@@ -237,6 +237,12 @@ def record_call(
         micros = int(round(float(spend) * 1_000_000))
         if micros > 0:
             store.incr_counter(_metric_key(actor_id, "spend_micros", month), micros)
+            try:
+                from bigas.gateway import receipts
+
+                receipts.add_spend(agent, spend)
+            except Exception:
+                logger.exception("Failed to record run receipt spend for %s", agent.get("id"))
     if agent.get("kind") == "owner":
         return
     usage = get_monthly_usage(actor_id, month)

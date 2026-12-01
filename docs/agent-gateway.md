@@ -80,6 +80,7 @@ Firestore collections `gateway_agents` (with a `gateway_audit` subcollection per
 ```bash
 gcloud firestore fields ttls update expire_at --collection-group=gateway_audit --enable-ttl
 gcloud firestore fields ttls update expire_at --collection-group=gateway_counters --enable-ttl
+gcloud firestore fields ttls update expire_at --collection-group=gateway_agent_runs --enable-ttl
 ```
 
 ## Monthly budgets (optional)
@@ -107,6 +108,29 @@ python -m bigas.gateway budget grok-growth --resume
 
 `fetch_ai_usage` includes a `gateway_agents` block when the gateway is on (for the CFO view).
 
+## Run receipts
+
+Each outside-agent execution becomes a **run receipt** you can review in the cockpit (**Agent runs**) and on the card.
+
+| Field | Meaning |
+|---|---|
+| Agent | Who ran (name and access level) |
+| Card | Issue key when the run is tied to board work |
+| Tools | Count and breakdown of MCP tools called on the run |
+| Approvals | Requested, granted, and denied operate-tier holds |
+| Cost | Sum of spend recorded on gateway calls for the run; **unknown** when nothing was reported |
+| Outcome | For example `PR opened`, `PR reviewed`, `card moved`, `deploy done`, `failed`, `timed out` |
+
+**When a run starts and ends**
+
+- **Card work:** from `update_ticket` into an in-progress column until an allowed move off that column succeeds, a PR is opened or reviewed, or work fails. A move that is waiting on approval does not close the run.
+- **Ad-hoc MCP session:** one run per agent until 15 minutes idle, then it closes as `timed out`.
+- **Scheduled `run_up_next`:** one isolated run per execution.
+
+Raw tool audit rows still expire after **30 days**. Compact receipts live in `gateway_agent_runs` for **one year** (Firestore TTL on `expire_at` when deployed). Run lists order by `started_at` descending. Deploy the `gateway_agent_runs` composite indexes in `firestore.indexes.json` (each of `agent_id`, `card_id`, `status`, and `outcome`, plus the combined cockpit filters, with `started_at` descending) or those filtered lists fail once the collection is large enough to need the index.
+
+API: `GET /api/agent-runs` (filters: `agent`, `card_id`, `outcome`), `GET /api/agent-runs/<run_id>`, `GET /api/tickets/by-key/<key>/agent-runs`.
+
 ## Verify an external agent (automated E2E)
 
 The repo includes a deterministic harness that pretends to be an outside MCP client (not Bigas's own chat agents). It turns the gateway on in-process, mints a **Propose** agent token, seeds a goal-linked board task (`parent_kr_id`), and walks this tool sequence over `POST /mcp`:
@@ -123,7 +147,6 @@ pytest tests/e2e/test_agent_mcp_goal_task.py -v
 ```
 
 Goal-linked work uses the normal board MCP tools; there is no separate OKR tool namespace.
-
 ## Not in this version
 
 Per-argument rules (for example "only this repo"), approve-for-24-hours grants, and proxying other MCP servers (Accounted, GitHub) through the same levels. Advanced: an agent's tool list can be narrowed with `allow_tools` / `deny_tools` through `PATCH /api/gateway/agents/<id>`.
