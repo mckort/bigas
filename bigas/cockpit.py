@@ -793,14 +793,21 @@ _WEEK_SKIP_TYPES = ("Epic", "Objective")
 
 
 def _week_card(ticket: Dict[str, Any], project: str) -> Dict[str, Any]:
+    from bigas.tickets.actors import normalize_ticket_actors
+
     status = ticket.get("status") or ""
     cycle = ticket_cycle_metrics(ticket)
+    normalized = normalize_ticket_actors(ticket)
+    shipped_at = (normalized.get("done_at") or normalized.get("updated_at") or "").strip()
     return {
-        "key": ticket.get("key") or "",
-        "title": ticket.get("title") or ticket.get("summary") or "",
+        "key": normalized.get("key") or "",
+        "title": normalized.get("title") or normalized.get("summary") or "",
         "project_key": project,
         "status": resolve_column_status(status, project_key=project) or status,
-        "updated_at": ticket.get("updated_at") or "",
+        "updated_at": normalized.get("updated_at") or "",
+        "shipped_at": shipped_at,
+        "reporter": normalized.get("reporter"),
+        "assignee": normalized.get("assignee"),
         "in_progress_at": cycle["in_progress_at"],
         "pr_created_at": cycle["pr_created_at"],
         "pr_merged_at": cycle["pr_merged_at"],
@@ -908,15 +915,25 @@ def _week_stats(
                         "issues": _issues_on_version(tickets_by_project.get(project, []), project, name),
                     }
                 )
-    cards.sort(key=lambda card: str(card.get("updated_at") or ""), reverse=True)
+    cards.sort(key=lambda card: str(card.get("shipped_at") or card.get("updated_at") or ""), reverse=True)
     releases.sort(key=lambda item: str(item.get("released_at") or ""), reverse=True)
     cycle = aggregate_cycle_stats(_unique_tickets(all_project_tickets), since=since)
+    from bigas.tickets.actors import (
+        shipped_counts_by_actor,
+        split_human_agent_cards,
+    )
+
+    shipped_split = split_human_agent_cards(cards)
     return {
         "shipped": sum(shipped.values()),
         "shipped_by_project": shipped,
         "cards": cards,
         "releases": releases,
         **cycle,
+        "by_assignee": shipped_counts_by_actor(cards, "assignee"),
+        "by_reporter": shipped_counts_by_actor(cards, "reporter"),
+        "shipped_human": shipped_split["human"],
+        "shipped_agent": shipped_split["agent"],
     }
 
 
@@ -987,6 +1004,10 @@ def build_cockpit(
             "median_hours_to_merge": None,
             "cycle_sample_count": None,
             "cycle_pr_sample_count": None,
+            "by_assignee": None,
+            "by_reporter": None,
+            "shipped_human": None,
+            "shipped_agent": None,
             "releases": [{**item, "issues": None} for item in (week.get("releases") or [])],
         }
         needs_out = None

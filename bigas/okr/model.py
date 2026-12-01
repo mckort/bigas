@@ -11,7 +11,18 @@ GOAL_ISSUE_TYPES = frozenset({"Epic", "Objective"})
 OBJECTIVE_LABEL = "objective"
 KR_ID_RE = re.compile(r"^kr-[a-z0-9-]{4,}$")
 
-KR_SOURCES = ("ga4", "github", "jira", "manual", "stripe", "store", "accounted", "ads", "unknown")
+KR_SOURCES = (
+    "ga4",
+    "github",
+    "jira",
+    "board",
+    "manual",
+    "stripe",
+    "store",
+    "accounted",
+    "ads",
+    "unknown",
+)
 KR_DIRECTIONS = ("increase", "decrease", "maintain")
 KR_HEALTHS = ("on_track", "at_risk", "off_track", "unmeasured")
 

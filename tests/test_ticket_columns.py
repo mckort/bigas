@@ -274,7 +274,7 @@ def test_update_rejects_missing_status_and_description():
     try:
         UpdateTicketService().update(issue_key="VFA-1")
     except UpdateTicketError as exc:
-        assert "status or description" in str(exc).lower()
+        assert "assignee" in str(exc).lower()
     else:
         raise AssertionError("expected UpdateTicketError")
 

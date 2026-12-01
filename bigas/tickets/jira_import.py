@@ -145,6 +145,12 @@ def _issue_assignee(fields: Dict[str, Any]) -> Optional[str]:
     return name or None
 
 
+def _issue_reporter(fields: Dict[str, Any]) -> Optional[str]:
+    reporter = fields.get("reporter") if isinstance(fields.get("reporter"), dict) else {}
+    name = (reporter.get("displayName") or reporter.get("emailAddress") or "").strip()
+    return name or None
+
+
 def _issue_fix_version(fields: Dict[str, Any]) -> Optional[str]:
     versions = fields.get("fixVersions") or []
     for item in versions:
@@ -231,6 +237,7 @@ def sync_jira_board(
                 status=_map_status(status_name, project_key),
                 issue_type=itype,
                 assignee=_issue_assignee(fields),
+                reporter=_issue_reporter(fields),
                 fix_version=_issue_fix_version(fields),
                 labels=labels,
                 parent_key=_issue_parent_key(fields),

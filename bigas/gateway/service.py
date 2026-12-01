@@ -804,13 +804,22 @@ def connect_instructions(token: str, base_url: str) -> List[Dict[str, str]]:
     ]
 
 
-def dispatch_with_owner_key(app) -> Callable[[str, str, Dict[str, Any]], Tuple[int, Any, str]]:
+def dispatch_with_owner_key(
+    app,
+    agent: Optional[Dict[str, Any]] = None,
+) -> Callable[[str, str, Dict[str, Any]], Tuple[int, Any, str]]:
     """Run a tool's HTTP handler inside this process with an owner credential."""
 
     def _dispatch(path: str, method: str, arguments: Dict[str, Any]) -> Tuple[int, Any, str]:
+        import json
+
+        from bigas.tickets.actors import ACTOR_HEADER, agent_actor_from_gateway
+
         header = app.config.get("BIGAS_ACCESS_HEADER", "X-Bigas-Access-Key")
         keys = sorted(app.config.get("BIGAS_ACCESS_KEYS") or [])
         headers = {header: keys[0]} if keys else {}
+        if agent:
+            headers[ACTOR_HEADER] = json.dumps(agent_actor_from_gateway(agent), ensure_ascii=False)
         with app.test_client() as client:
             if (method or "POST").upper() == "GET":
                 resp = client.open(path, method="GET", headers=headers, query_string=arguments)

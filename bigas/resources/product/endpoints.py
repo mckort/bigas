@@ -651,6 +651,10 @@ def create_ticket():
     parent_epic_key = str(data.get("parent_epic_key") or "").strip() or None
     user_id = str(data.get("user_id") or "").strip() or None
     status = str(data.get("status") or "").strip() or None
+    from bigas.tickets.actors import parse_assignee_input, request_creation_reporter
+
+    assignee = parse_assignee_input(data.get("assignee"))
+    reporter = request_creation_reporter(data.get("reporter"))
 
     try:
         service = CreateJiraIssueService()
@@ -663,6 +667,8 @@ def create_ticket():
             parent_epic_key=parent_epic_key,
             user_id=user_id,
             status=status,
+            assignee=assignee,
+            reporter=reporter,
         )
         return jsonify(result)
     except CreateJiraIssueError as e:
@@ -710,11 +716,17 @@ def update_ticket():
 
     status_raw = data.get("status")
     description = data.get("description") if "description" in data else None
+    from bigas.tickets.actors import parse_assignee_input
+
+    assignee_set = "assignee" in data
+    assignee = parse_assignee_input(data.get("assignee")) if assignee_set else None
     try:
         result = UpdateTicketService().update(
             issue_key=str(data.get("issue_key") or ""),
             status=None if status_raw is None else str(status_raw),
             description=None if description is None else str(description),
+            assignee=assignee,
+            assignee_set=assignee_set,
             user_id=str(data.get("user_id") or "").strip() or None,
         )
         return jsonify(result)
@@ -850,8 +862,15 @@ def search_tickets():
     data = request.json if isinstance(request.json, dict) else {}
     jql = str(data.get("jql") or data.get("query") or "").strip()
     max_results = data.get("max_results", data.get("maxResults", 25))
+    assignee = data.get("assignee")
+    reporter = data.get("reporter")
     try:
-        result = SearchJiraService().search(jql=jql, max_results=max_results)
+        result = SearchJiraService().search(
+            jql=jql,
+            max_results=max_results,
+            assignee=str(assignee).strip() if assignee is not None else None,
+            reporter=str(reporter).strip() if reporter is not None else None,
+        )
         return jsonify(result)
     except SearchJiraError as e:
         msg = str(e)
@@ -1354,6 +1373,13 @@ def get_manifest():
                                 "such as Final Review → Final approval (manual)."
                             ),
                         },
+                        "assignee": {
+                            "type": "string",
+                            "description": (
+                                "Optional assignee id or display name (human or agent id such as grok or cursor). "
+                                "Omit for unassigned."
+                            ),
+                        },
                     },
                     "required": ["project_key", "summary", "description"],
                 },
@@ -1389,6 +1415,13 @@ def get_manifest():
                             "description": (
                                 "Optional replacement description (markdown). "
                                 "Replaces the full body; omit to leave description unchanged."
+                            ),
+                        },
+                        "assignee": {
+                            "type": "string",
+                            "description": (
+                                "Optional assignee (agent id such as grok, or a human name). "
+                                "Pass an empty string to unassign."
                             ),
                         },
                     },
@@ -1521,6 +1554,14 @@ def get_manifest():
                             "type": "integer",
                             "description": "Max issues to return (default 25, cap 50).",
                             "default": 25,
+                        },
+                        "assignee": {
+                            "type": "string",
+                            "description": "Optional assignee filter (agent id such as grok, or a human name).",
+                        },
+                        "reporter": {
+                            "type": "string",
+                            "description": "Optional reporter filter.",
                         },
                     },
                     "required": ["jql"],

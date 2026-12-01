@@ -32,6 +32,19 @@ def test_parse_internal_filters_stops_at_and():
     assert filters["text"] == "news"
 
 
+def test_parse_internal_filters_keeps_quoted_actor_names():
+    from bigas.resources.product.search_jira.internal import parse_internal_filters
+
+    filters = parse_internal_filters(
+        'project = BIG AND assignee = "Marcus Aurelius" AND reporter = \'Chief of Staff\''
+    )
+    assert filters["assignee"] == "Marcus Aurelius"
+    assert filters["reporter"] == "Chief of Staff"
+    bare = parse_internal_filters("assignee = grok AND reporter = marcus")
+    assert bare["assignee"] == "grok"
+    assert bare["reporter"] == "marcus"
+
+
 def test_extract_jql_project_keys():
     assert extract_jql_project_keys('project = VFA AND type = Bug') == ["VFA"]
     assert extract_jql_project_keys('project in (VFA, WAYW)') == ["VFA", "WAYW"]
@@ -197,3 +210,57 @@ def test_search_jira_clamps_max_results(monkeypatch):
     assert result["ok"] is True
     assert result["issues"] == []
     assert captured["max_results"] == 50
+
+
+def test_search_jira_appends_assignee_and_reporter(monkeypatch):
+    captured = {}
+
+    class FakeClient:
+        def __init__(self, config):
+            self._config = config
+
+        def search_jql(self, *, jql, fields=None, max_results_per_page=25, max_pages=1):
+            captured["jql"] = jql
+            return []
+
+    monkeypatch.setattr("bigas.tickets.config.use_internal_board", lambda: False)
+    monkeypatch.setattr(
+        "bigas.resources.product.search_jira.service.JiraClient",
+        FakeClient,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.product.search_jira.service.JiraConfig",
+        type(
+            "C",
+            (),
+            {
+                "from_env": staticmethod(
+                    lambda: type("Cfg", (), {"base_url": "https://example.atlassian.net"})()
+                )
+            },
+        )(),
+    )
+    monkeypatch.setattr(
+        "bigas.resources.product.search_jira.service.allowed_project_keys",
+        lambda: ["VFA"],
+    )
+    result = SearchJiraService().search(
+        jql="type = Bug ORDER BY created DESC",
+        assignee='Marcus Aurelius',
+        reporter='Chief of Staff',
+    )
+    assert result["ok"] is True
+    jql = captured["jql"]
+    assert 'assignee = "Marcus Aurelius"' in jql
+    assert 'reporter = "Chief of Staff"' in jql
+    assert jql.endswith("ORDER BY created DESC")
+    assert "project in (VFA)" in jql
+
+    SearchJiraService().search(
+        jql="type = Bug",
+        assignee='Say "hi"',
+        reporter="   ",
+    )
+    quoted = captured["jql"]
+    assert 'assignee = "Say \\"hi\\""' in quoted
+    assert "reporter" not in quoted

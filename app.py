@@ -442,7 +442,7 @@ def _gateway_call(app: Flask, agent: dict, selected: dict, arguments: dict) -> d
         return _gateway_result({"error": decision.reason, "code": decision.code}, True)
 
     started = _time.time()
-    status_code, body, text = gateway.dispatch_with_owner_key(app)(
+    status_code, body, text = gateway.dispatch_with_owner_key(app, agent=agent)(
         selected.get("path") or "", (selected.get("method") or "POST").upper(), args
     )
     gateway.count_usage(agent, decision.counters)
@@ -566,6 +566,14 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
             headers = {}
             if mode == "restricted" and provided_key:
                 headers[app.config.get("BIGAS_ACCESS_HEADER", "X-Bigas-Access-Key")] = provided_key
+            owner_agent = gateway.resolve_agent(provided_key) if provided_key else None
+            if owner_agent:
+                from bigas.tickets.actors import ACTOR_HEADER, agent_actor_from_gateway
+
+                headers[ACTOR_HEADER] = json.dumps(
+                    agent_actor_from_gateway(owner_agent),
+                    ensure_ascii=False,
+                )
 
             with app.test_client() as client:
                 if tool_method == "GET":
