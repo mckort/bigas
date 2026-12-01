@@ -65,6 +65,15 @@ def _calls(value: Any) -> Optional[int]:
     return n if n > 0 else None
 
 
+def _count(value: Any) -> Optional[int]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def build_agent_status(
     *,
     feature_costs: Optional[Mapping[str, Any]] = None,
@@ -116,11 +125,7 @@ def build_agent_status(
         if spec.get("cycle"):
             row["avg_hours_to_pr"] = _num(avg_hours_to_pr)
             row["avg_hours_to_merge"] = _num(avg_hours_to_merge)
-            row["cycle_sample_count"] = (
-                int(cycle_sample_count) if cycle_sample_count is not None else None
-            )
-            row["cycle_pr_sample_count"] = (
-                int(cycle_pr_sample_count) if cycle_pr_sample_count is not None else None
-            )
+            row["cycle_sample_count"] = _count(cycle_sample_count)
+            row["cycle_pr_sample_count"] = _count(cycle_pr_sample_count)
         rows.append(row)
     return rows

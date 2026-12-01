@@ -43,6 +43,38 @@ def test_build_agent_status_joins_cost_and_implement_cycle():
     assert by_id["implement"]["budget_usd"] is None
 
 
+def test_build_agent_status_safe_cycle_counts():
+    rows = build_agent_status(
+        cycle_sample_count="6",
+        cycle_pr_sample_count=4.0,
+    )
+    by_id = {row["id"]: row for row in rows}
+    assert by_id["implement"]["cycle_sample_count"] == 6
+    assert by_id["implement"]["cycle_pr_sample_count"] == 4
+    assert by_id["research"]["cycle_sample_count"] is None
+
+    zero = build_agent_status(cycle_sample_count=0, cycle_pr_sample_count=0)
+    implement = {row["id"]: row for row in zero}["implement"]
+    assert implement["cycle_sample_count"] == 0
+    assert implement["cycle_pr_sample_count"] == 0
+
+    bad = build_agent_status(
+        cycle_sample_count="nope",
+        cycle_pr_sample_count={"n": 1},
+    )
+    implement = {row["id"]: row for row in bad}["implement"]
+    assert implement["cycle_sample_count"] is None
+    assert implement["cycle_pr_sample_count"] is None
+
+    flags = build_agent_status(
+        cycle_sample_count=True,
+        cycle_pr_sample_count=False,
+    )
+    implement = {row["id"]: row for row in flags}["implement"]
+    assert implement["cycle_sample_count"] is None
+    assert implement["cycle_pr_sample_count"] is None
+
+
 def test_build_agent_status_accepts_budget_map():
     rows = build_agent_status(
         feature_costs={"cto_implement": 3.0},
