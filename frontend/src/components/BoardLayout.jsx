@@ -1067,6 +1067,9 @@ function TicketModal({ ticket, columns, board, initialStatus, initialParentKey, 
                       <option value="github">github</option>
                       <option value="jira">jira</option>
                       <option value="board">internal board</option>
+                      <option value="stripe">stripe</option>
+                      <option value="store">store</option>
+                      <option value="accounted">accounted</option>
                       <option value="ads">ads</option>
                       <option value="manual">manual</option>
                       <option value="unknown">unknown</option>
