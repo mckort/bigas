@@ -44,9 +44,29 @@ def list_active_project_krs(
     return out
 
 
+def _objectives_for_project(
+    store: Any,
+    project_key: str,
+    cache: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+) -> List[Dict[str, Any]]:
+    """Objectives on a project. ``cache`` avoids repeating the project scan."""
+    if cache is not None and project_key in cache:
+        return cache[project_key]
+    objectives = [
+        row
+        for row in store.list_tickets_by_project(project_key)
+        if is_objective(row)
+    ]
+    if cache is not None:
+        cache[project_key] = objectives
+    return objectives
+
+
 def resolve_kr_link_context(
     store: Any,
     ticket: Dict[str, Any],
+    *,
+    objectives_by_project: Optional[Dict[str, List[Dict[str, Any]]]] = None,
 ) -> Optional[Dict[str, str]]:
     kr_id = str(ticket.get("parent_kr_id") or "").strip()
     if not kr_id:
@@ -54,9 +74,7 @@ def resolve_kr_link_context(
     project_key = resolve_project_key(ticket)
     if not project_key:
         return None
-    for obj in store.list_tickets_by_project(project_key):
-        if not is_objective(obj):
-            continue
+    for obj in _objectives_for_project(store, project_key, objectives_by_project):
         kr = key_result_by_id(obj.get("key_results") or [], kr_id)
         if not kr:
             continue

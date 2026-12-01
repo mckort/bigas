@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 
 import pytest
 
@@ -14,6 +13,7 @@ from bigas.okr.auto_link import (
     auto_link_threshold,
     evaluate_fixture_case,
     maybe_auto_link_after_research,
+    parse_kr_match_response,
     research_suffix_for_link,
     should_attempt_kr_auto_link,
 )
@@ -164,6 +164,83 @@ def test_resolve_kr_context(board_setup):
     assert ctx
     assert ctx["objective_title"] == obj["title"]
     assert "orders" in ctx["kr_title"].lower()
+
+
+def test_eval_fixture_ignores_objectives_feature(monkeypatch):
+    monkeypatch.setenv("BIGAS_FEATURES", "none")
+    result = evaluate_fixture_case(
+        {
+            "id": "clear_match",
+            "ticket": {},
+            "candidates": [{"kr_id": "kr-a"}],
+            "match": {"kr_id": "kr-a", "confidence": 0.91, "reason": "x"},
+            "expected_linked": True,
+        }
+    )
+    assert result["attempt"] is True
+    assert result["linked"] is True
+    assert result["pass"] is True
+    assert should_attempt_kr_auto_link({}) is False
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ('{"kr_id": "null", "confidence": 0.9, "reason": "x"}', None),
+        ('{"kr_id": "none", "confidence": 0.9, "reason": "x"}', None),
+        ('{"kr_id": "NULL", "confidence": 0.9, "reason": "x"}', None),
+        ('{"kr_id": "", "confidence": 0.9, "reason": "x"}', None),
+        ('{"kr_id": "  ", "confidence": 0.2, "reason": ""}', None),
+        ('{"kr_id": null, "confidence": 0, "reason": ""}', None),
+        ('{"kr_id": "kr-a", "confidence": 0.9, "reason": "ok"}', "kr-a"),
+    ],
+)
+def test_parse_kr_match_response_normalizes_nullish_ids(raw, expected):
+    assert parse_kr_match_response(raw)["kr_id"] == expected
+
+
+def test_lookup_tickets_fetches_once_and_caches_objectives(board_setup):
+    store, board, _obj, task = board_setup
+    task2 = store.create_ticket(
+        board["board_id"],
+        title="Second homepage change",
+        issue_type="Task",
+        status="To Do",
+        user_id="user-1",
+    )
+    store.update_ticket(task["ticket_id"], parent_kr_id="kr-orders01")
+    store.update_ticket(task2["ticket_id"], parent_kr_id="kr-orders01")
+
+    fetches = {"n": 0}
+    scans = {"n": 0}
+    orig_get = store.get_ticket_by_key
+    orig_list = store.list_tickets_by_project
+
+    def counting_get(key):
+        fetches["n"] += 1
+        return orig_get(key)
+
+    def counting_list(project_key, **kwargs):
+        scans["n"] += 1
+        return orig_list(project_key, **kwargs)
+
+    store.get_ticket_by_key = counting_get
+    store.list_tickets_by_project = counting_list
+    try:
+        from bigas.tickets.service import TicketService
+
+        service = TicketService()
+        service._store = store
+        rows = service.lookup_tickets([task["key"], task2["key"], "BIG-MISSING"])
+    finally:
+        store.get_ticket_by_key = orig_get
+        store.list_tickets_by_project = orig_list
+
+    assert len(rows) == 2
+    assert fetches["n"] == 3
+    assert scans["n"] == 1
+    assert all(row.get("okr_context") for row in rows)
+    assert all("orders" in (row.get("key_result_title") or "").lower() for row in rows)
 
 
 def test_eval_fixture_cases():

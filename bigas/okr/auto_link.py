@@ -45,9 +45,8 @@ def auto_link_threshold() -> float:
     return max(0.0, min(1.0, value))
 
 
-def should_attempt_kr_auto_link(ticket: Dict[str, Any]) -> bool:
-    if not feature_enabled("objectives"):
-        return False
+def _ticket_allows_kr_auto_link(ticket: Dict[str, Any]) -> bool:
+    """Ticket preconditions only. Ignores ``BIGAS_FEATURES``."""
     if is_manual_kr_link(ticket):
         return False
     kr_id = str(ticket.get("parent_kr_id") or "").strip()
@@ -57,6 +56,12 @@ def should_attempt_kr_auto_link(ticket: Dict[str, Any]) -> bool:
     if is_objective_ticket(ticket):
         return False
     return True
+
+
+def should_attempt_kr_auto_link(ticket: Dict[str, Any]) -> bool:
+    if not feature_enabled("objectives"):
+        return False
+    return _ticket_allows_kr_auto_link(ticket)
 
 
 def is_manual_kr_link(ticket: Dict[str, Any]) -> bool:
@@ -73,7 +78,9 @@ def parse_kr_match_response(text: str) -> Dict[str, Any]:
     parsed = _extract_json_object(text)
     kr_id = parsed.get("kr_id")
     if kr_id is not None:
-        kr_id = str(kr_id).strip() or None
+        kr_id = str(kr_id).strip()
+        if not kr_id or kr_id.lower() in {"null", "none"}:
+            kr_id = None
     try:
         confidence = float(parsed.get("confidence", 0))
     except (TypeError, ValueError):
@@ -264,12 +271,16 @@ def maybe_auto_link_after_research(
 
 
 def evaluate_fixture_case(case: Dict[str, Any]) -> Dict[str, Any]:
-    """Deterministic eval helper: apply threshold to a mocked classifier result."""
+    """Apply threshold and ticket preconditions to a mocked classifier result.
+
+    Ignores ``BIGAS_FEATURES``. Production auto-link still checks the flag
+    in ``should_attempt_kr_auto_link``.
+    """
     ticket = dict(case.get("ticket") or {})
     candidates = list(case.get("candidates") or [])
     match = dict(case.get("match") or {})
     threshold = float(case.get("threshold") or auto_link_threshold())
-    attempt = should_attempt_kr_auto_link(ticket) and bool(candidates)
+    attempt = _ticket_allows_kr_auto_link(ticket) and bool(candidates)
     applied = None
     if attempt:
         applied = apply_confident_kr_link(match, candidates=candidates, threshold=threshold)

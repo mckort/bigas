@@ -11,7 +11,6 @@ import requests
 from bigas.tickets.constants import (
     AI_TRIGGER_STATUSES,
     columns_for_board,
-    next_column,
     resolve_column_status,
     unknown_column_error,
 )
@@ -770,12 +769,17 @@ class TicketService:
         out = []
         from bigas.okr.kr_context import format_okr_context_block, resolve_kr_link_context
 
+        objectives_by_project: Dict[str, List[Dict[str, Any]]] = {}
         for key in keys:
-            ticket = self.lookup_ticket(key)
-            if ticket:
+            raw = self._store.get_ticket_by_key(key)
+            if raw:
+                ticket = ticket_to_api(raw)
                 review = normalize_review(ticket.get("review"))
-                raw = self._store.get_ticket_by_key(key) or {}
-                okr_ctx = resolve_kr_link_context(self._store, raw)
+                okr_ctx = resolve_kr_link_context(
+                    self._store,
+                    raw,
+                    objectives_by_project=objectives_by_project,
+                )
                 okr_text = format_okr_context_block(okr_ctx)
                 row = {
                     "key": ticket["key"],
