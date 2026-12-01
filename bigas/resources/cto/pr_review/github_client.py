@@ -705,6 +705,61 @@ class GitHubPRCommentClient:
             raise GitHubPRCommentError("GitHub PR fetch returned unexpected payload")
         return data
 
+    def list_open_pull_requests(
+        self,
+        owner: str,
+        repo: str,
+        *,
+        base: str | None = None,
+        per_page: int = 100,
+        max_pages: int = 5,
+    ) -> list[dict[str, Any]]:
+        """List open PRs, optionally filtered to those targeting ``base``."""
+        base_ref = (base or "").strip()
+        out: list[dict[str, Any]] = []
+        page = 1
+        while page <= max_pages:
+            params: dict[str, Any] = {
+                "state": "open",
+                "per_page": max(1, min(int(per_page), 100)),
+                "page": page,
+                "sort": "updated",
+                "direction": "desc",
+            }
+            if base_ref:
+                params["base"] = base_ref
+            url = f"https://api.github.com/repos/{owner}/{repo}/pulls"
+            resp = requests.get(
+                url, headers=self._headers, params=params, timeout=30
+            )
+            if resp.status_code == 401:
+                raise GitHubPRCommentError("GitHub token is invalid or expired.")
+            if resp.status_code == 403:
+                detail = _github_error_detail(resp)
+                raise GitHubPRCommentError(
+                    "GitHub returned 403 listing pull requests. "
+                    "Check token scopes and rate limits."
+                    + (f" GitHub: {detail}" if detail else "")
+                )
+            if resp.status_code >= 400:
+                detail = _github_error_detail(resp) or (resp.text or "").strip()[:300]
+                raise GitHubPRCommentError(
+                    f"GitHub PR list failed ({resp.status_code}): "
+                    f"{detail or 'unknown error'}"
+                )
+            batch = resp.json() if resp.text else []
+            if not isinstance(batch, list):
+                raise GitHubPRCommentError("GitHub PR list returned unexpected payload")
+            if not batch:
+                break
+            for item in batch:
+                if isinstance(item, dict):
+                    out.append(item)
+            if len(batch) < params["per_page"]:
+                break
+            page += 1
+        return out
+
     def mark_pull_request_ready_for_review(
         self,
         owner: str,

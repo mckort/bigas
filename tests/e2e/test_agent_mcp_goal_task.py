@@ -232,15 +232,15 @@ def test_invalid_agent_token_rejected(app):
     assert resp.status_code == 401
 
 
-def test_propose_agent_cannot_run_operate_tier_tool(app):
+def test_propose_agent_irreversible_deploy_held_for_approval(app):
+    """Irreversible tools (e.g. trigger_deployment) hold at every level, including Propose."""
     _seed_goal_linked_task()
     _, token = gw.connect_agent(AGENT_NAME, "propose")
     agent = ExternalMcpClient(app.test_client(), token)
     result = agent.call_tool("trigger_deployment", {"project_key": "BIG"})
-    assert result.get("isError") is True
-    text = result["content"][0]["text"]
-    assert "Operate" in text or "operate" in text.lower()
+    assert result.get("isError") is False
     structured = result.get("structuredContent") or {}
-    assert structured.get("code") == "level_too_low"
+    assert structured.get("status") == "pending_approval"
+    assert structured.get("approval_id")
 
     assert_no_credential_leaks(agent.trace, ignore_substrings=(token, OWNER_KEY))

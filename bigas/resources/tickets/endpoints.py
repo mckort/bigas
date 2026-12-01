@@ -211,6 +211,33 @@ def ticket_by_key(key: str):
     return jsonify({"ticket": ticket})
 
 
+@tickets_bp.route("/api/tickets/by-key/<key>/agent-runs", methods=["GET"])
+@require_chat_auth
+def ticket_agent_runs(key: str):
+    from bigas.gateway import receipts
+    from bigas.gateway import service as gw
+
+    user_id = g.chat_user["uid"]
+    service = TicketService()
+    ticket = service.lookup_ticket(key)
+    if not ticket:
+        return jsonify({"error": "Ticket not found"}), 404
+    from bigas.tickets.store import get_ticket_store
+
+    board = get_ticket_store().get_board(ticket.get("board_id") or "")
+    if board and board.get("user_id") != user_id:
+        return jsonify({"error": "Forbidden"}), 403
+    if not gw.gateway_enabled():
+        return jsonify({"runs": []})
+    issue_key = (ticket.get("key") or key).strip().upper()
+    try:
+        limit = int(request.args.get("limit") or 20)
+    except (TypeError, ValueError):
+        limit = 20
+    items, _ = receipts.list_receipts(card_id=issue_key, limit=limit)
+    return jsonify({"runs": items, "card_id": issue_key})
+
+
 @tickets_bp.route("/api/tickets/automation-worker", methods=["POST"])
 @require_chat_auth
 def ticket_automation_worker():

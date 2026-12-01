@@ -202,12 +202,19 @@ def first_access_key(env: Dict[str, str]) -> Optional[str]:
 PR_REVIEW_CALLER_TEMPLATE = """# Thin caller for product repos (VFA, WAYW, GPWW, FYDA, MYL, REM, FRI / frimaninvestments, AURA / auralearn, …).
 # Copy this file to `.github/workflows/pr-review.yml` in the product repo.
 # The implementation lives in mckort/bigas so every project follows the same
-# review → autofix → merge → Final approval flow.
+# review → autofix → merge → Final approval flow, including conflict heal when
+# a base branch advances (merge into it, or direct push).
 name: Bigas PR review
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, closed]
+  push:
+    branches:
+      - main
+      - master
+      - develop
+      - "staging-*"
 
 permissions:
   contents: write

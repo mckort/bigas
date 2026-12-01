@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import AgentRunsPanel from './AgentRunsPanel'
 import {
   approveGatewayRequest,
   connectGatewayAgent,
@@ -959,6 +960,8 @@ export default function OutsideAgents({ gateway, Section, Drawer, mobileTab, sho
           />
         )}
       </Drawer>
+
+      <AgentRunsPanel Section={Section} mobileTab={mobileTab} agents={agents} />
     </>
   )
 }

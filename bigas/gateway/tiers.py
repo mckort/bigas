@@ -7,10 +7,13 @@
 
 A tool that is not listed here and matches no read-only prefix is treated as
 ``act``, so a new tool is held for approval until someone classifies it.
+
+Separately, ``IRREVERSIBLE_TOOLS`` and ``FINANCIAL_TOOLS`` mark actions that always
+wait for the owner's approval when an outside agent calls them, at any access level.
 """
 from __future__ import annotations
 
-from typing import Dict
+from typing import Dict, FrozenSet
 
 LOOK = "look"
 PROPOSE = "propose"
@@ -42,6 +45,7 @@ TOOL_TIERS: Dict[str, str] = {
     "get_job_status": LOOK,
     "get_latest_report": LOOK,
     "get_stored_reports": LOOK,
+    "heal_base_conflicts": LOOK,
     "linkedin_ads_health_check": LOOK,
     "lookup_board_releases": LOOK,
     "lookup_ticket": LOOK,
@@ -97,6 +101,34 @@ TOOL_TIERS: Dict[str, str] = {
 }
 
 _LOOK_PREFIXES = ("fetch_", "get_", "lookup_", "search_", "list_", "analyze_", "summarize_")
+
+# Outside agents never run these directly; every gateway level gets a hold + approval.
+# create_github_pr stays Propose: a pull request is reviewable and counts as a proposal.
+IRREVERSIBLE_TOOLS: FrozenSet[str] = frozenset(
+    {
+        "autofix_pr",
+        "cherry_pick_hotfix",
+        "create_release_notes",
+        "fix_failed_deployment",
+        "trigger_deployment",
+    }
+)
+
+# Paid spend, billing, or budget changes. Add each new financial MCP tool here.
+FINANCIAL_TOOLS: FrozenSet[str] = frozenset()
+
+
+def is_irreversible(name: str) -> bool:
+    return (name or "").strip() in IRREVERSIBLE_TOOLS
+
+
+def is_financial(name: str) -> bool:
+    return (name or "").strip() in FINANCIAL_TOOLS
+
+
+def requires_safety_approval(name: str) -> bool:
+    """True when an outside agent must hold for owner approval regardless of level."""
+    return is_irreversible(name) or is_financial(name)
 
 
 def tool_tier(name: str) -> str:

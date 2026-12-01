@@ -30,15 +30,19 @@ Pick one level per agent. Start low; you can change the level later without a ne
 
 | Level | The agent can | Needs you for | Limits |
 |---|---|---|---|
-| **Look** | Read reports, analytics, tickets, deploy status | nothing | 300 calls/hour |
-| **Propose** | Look, plus create tickets, PRs, drafts, PR reviews | nothing (all reviewable or reversible) | + 20 proposals/day (default; editable per agent) |
-| **Operate** | Propose, plus ask to deploy, release, cherry-pick | each of those, one by one | + 10 approval requests/day (defaults; editable per agent) |
+| **Look** | Read reports, analytics, tickets, deploy status | nothing | 300 calls/hour and 10 approval requests/day |
+| **Propose** | Look, plus create tickets, PRs, drafts, PR reviews | nothing (all reviewable or reversible) | + 20 proposals/day (defaults; editable per agent) |
+| **Operate** | Propose, plus ask to deploy, release, cherry-pick | each of those, one by one | same defaults; editable per agent |
 
 Every tool has a tier: **Look**, **Propose**, **Act** or **Never** (`bigas/gateway/tiers.py`). A new tool that is not classified counts as **Act**, so it waits for you until someone gives it a tier. **Never** tools (cleanup jobs, OAuth code exchange, webhooks) are off for every outside agent.
 
+Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). An outside agent at **any** level — Look, Propose or Operate — always waits for your approval on those tools; Operate cannot bypass them. Each of those requests counts toward **10 approval requests per day** at every level, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag. Owner credentials still run everything directly.
+
+Opening a pull request (`create_github_pr`) is not in that set. It stays a Propose action: Propose agents open it directly, and it counts toward proposals per day. `tools/list` follows the level, so a safety-tagged tool from a higher tier stays hidden unless that agent's `allow_tools` names it.
+
 ## Approvals
 
-When an Operate agent calls an Act tool, Bigas stores the call exactly as sent and answers the agent at once with an `approval_id`. You see the request at the top of **Needs you**, with the agent's reason (agents can add an `_intent` argument), what it will send, and **Approve and run** or **Deny**. Discord gets a short message if `DISCORD_WEBHOOK_URL_GATEWAY` (or the Chief of Staff or Product webhook) is set.
+When an outside agent calls a tool that needs you — an Act tool at Operate level, or any irreversible or financial tool at any level — Bigas stores the call exactly as sent and answers the agent at once with an `approval_id`. You see the request at the top of **Needs you**, with the agent's reason (agents can add an `_intent` argument), what it will send, and **Approve and run** or **Deny**. Discord gets a short message if `DISCORD_WEBHOOK_URL_GATEWAY` (or the Chief of Staff or Product webhook) is set.
 
 - Approve runs the stored call, not a new one. If it was changed after it was made, Bigas refuses to run it.
 - Pause, level and limits are checked again when you approve.
@@ -47,7 +51,7 @@ When an Operate agent calls an Act tool, Bigas stores the call exactly as sent a
 
 ## What the agent sees
 
-- `tools/list` shows only the tools its level allows, plus three gateway tools: `gateway_whoami`, `get_approval_status`, `list_my_approvals`.
+- `tools/list` shows only the tools its level allows, plus three gateway tools: `gateway_whoami`, `get_approval_status`, `list_my_approvals`. A safety-tagged tool from a higher tier is included only when `allow_tools` names it.
 - A refused call says why in one sentence (for example: "create_ticket is a Propose tool and grok-growth has Look access. The owner can raise it to Propose in the cockpit.").
 - Agent tokens work only on `POST /mcp`, in the `Authorization` header. They are refused on `/mcp/tools/*`, the cockpit API and in the URL.
 
@@ -82,6 +86,7 @@ Every outside-agent MCP tool call and policy outcome is written to that agent's 
 ```bash
 gcloud firestore fields ttls update expire_at --collection-group=gateway_audit --enable-ttl
 gcloud firestore fields ttls update expire_at --collection-group=gateway_counters --enable-ttl
+gcloud firestore fields ttls update expire_at --collection-group=gateway_agent_runs --enable-ttl
 ```
 
 ## Monthly budgets (optional)
@@ -109,6 +114,29 @@ python -m bigas.gateway budget grok-growth --resume
 
 `fetch_ai_usage` includes a `gateway_agents` block when the gateway is on (for the CFO view).
 
+## Run receipts
+
+Each outside-agent execution becomes a **run receipt** you can review in the cockpit (**Agent runs**) and on the card.
+
+| Field | Meaning |
+|---|---|
+| Agent | Who ran (name and access level) |
+| Card | Issue key when the run is tied to board work |
+| Tools | Count and breakdown of MCP tools called on the run |
+| Approvals | Requested, granted, and denied operate-tier holds |
+| Cost | Sum of spend recorded on gateway calls for the run; **unknown** when nothing was reported |
+| Outcome | For example `PR opened`, `PR reviewed`, `card moved`, `deploy done`, `failed`, `timed out` |
+
+**When a run starts and ends**
+
+- **Card work:** from `update_ticket` into an in-progress column until an allowed move off that column succeeds, a PR is opened or reviewed, or work fails. A move that is waiting on approval does not close the run.
+- **Ad-hoc MCP session:** one run per agent until 15 minutes idle, then it closes as `timed out`.
+- **Scheduled `run_up_next`:** one isolated run per execution.
+
+Raw tool audit rows still expire after **30 days**. Compact receipts live in `gateway_agent_runs` for **one year** (Firestore TTL on `expire_at` when deployed). Run lists order by `started_at` descending. Deploy the `gateway_agent_runs` composite indexes in `firestore.indexes.json` (each of `agent_id`, `card_id`, `status`, and `outcome`, plus the combined cockpit filters, with `started_at` descending) or those filtered lists fail once the collection is large enough to need the index.
+
+API: `GET /api/agent-runs` (filters: `agent`, `card_id`, `outcome`), `GET /api/agent-runs/<run_id>`, `GET /api/tickets/by-key/<key>/agent-runs`.
+
 ## Verify an external agent (automated E2E)
 
 The repo includes a deterministic harness that pretends to be an outside MCP client (not Bigas's own chat agents). It turns the gateway on in-process, mints a **Propose** agent token, seeds a goal-linked board task (`parent_kr_id`), and walks this tool sequence over `POST /mcp`:
@@ -125,7 +153,6 @@ pytest tests/e2e/test_agent_mcp_goal_task.py -v
 ```
 
 Goal-linked work uses the normal board MCP tools; there is no separate OKR tool namespace.
-
 ## Not in this version
 
 Per-argument rules (for example "only this repo"), approve-for-24-hours grants, and proxying other MCP servers (Accounted, GitHub) through the same levels. Advanced: an agent's tool list can be narrowed with `allow_tools` / `deny_tools` through `PATCH /api/gateway/agents/<id>`.

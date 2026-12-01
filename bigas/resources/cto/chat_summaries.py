@@ -93,6 +93,39 @@ def summarize_review_result(payload: dict) -> str:
     return f"Review finished, but no GitHub comment URL was returned.{ticket_bit}".rstrip()
 
 
+def summarize_heal_base_conflicts_result(payload: dict) -> str:
+    error = payload.get("error")
+    if isinstance(error, str) and error.strip():
+        return f"Could not scan for merge conflicts: {error.strip().rstrip('.')}."
+
+    repo = str(payload.get("repo") or "").strip()
+    base = str(payload.get("base_branch") or "").strip()
+    count = payload.get("conflicted_count")
+    try:
+        n = int(count) if count is not None else len(payload.get("conflicted") or [])
+    except (TypeError, ValueError):
+        n = 0
+    where = f" on {repo}" if repo else ""
+    base_bit = f" targeting `{base}`" if base else ""
+    if n <= 0:
+        return f"No conflicted open PRs{where}{base_bit}."
+    urls = []
+    for row in payload.get("conflicted") or []:
+        if not isinstance(row, dict):
+            continue
+        link = _first_link(row.get("pr_url"))
+        if link:
+            urls.append(link)
+        elif row.get("pr_number") is not None and repo:
+            urls.append(f"https://github.com/{repo}/pull/{row.get('pr_number')}")
+    if urls:
+        return (
+            f"Found {n} conflicted open PR(s){where}{base_bit}. "
+            + " ".join(urls[:8])
+        )
+    return f"Found {n} conflicted open PR(s){where}{base_bit}."
+
+
 def summarize_pr_merged_result(payload: dict) -> str:
     error = payload.get("error")
     if isinstance(error, str) and error.strip():

@@ -35,6 +35,12 @@ PR opened/push
           → if that same CI failure is already at the iteration cap: loop protection, no further round
           → else if under 5 rounds: next autofix round with updated review
           → else: Discord + Jira comment — loop protection, manual handling
+
+Base branch advances (another PR merges into it, or a direct push to main /
+master / develop / staging-*):
+  → heal_base_conflicts lists open PRs targeting that base with merge conflicts
+  → for each conflicted PR: same autofix_pr → autofix_followup → auto-merge loop
+    (works for every product repo that calls the shared pr-review workflow)
 ```
 
 Optional auto-merge is off by default (`BIGAS_CTO_AUTO_MERGE=false`). When enabled, the **Actions loop** (`auto_merge: true` on `review_and_comment_pr`) tries an immediate squash-merge once the review is fully clean, or leftover Minor remains after two nits-only autofix rounds or the five-round cap. Chat/MCP review calls omit that flag and never merge. If the PR is still a draft, it is marked ready for review first. If required checks block the merge, Bigas enables GitHub native auto-merge instead. The linked ticket moves to Final approval only after the PR is merged (including a later GitHub auto-merge or a human merge).
@@ -65,7 +71,7 @@ In the product repo (Actions variables/secrets):
 | `BIGAS_API_KEY` | secret | Bigas access key |
 | `BIGAS_AUTO_FIX` | variable | `true` to enable autofix step |
 
-Copy the latest [caller](./pr-review.caller.yml) so the product repo tracks [pr-review.yml](../.github/workflows/pr-review.yml) (review, autofix, `notify_merged`).
+Copy the latest [caller](./pr-review.caller.yml) so the product repo tracks [pr-review.yml](../.github/workflows/pr-review.yml) (review, autofix, `notify_merged`, conflict heal on base push/merge).
 
 ## API
 

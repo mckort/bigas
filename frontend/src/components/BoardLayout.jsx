@@ -54,6 +54,7 @@ import { ticketFixVersion, ticketMatchesReleaseFilter } from '../lib/releases'
 import { linkify } from '../lib/linkify'
 import { SettingsButton } from './AgentSettings'
 import ThemeToggle from './ThemeToggle'
+import TicketAgentRuns from './TicketAgentRuns'
 import { featureEnabled } from '../lib/features'
 
 const SYSTEM_COMMENT_MARKER = '[bigas-jira-ai]'
@@ -1295,6 +1296,12 @@ function TicketModal({ ticket, columns, board, initialStatus, initialParentKey, 
             refreshToken={attachmentRefreshToken}
           />
           {!isNew && <TicketComments ticketId={ticket.ticket_id} />}
+          {!isNew && ticket?.key && (
+            <div className="border border-border rounded-xl p-3 bg-surface/40 space-y-2">
+              <h4 className="text-[11px] uppercase tracking-wider text-muted font-semibold">Agent runs</h4>
+              <TicketAgentRuns issueKey={ticket.key} />
+            </div>
+          )}
           {saveError && <p className="text-xs text-red-600">{saveError}</p>}
         </div>
         <div className="p-4 modal-footer-safe border-t border-border flex flex-col sm:flex-row gap-2">
