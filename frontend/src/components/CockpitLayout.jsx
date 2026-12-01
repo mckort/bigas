@@ -1091,26 +1091,21 @@ function CompanyBreakdown({ company }) {
 
 function AgentStatusBreakdown({ week, money }) {
   const rows = mergeAgentStatus(week, money)
-  const moneyReady = Boolean(money?.ai?.configured || money?.ai?.error)
   return (
     <div>
-      <p className="text-sm text-muted mb-3">
-        Averages over the last 7 days by agent type. Implement time uses board cycle stamps; cost is list
-        price. Monthly budgets land with BIG-233.
+      <p className="text-[11px] text-muted mb-2">
+        7-day averages by type. Implement time from cycle stamps; cost is list price.
       </p>
-      {!moneyReady && !money && (
-        <p className="text-xs text-muted mb-3">Loading AI spend… time averages still show when available.</p>
-      )}
-      {money?.ai?.error && <p className="text-sm text-red-600 mb-3">{money.ai.error}</p>}
+      {money?.ai?.error && <p className="text-xs text-red-600 mb-2">{money.ai.error}</p>}
       <div className="overflow-x-auto">
-        <table className="w-full text-sm">
+        <table className="w-full text-xs">
           <thead>
-            <tr className="text-left text-[11px] uppercase tracking-wider text-muted">
-              <th className="py-1.5 pr-3 font-semibold">Agent</th>
-              <th className="py-1.5 pr-3 font-semibold">Avg time</th>
-              <th className="py-1.5 pr-3 font-semibold">Cost</th>
-              <th className="py-1.5 pr-3 font-semibold">$/call</th>
-              <th className="py-1.5 font-semibold">Budget</th>
+            <tr className="text-left text-[10px] uppercase tracking-wider text-muted">
+              <th className="py-1 pr-2 font-semibold">Agent</th>
+              <th className="py-1 pr-2 font-semibold">Avg time</th>
+              <th className="py-1 pr-2 font-semibold">Cost</th>
+              <th className="py-1 pr-2 font-semibold">$/call</th>
+              <th className="py-1 font-semibold">Budget</th>
             </tr>
           </thead>
           <tbody>
@@ -1118,19 +1113,19 @@ function AgentStatusBreakdown({ week, money }) {
               const time = agentTimeLabel(row)
               return (
                 <tr key={row.id} className="border-t border-border">
-                  <td className="py-2 pr-3 font-medium">{row.label}</td>
-                  <td className="py-2 pr-3 text-muted">
+                  <td className="py-1 pr-2 font-medium">{row.label}</td>
+                  <td className="py-1 pr-2 text-muted">
                     {row.id === 'implement'
                       ? time || (week?.cycle_sample_count == null && week?.shipped == null ? '…' : '—')
                       : '—'}
                   </td>
-                  <td className="py-2 pr-3 tabular-nums">
+                  <td className="py-1 pr-2 tabular-nums">
                     {row.cost_usd == null ? '—' : formatAmount(row.cost_usd, 'USD')}
                   </td>
-                  <td className="py-2 pr-3 tabular-nums text-muted">
+                  <td className="py-1 pr-2 tabular-nums text-muted">
                     {row.cost_per_call == null ? '—' : formatAmount(row.cost_per_call, 'USD')}
                   </td>
-                  <td className="py-2 tabular-nums text-muted" title="Per-agent budgets (BIG-233)">
+                  <td className="py-1 tabular-nums text-muted" title="Per-agent monthly budget">
                     {row.budget_usd == null ? '—' : formatAmount(row.budget_usd, 'USD')}
                   </td>
                 </tr>
@@ -2679,21 +2674,6 @@ export default function CockpitLayout({ user, onSwitchView, onOpenSettings, onOp
               moneyError={moneyError}
               onOpen={(kind, company) => setDrawer({ type: 'breakdown', kind, company })}
             />
-            {(data?.week || money?.ai) && (
-              <div className="mt-3 rounded-xl border border-border bg-surface/40 px-3 py-3">
-                <div className="flex items-center gap-2 mb-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Agent status</h3>
-                  <button
-                    type="button"
-                    onClick={() => setDrawer({ type: 'breakdown', kind: 'agents' })}
-                    className="btn-ghost text-[11px] px-2 py-0.5 min-h-[28px] ml-auto"
-                  >
-                    Open
-                  </button>
-                </div>
-                <AgentStatusBreakdown week={data?.week} money={money} />
-              </div>
-            )}
           </Section>
 
           <Section id="working" title="AI working" count={counts.working} mobileTab={tab}>
