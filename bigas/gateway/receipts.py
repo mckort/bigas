@@ -129,7 +129,7 @@ def _close_idle_adhoc() -> None:
             continue
         last = float(row.get("last_activity_at") or row.get("started_at") or 0)
         if now - last >= IDLE_SECONDS:
-            _finalize(row, STATUS_TIMED_OUT, "timed out", outcome="")
+            _finalize(row, STATUS_TIMED_OUT, "timed out", outcome="timed out")
 
 
 def _ensure_run(agent: Dict[str, Any], card_id: str = "", *, force_new: bool = False) -> Dict[str, Any]:
@@ -187,19 +187,26 @@ def _tools_used_list(receipt: Dict[str, Any]) -> List[Dict[str, Any]]:
     return [{"tool": name, "count": count} for name, count in sorted(tools.items())]
 
 
-def _maybe_close_from_ticket_status(receipt: Dict[str, Any], arguments: Dict[str, Any], status_code: int) -> None:
-    if status_code >= 400:
+def _maybe_close_from_ticket_status(
+    receipt: Dict[str, Any],
+    arguments: Dict[str, Any],
+    status_code: Optional[int],
+    *,
+    decision: str,
+) -> None:
+    """Close the run only when an allowed ticket move returned a 2xx or 3xx."""
+    if decision != "allowed" or status_code is None or not (200 <= status_code < 400):
         return
     status = str((arguments or {}).get("status") or "").strip()
     if not status:
         return
     card = extract_card_id(arguments) or receipt.get("card_id") or ""
-    if status and card and is_in_progress_status(status):
+    if card and is_in_progress_status(status):
         if not receipt.get("card_id"):
             receipt["card_id"] = card
             receipt["ad_hoc"] = False
         return
-    if status and card and not is_in_progress_status(status):
+    if card and not is_in_progress_status(status):
         if status in {
             "Final Review",
             "Final approval (manual)",
@@ -224,7 +231,8 @@ def _maybe_close_from_pr(receipt: Dict[str, Any], tool: str, status_code: int, b
         if branch:
             artifacts["branch"] = branch
     receipt["artifacts"] = artifacts
-    _finalize(receipt, STATUS_COMPLETED, outcome="PR opened")
+    outcome = "PR reviewed" if tool == "review_and_comment_pr" else "PR opened"
+    _finalize(receipt, STATUS_COMPLETED, outcome=outcome)
 
 
 def _maybe_close_deploy(receipt: Dict[str, Any], tool: str, status_code: int, body: Any) -> None:
@@ -279,24 +287,28 @@ def on_tool(
                 approvals["requested"] = int(approvals.get("requested") or 0) + 1
                 receipt["approvals"] = approvals
             elif decision in {"denied", "denied_by_owner"}:
-                approvals = dict(receipt.get("approvals") or {})
                 if decision == "denied_by_owner" or code == "denied_by_owner":
+                    approvals = dict(receipt.get("approvals") or {})
                     approvals["denied"] = int(approvals.get("denied") or 0) + 1
+                    receipt["approvals"] = approvals
                 _bump_tool(receipt, tool)
-                _save_receipt(receipt)
                 if decision == "denied_by_owner":
                     _finalize(receipt, STATUS_FAILED, "approval denied", outcome="aborted")
+                elif code == "budget_exhausted":
+                    _finalize(receipt, STATUS_FAILED, "budget exhausted", outcome="failed")
+                else:
+                    _save_receipt(receipt)
                 return
             elif decision == "allowed" and approval_id:
                 approvals = dict(receipt.get("approvals") or {})
                 approvals["granted"] = int(approvals.get("granted") or 0) + 1
                 receipt["approvals"] = approvals
 
-            if decision in {"allowed", "denied"} and tool not in ("gateway",):
+            if decision == "allowed" and tool not in ("gateway",):
                 _bump_tool(receipt, tool)
 
             if tool in CARD_MOVE_TOOLS:
-                _maybe_close_from_ticket_status(receipt, args, status_code or 0)
+                _maybe_close_from_ticket_status(receipt, args, status_code, decision=decision)
 
             if decision == "allowed" and status_code is not None:
                 _maybe_close_from_pr(receipt, tool, status_code, response_body)
@@ -310,9 +322,6 @@ def on_tool(
                         outcome="completed" if ok else "failed",
                     )
 
-            if decision == "denied" and code == "budget_exhausted":
-                _finalize(receipt, STATUS_FAILED, "budget exhausted", outcome="failed")
-
             _save_receipt(receipt)
     except Exception:
         logger.exception("Run receipt update failed for agent %s tool %s", agent.get("id"), tool)
@@ -322,13 +331,23 @@ def on_approval_denied(agent: Dict[str, Any], tool: str) -> None:
     on_tool(agent, tool, decision="denied_by_owner", code="denied_by_owner")
 
 
-def on_approval_granted(agent: Dict[str, Any], tool: str, *, status_code: int, response_body: Any) -> None:
+def on_approval_granted(
+    agent: Dict[str, Any],
+    tool: str,
+    *,
+    status_code: int,
+    response_body: Any,
+    approval_id: str = "",
+    arguments: Optional[Dict[str, Any]] = None,
+) -> None:
     on_tool(
         agent,
         tool,
         decision="allowed",
         status_code=status_code,
         response_body=response_body,
+        approval_id=approval_id,
+        arguments=arguments,
     )
 
 

@@ -659,6 +659,8 @@ def approve_approval(
             approval["tool"],
             status_code=int(approval.get("result_status") or 500),
             response_body=result_body,
+            approval_id=approval.get("id") or approval_id,
+            arguments=approval.get("arguments") if isinstance(approval.get("arguments"), dict) else None,
         )
     except Exception:
         logger.exception("Run receipt approved hook failed")

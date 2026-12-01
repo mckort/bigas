@@ -388,6 +388,7 @@ class FirestoreGatewayStore:
             query = query.where("outcome", "==", outcome)
         if status:
             query = query.where("status", "==", status)
+        query = query.order_by("started_at", direction=self._firestore.Query.DESCENDING)
         items = [d.to_dict() for d in query.limit(500).stream()]
         for row in items:
             row.pop("expire_at", None)

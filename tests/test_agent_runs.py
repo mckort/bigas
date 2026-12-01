@@ -1,8 +1,11 @@
 """Agent run receipts: aggregation, API, and MCP lifecycle."""
 from __future__ import annotations
 
+import json
 import os
 import time
+from pathlib import Path
+from unittest import mock
 
 import pytest
 from flask import Flask, jsonify, request
@@ -124,6 +127,9 @@ def test_ad_hoc_idle_timeout(monkeypatch):
     receipts._close_idle_adhoc()
     stored = receipts.get_receipt(rec["id"])
     assert stored["status"] == receipts.STATUS_TIMED_OUT
+    assert stored["outcome"] == "timed out"
+    items, _ = receipts.list_receipts(outcome="timed out")
+    assert [row["id"] for row in items] == [rec["id"]]
 
 
 def test_list_receipts_outcome_filter():
@@ -139,3 +145,154 @@ def test_list_receipts_outcome_filter():
     items, _ = receipts.list_receipts(outcome="PR opened")
     assert len(items) == 1
     assert items[0]["card_id"] == "BIG-1"
+
+
+def test_held_ticket_move_stays_open_until_the_owner_decides():
+    agent, _ = gw.connect_agent("grok", "operate")
+    receipts.on_tool(
+        agent,
+        "update_ticket",
+        decision="held",
+        arguments={"issue_key": "BIG-236", "status": "Done"},
+        approval_id="apr_hold",
+    )
+    held, _ = receipts.list_receipts(card_id="BIG-236")
+    assert len(held) == 1
+    assert held[0]["status"] == receipts.STATUS_IN_PROGRESS
+    assert held[0]["outcome"] == ""
+    assert held[0]["approvals"]["requested"] == 1
+
+    approval = gw.create_approval(
+        agent,
+        {"name": "update_ticket", "path": "/mcp/tools/update_ticket", "method": "POST"},
+        {"issue_key": "BIG-236", "status": "Done"},
+    )
+    gw.deny_approval(approval["id"], by="owner", note="no")
+    denied, _ = receipts.list_receipts(card_id="BIG-236")
+    assert denied[0]["status"] == receipts.STATUS_FAILED
+    assert denied[0]["outcome"] == "aborted"
+    assert denied[0]["approvals"]["denied"] == 1
+    assert denied[0]["failure_reason"] == "approval denied"
+
+
+def test_approved_ticket_move_counts_the_grant_and_closes():
+    agent, _ = gw.connect_agent("grok", "operate")
+    receipts.on_tool(
+        agent,
+        "update_ticket",
+        decision="held",
+        arguments={"issue_key": "BIG-10", "status": "Final Review"},
+        approval_id="apr_hold",
+    )
+    approval = gw.create_approval(
+        agent,
+        {"name": "update_ticket", "path": "/mcp/tools/update_ticket", "method": "POST"},
+        {"issue_key": "BIG-10", "status": "Final Review"},
+    )
+
+    def dispatch(path, method, args):
+        assert args["issue_key"] == "BIG-10"
+        return 200, {"ok": True}, '{"ok": true, "issue_key": "BIG-10"}'
+
+    done = gw.approve_approval(approval["id"], by="owner", dispatch=dispatch)
+    assert done["status"] == "succeeded"
+    items, _ = receipts.list_receipts(card_id="BIG-10")
+    assert len(items) == 1
+    assert items[0]["status"] == receipts.STATUS_COMPLETED
+    assert items[0]["outcome"] == "card moved"
+    assert items[0]["approvals"]["requested"] == 1
+    assert items[0]["approvals"]["granted"] == 1
+
+
+def test_ticket_move_ignores_missing_or_failed_status():
+    agent, _ = gw.connect_agent("mover", "operate")
+    args = {"issue_key": "BIG-12", "status": "Done"}
+    receipts.on_tool(agent, "update_ticket", decision="allowed", arguments=args)
+    receipts.on_tool(agent, "update_ticket", decision="allowed", arguments=args, status_code=0)
+    receipts.on_tool(agent, "update_ticket", decision="allowed", arguments=args, status_code=500)
+    open_run = receipts.list_receipts(card_id="BIG-12")[0][0]
+    assert open_run["status"] == receipts.STATUS_IN_PROGRESS
+    assert open_run["outcome"] == ""
+
+    receipts.on_tool(agent, "update_ticket", decision="allowed", arguments=args, status_code=200)
+    closed = receipts.list_receipts(card_id="BIG-12")[0][0]
+    assert closed["status"] == receipts.STATUS_COMPLETED
+    assert closed["outcome"] == "card moved"
+
+
+def test_budget_exhausted_fails_the_run():
+    agent, _ = gw.connect_agent("spender", "look")
+    receipts.on_tool(agent, "get_latest_report", decision="denied", code="budget_exhausted")
+    items, _ = receipts.list_receipts(agent_id="spender")
+    assert len(items) == 1
+    assert items[0]["status"] == receipts.STATUS_FAILED
+    assert items[0]["outcome"] == "failed"
+    assert items[0]["failure_reason"] == "budget exhausted"
+
+
+def test_review_comment_outcome_is_pr_reviewed():
+    agent, _ = gw.connect_agent("reviewer", "propose")
+    receipts.on_tool(
+        agent,
+        "review_and_comment_pr",
+        decision="allowed",
+        arguments={"issue_key": "BIG-8"},
+        status_code=200,
+        response_body={"html_url": "https://example/pr/8"},
+    )
+    run = receipts.list_receipts(card_id="BIG-8")[0][0]
+    assert run["outcome"] == "PR reviewed"
+    assert run["artifacts"]["pr_url"] == "https://example/pr/8"
+
+
+def test_firestore_list_receipts_orders_by_started_at_before_limit():
+    from bigas.gateway.store import FirestoreGatewayStore
+
+    store = object.__new__(FirestoreGatewayStore)
+    query = mock.Mock()
+    query.where.return_value = query
+    query.order_by.return_value = query
+    query.limit.return_value = query
+    older = mock.Mock()
+    older.to_dict.return_value = {"id": "run_old", "started_at": 1.0, "expire_at": "x"}
+    newer = mock.Mock()
+    newer.to_dict.return_value = {"id": "run_new", "started_at": 9.0, "expire_at": "y"}
+    query.stream.return_value = [older, newer]
+    store._receipts = mock.Mock()
+    store._receipts.where.return_value = query
+    store._firestore = mock.Mock()
+    store._firestore.Query.DESCENDING = "DESCENDING"
+
+    rows = store.list_receipts(outcome="failed", limit=10)
+
+    store._receipts.where.assert_called_once_with("outcome", "==", "failed")
+    query.order_by.assert_called_once_with("started_at", direction="DESCENDING")
+    query.limit.assert_called_once_with(500)
+    names = [call[0] for call in query.mock_calls]
+    assert names.index("order_by") < names.index("limit")
+    assert [row["id"] for row in rows] == ["run_new", "run_old"]
+    assert "expire_at" not in rows[0]
+
+
+def test_gateway_run_indexes_cover_outcome_and_combined_filters():
+    data = json.loads((Path(__file__).resolve().parents[1] / "firestore.indexes.json").read_text())
+    groups = [
+        tuple((field["fieldPath"], field["order"]) for field in idx["fields"])
+        for idx in data["indexes"]
+        if idx.get("collectionGroup") == "gateway_agent_runs"
+    ]
+    needed = [
+        (("outcome", "ASCENDING"), ("started_at", "DESCENDING")),
+        (("agent_id", "ASCENDING"), ("status", "ASCENDING"), ("started_at", "DESCENDING")),
+        (("agent_id", "ASCENDING"), ("card_id", "ASCENDING"), ("started_at", "DESCENDING")),
+        (("agent_id", "ASCENDING"), ("outcome", "ASCENDING"), ("started_at", "DESCENDING")),
+        (("card_id", "ASCENDING"), ("outcome", "ASCENDING"), ("started_at", "DESCENDING")),
+        (
+            ("agent_id", "ASCENDING"),
+            ("card_id", "ASCENDING"),
+            ("outcome", "ASCENDING"),
+            ("started_at", "DESCENDING"),
+        ),
+    ]
+    for fields in needed:
+        assert fields in groups
