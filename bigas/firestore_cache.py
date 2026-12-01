@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import logging
 import threading
-from typing import Any, Callable, Dict, Optional, TypeVar
+from typing import Callable, Dict, TypeVar
 
 from cachetools import TTLCache
 
@@ -34,6 +34,7 @@ TTL_TICKET_BOARDS_LIST = 60
 _caches: Dict[str, TTLCache] = {}
 _cache_locks: Dict[str, threading.RLock] = {}
 _registry_lock = threading.Lock()
+_MISSING = object()
 
 
 def _cache_for(namespace: str, *, maxsize: int, ttl: float) -> TTLCache:
@@ -42,6 +43,10 @@ def _cache_for(namespace: str, *, maxsize: int, ttl: float) -> TTLCache:
         if cache is None or cache.ttl != ttl or cache.maxsize != maxsize:
             cache = TTLCache(maxsize=maxsize, ttl=ttl)
             _caches[namespace] = cache
+        # One lock per namespace for the process lifetime. Replacing it when
+        # the cache is reset would let holders of the old lock race writers
+        # that fetch the new one.
+        if namespace not in _cache_locks:
             _cache_locks[namespace] = threading.RLock()
         return cache
 
@@ -66,8 +71,11 @@ def cached_firestore_read(
     cache = _cache_for(namespace, maxsize=maxsize, ttl=ttl)
     lock = _lock_for(namespace)
     with lock:
-        if key in cache:
-            value = cache[key]
+        # ``in`` and ``__getitem__`` are not atomic against the TTL clock:
+        # an entry can expire between them and ``TTLCache.__getitem__``
+        # raises KeyError. ``get`` swallows that miss.
+        value = cache.get(key, _MISSING)
+        if value is not _MISSING:
             logger.debug(
                 "firestore_cache hit namespace=%s key=%s cfo-saving-id=%s",
                 namespace,
@@ -107,15 +115,9 @@ def invalidate_firestore_prefix(namespace: str, prefix: str) -> None:
     with lock:
         for key in list(cache):
             if str(key).startswith(prefix):
-                del cache[key]
-
-
-def invalidate_firestore_namespace(namespace: str) -> None:
-    if namespace not in _caches:
-        return
-    lock = _lock_for(namespace)
-    with lock:
-        _caches[namespace].clear()
+                # pop tolerates a key that expired or was evicted while
+                # iterating; ``del`` would raise KeyError and fail the write.
+                cache.pop(key, None)
 
 
 def reset_firestore_caches_for_tests() -> None:
