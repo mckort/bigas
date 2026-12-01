@@ -68,6 +68,10 @@ function isTodoColumn(col) {
   return String(col || '').trim().toLowerCase() === 'to do'
 }
 
+function isFinalApprovalStatus(status) {
+  return String(status || '').trim() === 'Final approval (manual)'
+}
+
 function ColumnHeading({ col, visibleCount, hiddenDoneCount, showOlderDone, searchActive, onToggleOlder }) {
   const showOlderToggle = isDoneStatus(col) && !searchActive && (hiddenDoneCount > 0 || showOlderDone)
   return (
@@ -515,7 +519,7 @@ function TicketCard({
         >
           Discuss
         </button>
-        {showUpNext && (
+        {showUpNext && !isDoneStatus(ticket.status) && !isFinalApprovalStatus(ticket.status) && (
           <label
             className="inline-flex items-center gap-1.5 text-xs text-muted select-none cursor-pointer min-h-[32px]"
             onClick={(e) => e.stopPropagation()}
