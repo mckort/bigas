@@ -142,6 +142,142 @@ function TokenAndSetup({ token, instructions }) {
   )
 }
 
+function PolicyModePicker({ value, options, onChange, ariaLabel }) {
+  return (
+    <select
+      className="input-field min-h-[36px] py-1 text-xs w-full max-w-[7.5rem]"
+      value={value}
+      aria-label={ariaLabel}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      {options.map((opt) => (
+        <option key={opt.value} value={opt.value}>
+          {opt.label}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+const PROJECT_MODE_OPTS = [
+  { value: 'off', label: 'Off' },
+  { value: 'look', label: 'Look' },
+  { value: 'propose', label: 'Propose' },
+  { value: 'operate', label: 'Operate' },
+]
+
+const SERVICE_MODE_OPTS = [
+  { value: 'off', label: 'Off' },
+  { value: 'read', label: 'Read' },
+  { value: 'write', label: 'Write' },
+]
+
+function AgentPolicyEditor({ catalog, projects, services, level, busy, onSave }) {
+  const keys = catalog?.projects || []
+  const serviceRows = catalog?.services || []
+  const [draftProjects, setDraftProjects] = useState(() => ({ ...(projects || {}) }))
+  const [draftServices, setDraftServices] = useState(() => ({ ...(services || {}) }))
+  const [showServices, setShowServices] = useState(false)
+  const [dirty, setDirty] = useState(false)
+
+  useEffect(() => {
+    setDraftProjects({ ...(projects || {}) })
+    setDraftServices({ ...(services || {}) })
+    setDirty(false)
+  }, [projects, services])
+
+  const setProject = (key, mode) => {
+    setDraftProjects((prev) => {
+      const next = { ...prev }
+      if (mode === 'off') delete next[key]
+      else next[key] = mode
+      return next
+    })
+    setDirty(true)
+  }
+
+  const setService = (id, mode) => {
+    setDraftServices((prev) => ({ ...prev, [id]: mode }))
+    setDirty(true)
+  }
+
+  const applyPreset = useCallback(() => {
+    onSave({ apply_level_preset: true, level })
+    setDirty(false)
+  }, [onSave, level])
+
+  const save = useCallback(
+    () => onSave({ projects: draftProjects, services: draftServices, confirm_projects: true }),
+    [onSave, draftProjects, draftServices],
+  )
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <div className="flex flex-wrap items-center gap-2 mb-2">
+          <h4 className="text-sm font-medium">Projects this agent may touch</h4>
+          <button type="button" className="btn-ghost text-xs min-h-[32px]" disabled={busy} onClick={applyPreset}>
+            Apply {level} preset to services
+          </button>
+        </div>
+        <p className="text-xs text-muted mb-2">Leave a project on Off to block tickets, GitHub, deploys, and GA for that key.</p>
+        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
+          {keys.map((key) => (
+            <li key={key} className="flex items-center justify-between gap-2 text-sm border border-border rounded-lg px-2 py-1.5">
+              <code className="text-xs">{key}</code>
+              <PolicyModePicker
+                ariaLabel={`Project ${key}`}
+                value={draftProjects[key] || 'off'}
+                options={PROJECT_MODE_OPTS}
+                onChange={(mode) => setProject(key, mode)}
+              />
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div>
+        <button
+          type="button"
+          className="text-sm font-medium flex items-center gap-1"
+          onClick={() => setShowServices((v) => !v)}
+          aria-expanded={showServices}
+        >
+          {showServices ? '▾' : '▸'} Services
+        </button>
+        {showServices && (
+          <ul className="mt-2 space-y-2 max-h-72 overflow-y-auto">
+            {serviceRows.map((row) => (
+              <li key={row.id} className="border border-border rounded-lg px-2.5 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">{row.label}</p>
+                    {row.notes ? <p className="text-[11px] text-muted">{row.notes}</p> : null}
+                  </div>
+                  <PolicyModePicker
+                    ariaLabel={row.label}
+                    value={draftServices[row.id] || 'off'}
+                    options={
+                      row.write_available
+                        ? SERVICE_MODE_OPTS
+                        : SERVICE_MODE_OPTS.filter((o) => o.value !== 'write')
+                    }
+                    onChange={(mode) => setService(row.id, mode === 'write' && !row.write_available ? 'read' : mode)}
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {dirty ? (
+        <button type="button" className="btn-secondary text-sm min-h-[44px] w-full sm:w-auto" disabled={busy} onClick={save}>
+          Save projects and services
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
 function ApprovalCard({ item, busy, onApprove, onDeny }) {
   const [denying, setDenying] = useState(false)
   const [note, setNote] = useState('')
@@ -153,6 +289,16 @@ function ApprovalCard({ item, busy, onApprove, onDeny }) {
       <p className="text-sm">
         <b>{item.agent_name}</b> wants to run <code className="text-[13px]">{item.tool}</code>
       </p>
+      {(item.project_key || item.service_label) && (
+        <p className="text-[11px] text-muted mt-1 flex flex-wrap gap-1.5">
+          {item.project_key ? (
+            <span className="rounded bg-surface-muted px-1.5 py-px">Project {item.project_key}</span>
+          ) : null}
+          {item.service_label ? (
+            <span className="rounded bg-surface-muted px-1.5 py-px">{item.service_label}</span>
+          ) : null}
+        </p>
+      )}
       {item.intent && <p className="text-sm text-muted mt-1">“{item.intent}”</p>}
       <p className="text-xs text-muted mt-1">
         {ago(item.created_at)} · {inTime(item.expires_at)}
@@ -219,9 +365,12 @@ function ApprovalCard({ item, busy, onApprove, onDeny }) {
   )
 }
 
-function ConnectForm({ levels, onDone, showToast }) {
+function ConnectForm({ levels, catalog, onDone, showToast }) {
   const [name, setName] = useState('')
   const [level, setLevel] = useState('look')
+  const [selectedProjects, setSelectedProjects] = useState([])
+  const [customServices, setCustomServices] = useState(null)
+  const [showServices, setShowServices] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
@@ -249,7 +398,11 @@ function ConnectForm({ levels, onDone, showToast }) {
         setBusy(true)
         setError('')
         try {
-          const res = await connectGatewayAgent(name, level)
+          const projects = Object.fromEntries(selectedProjects.map((k) => [k, level]))
+          const res = await connectGatewayAgent(name, level, {
+            projects,
+            ...(customServices ? { services: customServices } : {}),
+          })
           setResult(res)
           showToast?.(`${res.agent.name} connected`)
         } catch (err) {
@@ -276,6 +429,53 @@ function ConnectForm({ levels, onDone, showToast }) {
       </div>
       <LevelPicker levels={levels} value={level} onChange={setLevel} name="gw-new-level" />
       <p className="text-xs text-muted">Start low. You can raise the level later without a new token.</p>
+      <div>
+        <p className="text-sm font-medium mb-1">Projects (optional)</p>
+        <p className="text-xs text-muted mb-2">Default is none. Pick only what this agent should touch.</p>
+        <ul className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5 max-h-40 overflow-y-auto">
+          {(catalog?.projects || []).map((key) => (
+            <li key={key}>
+              <label className="flex items-center gap-1.5 text-xs border border-border rounded-lg px-2 py-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedProjects.includes(key)}
+                  onChange={() =>
+                    setSelectedProjects((prev) =>
+                      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+                    )
+                  }
+                />
+                <span>{key}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <button
+        type="button"
+        className="text-xs text-accent"
+        onClick={() => setShowServices((v) => !v)}
+        aria-expanded={showServices}
+      >
+        {showServices ? 'Hide' : 'Customize'} services
+      </button>
+      {showServices && (
+        <AgentPolicyEditor
+          catalog={catalog}
+          projects={Object.fromEntries(selectedProjects.map((k) => [k, level]))}
+          services={{}}
+          level={level}
+          busy={busy}
+          onSave={(payload) => {
+            if (payload.apply_level_preset) {
+              setCustomServices(null)
+              return
+            }
+            if (payload.services) setCustomServices(payload.services)
+            if (payload.projects) setSelectedProjects(Object.keys(payload.projects || {}))
+          }}
+        />
+      )}
       {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
       <button type="submit" className="btn-primary w-full" disabled={busy || !name.trim()}>
         {busy ? 'Connecting…' : 'Connect'}
@@ -596,7 +796,7 @@ function AgentLimits({ limits, busy, onSave }) {
   )
 }
 
-function AgentManager({ agentId, levels, onChanged, onRemoved, showToast }) {
+function AgentManager({ agentId, levels, catalog, onChanged, onRemoved, showToast }) {
   const [detail, setDetail] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -635,9 +835,17 @@ function AgentManager({ agentId, levels, onChanged, onRemoved, showToast }) {
   const { agent, activity } = detail
   const tools = agent.tools || { runs: [], needs_approval: [] }
 
+  const visibleCount =
+    (tools.runs?.length || 0) + (tools.needs_approval?.length || 0)
+
   return (
     <div className="space-y-5">
       {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+      {agent.needs_project_confirmation ? (
+        <p className="text-xs rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-2">
+          Confirm which projects this agent may use, then save.
+        </p>
+      ) : null}
       <LevelPicker
         levels={levels}
         value={agent.level}
@@ -657,8 +865,17 @@ function AgentManager({ agentId, levels, onChanged, onRemoved, showToast }) {
         onSave={(payload) => change(payload, `Monthly budget updated for ${agent.name}`)}
       />
 
+      <AgentPolicyEditor
+        catalog={catalog}
+        projects={agent.projects}
+        services={agent.services}
+        level={agent.level}
+        busy={busy}
+        onSave={(payload) => change(payload, `Access updated for ${agent.name}`)}
+      />
+
       <div>
-        <h4 className="text-sm font-medium mb-1">What it can do</h4>
+        <h4 className="text-sm font-medium mb-1">Effective tools ({visibleCount})</h4>
         <ToolGroup title="Asks you first" tools={tools.needs_approval} open />
         <ToolGroup title="Runs without asking" tools={tools.runs} />
         <p className="text-xs text-muted mt-1">{(tools.not_available || []).length} other tools are off for this level.</p>
@@ -967,6 +1184,7 @@ export default function OutsideAgents({ gateway, Section, Drawer, mobileTab, sho
         {drawer?.type === 'connect' && (
           <ConnectForm
             levels={data.levels || []}
+            catalog={data.catalog}
             showToast={showToast}
             onDone={() => {
               setDrawer(null)
@@ -981,6 +1199,7 @@ export default function OutsideAgents({ gateway, Section, Drawer, mobileTab, sho
           <AgentManager
             agentId={drawer.id}
             levels={data.levels || []}
+            catalog={data.catalog}
             showToast={showToast}
             onChanged={load}
             onRemoved={() => {

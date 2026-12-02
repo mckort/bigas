@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from typing import Any, Dict, Iterable, List, Optional
 
+from bigas.gateway import services as gw_services
 from bigas.gateway.tiers import (
     ACT,
     LOOK,
@@ -98,22 +99,82 @@ def _configured_counters(limits: Dict[str, int], names: Iterable[str]) -> List[s
     return [name for name in names if name in limits]
 
 
+def _service_allows_tool(agent: Dict[str, Any], tool: str) -> bool:
+    defn = gw_services.service_for_tool(tool)
+    if defn is None:
+        return False
+    mode = gw_services.service_mode(agent, defn.id)
+    if mode == gw_services.SERVICE_OFF:
+        return False
+    if gw_services.tool_requires_write_capability(tool):
+        if mode != gw_services.SERVICE_WRITE:
+            return False
+    elif mode == gw_services.SERVICE_OFF:
+        return False
+    return True
+
+
+def _tier_visible_for_level(level_key: str, tier: str, *, allow: List[str], tool: str) -> bool:
+    level = LEVELS.get(level_key or "")
+    if not level:
+        return False
+    in_level = tier in level["run"] or tier in level["hold"]
+    if in_level:
+        return True
+    return bool(requires_safety_approval(tool) and allow and _matches(tool, allow))
+
+
+def _any_project_allows_visible(agent: Dict[str, Any], tool: str, tier: str, allow: List[str]) -> bool:
+    projects = agent.get("projects")
+    if not isinstance(projects, dict) or not projects:
+        return False
+    for pk, mode in projects.items():
+        if (mode or gw_services.PROJECT_OFF).lower() == gw_services.PROJECT_OFF:
+            continue
+        if _tier_visible_for_level(mode, tier, allow=allow, tool=tool):
+            return True
+    return False
+
+
+def effective_level_key(agent: Dict[str, Any], tool: str, arguments: Optional[Dict[str, Any]]) -> str:
+    """Level used for tier gating: per-project when scoped, else agent preset level."""
+    defn = gw_services.service_for_tool(tool)
+    if defn and defn.scope == "project":
+        keys, _ = gw_services.extract_project_keys(tool, arguments)
+        if keys:
+            modes = [
+                gw_services.project_mode(agent, k)
+                for k in keys
+                if gw_services.project_mode(agent, k) != gw_services.PROJECT_OFF
+            ]
+            if modes:
+                return gw_services.strictest_project_level(modes) or (agent.get("level") or "")
+        projects = agent.get("projects")
+        if isinstance(projects, dict) and projects:
+            return gw_services.strictest_project_level(
+                m for m in projects.values() if (m or "").lower() != gw_services.PROJECT_OFF
+            ) or (agent.get("level") or "")
+    return agent.get("level") or ""
+
+
 def tool_visible(agent: Dict[str, Any], tool: str) -> bool:
     """Whether the tool shows in this agent's tools/list (it may still be held)."""
     if agent.get("kind") == OWNER:
         return True
-    level = LEVELS.get(agent.get("level") or "")
-    if not level:
-        return False
     tier = tool_tier(tool)
     if tier == NEVER:
         return False
-    allow = agent.get("allow_tools") or []
-    in_level = tier in level["run"] or tier in level["hold"]
-    if not in_level:
-        # A safety tag does not advertise a higher-tier tool. The owner can
-        # still name it in allow_tools when this agent should see it.
-        if not (requires_safety_approval(tool) and allow and _matches(tool, allow)):
+    allow = list(agent.get("allow_tools") or [])
+    safety_named = requires_safety_approval(tool) and allow and _matches(tool, allow)
+    if not _service_allows_tool(agent, tool) and not safety_named:
+        return False
+    level_key = agent.get("level") or ""
+    defn = gw_services.service_for_tool(tool)
+    if defn and defn.scope == "project":
+        if not _any_project_allows_visible(agent, tool, tier, allow):
+            return False
+    else:
+        if not _tier_visible_for_level(level_key, tier, allow=allow, tool=tool):
             return False
     if _matches(tool, agent.get("deny_tools") or []):
         return False
@@ -128,6 +189,7 @@ def decide(
     *,
     paused: bool = False,
     used: Optional[Dict[str, int]] = None,
+    arguments: Optional[Dict[str, Any]] = None,
 ) -> Decision:
     """Allow, deny or hold one call. ``used`` maps limit name → count in its current window."""
     tier = tool_tier(tool)
@@ -150,11 +212,88 @@ def decide(
 
     if tier == NEVER:
         return Decision(DENY, tier, f"{tool} is not available to outside agents.", "never")
+
+    defn = gw_services.service_for_tool(tool)
+    if defn is None:
+        return Decision(
+            DENY,
+            tier,
+            f"{tool} is not available to outside agents until it is classified.",
+            "unmapped_tool",
+        )
+
+    mode = gw_services.service_mode(agent, defn.id)
+    if mode == gw_services.SERVICE_OFF:
+        return Decision(
+            DENY,
+            tier,
+            f"The owner has turned off {defn.label} for {name}.",
+            "service_off",
+        )
+
+    if gw_services.discord_post_requested(arguments):
+        discord_mode = gw_services.service_mode(agent, "discord")
+        if discord_mode != gw_services.SERVICE_WRITE:
+            return Decision(
+                DENY,
+                tier,
+                f"Discord posting is off for {name}; run the report without post_to_discord.",
+                "discord_off",
+            )
+
+    # Empty {} is a real call (MCP sends it). None means "no call arguments"
+    # (explain / visibility) and does not invent a project.
+    if defn.scope == "project" and arguments is not None:
+        keys, _ = gw_services.extract_project_keys(tool, arguments)
+        if not keys:
+            return Decision(
+                DENY,
+                tier,
+                f"{tool} needs a project_key, issue key, or repo in the call arguments.",
+                "project_unknown",
+            )
+        for pk in keys:
+            pmode = gw_services.project_mode(agent, pk)
+            effective = LEVELS.get(pmode or "")
+            if pmode == gw_services.PROJECT_OFF or not pmode or not effective:
+                return Decision(
+                    DENY,
+                    tier,
+                    f"Access denied: agent is not authorized for project '{pk}'.",
+                    "project_denied",
+                )
+            if tier not in effective["run"] and tier not in effective["hold"]:
+                needed = "operate" if tier == ACT else "propose"
+                return Decision(
+                    DENY,
+                    tier,
+                    f"{tool} is a {TIER_LABELS[tier]} tool and {name} has {effective['label']} access "
+                    f"on project '{pk}'. "
+                    f"The owner can raise it to {LEVELS[needed]['label']} in the cockpit.",
+                    "level_too_low",
+                )
+
     if _matches(tool, agent.get("deny_tools") or []):
         return Decision(DENY, tier, f"The owner has turned off {tool} for {name}.", "denied_tool")
     allow = agent.get("allow_tools") or []
     if allow and not _matches(tool, allow):
         return Decision(DENY, tier, f"{tool} is not on {name}'s tool list.", "not_allowed")
+
+    level_key = effective_level_key(agent, tool, arguments)
+    level = LEVELS.get(level_key)
+    if not level:
+        return Decision(DENY, tier, f"{name} has no access level set.", "no_level")
+
+    # Write capability before a safety hold. Approving a hold runs the tool, so a
+    # Read service must not be able to reach that queue.
+    mode = gw_services.service_mode(agent, defn.id)
+    if gw_services.tool_requires_write_capability(tool) and mode != gw_services.SERVICE_WRITE:
+        return Decision(
+            DENY,
+            tier,
+            f"{tool} needs {defn.label} on Write for {name}.",
+            "service_read_only",
+        )
 
     if requires_safety_approval(tool):
         limits = level_limits(agent)

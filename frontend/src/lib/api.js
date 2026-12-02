@@ -485,8 +485,11 @@ export async function fetchGateway() {
   return apiFetch('/api/gateway')
 }
 
-export async function connectGatewayAgent(name, level) {
-  return apiFetch('/api/gateway/agents', { method: 'POST', body: JSON.stringify({ name, level }) })
+export async function connectGatewayAgent(name, level, extra = {}) {
+  return apiFetch('/api/gateway/agents', {
+    method: 'POST',
+    body: JSON.stringify({ name, level, ...extra }),
+  })
 }
 
 export async function fetchGatewayAgent(agentId) {
