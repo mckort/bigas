@@ -4,17 +4,27 @@ import RunReceiptCard from './RunReceiptCard'
 
 const OUTCOMES = ['', 'PR opened', 'PR reviewed', 'card moved', 'deploy done', 'failed', 'aborted', 'completed', 'timed out']
 
-export default function AgentRunsPanel({ Section, mobileTab, agents = [] }) {
+export default function AgentRunsPanel({
+  Section,
+  mobileTab,
+  agents = [],
+  embedded = false,
+  initialAgent = '',
+}) {
   const [runs, setRuns] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
-  const [agent, setAgent] = useState('')
+  const [agent, setAgent] = useState(initialAgent || '')
   const [cardId, setCardId] = useState('')
   const [outcome, setOutcome] = useState('')
   const [nextCursor, setNextCursor] = useState(null)
   const requestSeq = useRef(0)
   const abortRef = useRef(null)
+
+  useEffect(() => {
+    setAgent(initialAgent || '')
+  }, [initialAgent])
 
   const loadPage = useCallback(async (cursor) => {
     abortRef.current?.abort()
@@ -34,7 +44,7 @@ export default function AgentRunsPanel({ Section, mobileTab, agents = [] }) {
         agent: agent || undefined,
         card_id: cardId || undefined,
         outcome: outcome || undefined,
-        limit: 40,
+        limit: embedded ? 20 : 40,
         cursor: cursor || undefined,
         signal: controller.signal,
       })
@@ -55,7 +65,7 @@ export default function AgentRunsPanel({ Section, mobileTab, agents = [] }) {
         setLoadingMore(false)
       }
     }
-  }, [agent, cardId, outcome])
+  }, [agent, cardId, outcome, embedded])
 
   useEffect(() => {
     loadPage()
@@ -65,12 +75,19 @@ export default function AgentRunsPanel({ Section, mobileTab, agents = [] }) {
     }
   }, [loadPage])
 
-  return (
-    <Section id="agent-runs" pane="needs" title="Agent runs" count={runs.length || null} mobileTab={mobileTab}>
-      <p className="text-sm text-muted mb-3">
-        One receipt per outside-agent run: who worked, which card, tools used, approvals, cost and outcome.
-      </p>
-      <div className="grid gap-2 sm:grid-cols-3 mb-3">
+  const body = (
+    <>
+      {!embedded && (
+        <p className="text-sm text-muted mb-3">
+          One receipt per outside-agent run: who worked, which card, tools used, approvals, cost and outcome.
+        </p>
+      )}
+      {embedded && (
+        <p className="text-[11px] text-muted mb-2">
+          Outside-agent run receipts (gateway). Cost is unknown unless a tool reported SEK/USD spend.
+        </p>
+      )}
+      <div className={`grid gap-2 ${embedded ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} mb-3`}>
         <label className="text-xs block">
           <span className="text-muted">Agent</span>
           <select
@@ -95,7 +112,25 @@ export default function AgentRunsPanel({ Section, mobileTab, agents = [] }) {
             className="input-field mt-1 min-h-[44px] w-full"
           />
         </label>
-        <label className="text-xs block">
+        {!embedded && (
+          <label className="text-xs block">
+            <span className="text-muted">Outcome</span>
+            <select
+              value={outcome}
+              onChange={(e) => setOutcome(e.target.value)}
+              className="input-field mt-1 min-h-[44px] w-full"
+            >
+              {OUTCOMES.map((o) => (
+                <option key={o || 'all'} value={o}>
+                  {o || 'All outcomes'}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      {embedded && (
+        <label className="text-xs block mb-3">
           <span className="text-muted">Outcome</span>
           <select
             value={outcome}
@@ -109,14 +144,14 @@ export default function AgentRunsPanel({ Section, mobileTab, agents = [] }) {
             ))}
           </select>
         </label>
-      </div>
+      )}
       {error && <p className="text-sm text-red-600 mb-2">{error}</p>}
       {loading && <p className="text-sm text-muted">Loading runs…</p>}
       {!loading && runs.length === 0 && <p className="text-sm text-muted">No runs match these filters yet.</p>}
-      <ul className="grid gap-3 grid-cols-1 lg:grid-cols-2">
+      <ul className={`grid gap-3 grid-cols-1 ${embedded ? '' : 'lg:grid-cols-2'}`}>
         {runs.map((run) => (
           <li key={run.id} className="min-w-0">
-            <RunReceiptCard run={run} />
+            <RunReceiptCard run={run} compact={embedded} />
           </li>
         ))}
       </ul>
@@ -130,6 +165,16 @@ export default function AgentRunsPanel({ Section, mobileTab, agents = [] }) {
           {loadingMore ? 'Loading…' : 'Load more'}
         </button>
       )}
+    </>
+  )
+
+  if (embedded || !Section) {
+    return <div className="mt-4 border-t border-border pt-3">{body}</div>
+  }
+
+  return (
+    <Section id="agent-runs" pane="needs" title="Agent runs" count={runs.length || null} mobileTab={mobileTab}>
+      {body}
     </Section>
   )
 }

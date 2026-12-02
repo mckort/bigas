@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import AgentRunsPanel from './AgentRunsPanel'
 import {
   approveGatewayRequest,
   connectGatewayAgent,
@@ -390,12 +389,20 @@ function AgentMonthlyBudget({ agent, busy, onSave }) {
     <div>
       <h4 className="text-sm font-medium mb-1">Monthly budget</h4>
       <p className="text-xs text-muted mb-2">
-        Off by default. Warns in Discord at 80% and auto-pauses at 100%. Bigas cannot see model spend inside your
-        Cursor or Claude IDE — only gateway calls are counted here.
+        Off by default. Warns in Discord at 80% and auto-pauses at 100%. Call caps count every MCP tool this agent
+        runs. Spend only moves when a tool reports SEK/USD — Bigas cannot see model spend inside Grok, Cursor, or
+        Claude IDE sessions.
       </p>
       {agent.paused_by_budget ? (
         <p className="text-xs rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 mb-2">
           Paused: monthly budget exhausted.
+        </p>
+      ) : null}
+      {limits.spend != null && (used.spend ?? 0) === 0 && (used.calls ?? 0) > 0 ? (
+        <p className="text-xs rounded-lg border border-border bg-surface-muted/40 px-2 py-1.5 mb-2">
+          Spend still 0 {limits.currency || 'SEK'} — no tool reported cost yet. Gateway calls this month:{' '}
+          <span className="tabular-nums font-medium">{used.calls}</span>
+          {limits.calls != null ? ` / ${limits.calls}` : ''}.
         </p>
       ) : null}
       <ul className="space-y-2 mb-3">
@@ -960,8 +967,6 @@ export default function OutsideAgents({ gateway, Section, Drawer, mobileTab, sho
           />
         )}
       </Drawer>
-
-      <AgentRunsPanel Section={Section} mobileTab={mobileTab} agents={agents} />
     </>
   )
 }

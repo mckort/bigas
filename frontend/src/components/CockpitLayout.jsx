@@ -32,6 +32,7 @@ import { featureEnabled } from '../lib/features'
 import { linkify } from '../lib/linkify'
 import { SettingsButton } from './AgentSettings'
 import ThemeToggle from './ThemeToggle'
+import AgentRunsPanel from './AgentRunsPanel'
 import OutsideAgents, { GatewayApprovals, useGateway } from './OutsideAgents'
 import TicketAgentRuns from './TicketAgentRuns'
 import GoalsStrip from './cockpit/GoalsStrip'
@@ -1090,7 +1091,68 @@ function CompanyBreakdown({ company }) {
   )
 }
 
-function AgentStatusBreakdown({ week, money }) {
+function OutsideAgentBudgetStrip({ agents }) {
+  const rows = (agents || []).filter((a) => a && a.id)
+  if (!rows.length) return null
+  return (
+    <div className="mt-4 border-t border-border pt-3">
+      <h4 className="text-[11px] uppercase tracking-wider text-muted font-semibold mb-1">Outside agents, this month</h4>
+      <p className="text-[11px] text-muted mb-2">
+        Gateway call counts. Spend stays 0 until a tool reports SEK/USD — Grok/Cursor/Claude IDE model bills are not
+        visible here.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-[10px] uppercase tracking-wider text-muted">
+              <th className="py-1 pr-2 font-semibold">Agent</th>
+              <th className="py-1 pr-2 font-semibold">Calls</th>
+              <th className="py-1 pr-2 font-semibold">Operate</th>
+              <th className="py-1 font-semibold">Spend</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((agent) => {
+              const b = agent.budget || {}
+              const used = b.used || {}
+              const limits = b.limits || {}
+              const currency = limits.currency || agent.budget_currency || 'SEK'
+              const spendUsed = used.spend ?? 0
+              const spendMax = limits.spend
+              return (
+                <tr key={agent.id} className="border-t border-border">
+                  <td className="py-1 pr-2 font-medium">
+                    {agent.name || agent.id}
+                    {agent.paused_by_budget ? (
+                      <span className="ml-1 text-[10px] text-amber-600 dark:text-amber-400">paused</span>
+                    ) : null}
+                  </td>
+                  <td className="py-1 pr-2 tabular-nums text-muted">
+                    {used.calls ?? 0}
+                    {limits.calls != null ? ` / ${limits.calls}` : ''}
+                  </td>
+                  <td className="py-1 pr-2 tabular-nums text-muted">
+                    {used.operate ?? 0}
+                    {limits.operate != null ? ` / ${limits.operate}` : ''}
+                  </td>
+                  <td className="py-1 tabular-nums text-muted">
+                    {spendMax == null
+                      ? '—'
+                      : `${spendUsed} / ${spendMax} ${currency}${
+                          spendUsed === 0 && (used.calls ?? 0) > 0 ? ' (unmetered)' : ''
+                        }`}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function AgentStatusBreakdown({ week, money, gatewayAgents }) {
   const rows = mergeAgentStatus(week, money)
   return (
     <div>
@@ -1135,15 +1197,20 @@ function AgentStatusBreakdown({ week, money }) {
           </tbody>
         </table>
       </div>
+      <OutsideAgentBudgetStrip agents={gatewayAgents} />
+      <div className="mt-1">
+        <h4 className="text-[11px] uppercase tracking-wider text-muted font-semibold mb-1">Agent runs</h4>
+        <AgentRunsPanel embedded agents={gatewayAgents || []} />
+      </div>
     </div>
   )
 }
 
-function WeekBreakdown({ kind, companyLabel, week, money, release, onOpenCard, onOpenRelease }) {
+function WeekBreakdown({ kind, companyLabel, week, money, release, onOpenCard, onOpenRelease, gatewayAgents }) {
   if (kind === 'shipped') return <ShippedBreakdown week={week} onOpenCard={onOpenCard} />
   if (kind === 'releases' && release) return <ReleaseIssues release={release} onOpenCard={onOpenCard} />
   if (kind === 'releases') return <ReleasesBreakdown week={week} onOpenRelease={onOpenRelease} />
-  if (kind === 'agents') return <AgentStatusBreakdown week={week} money={money} />
+  if (kind === 'agents') return <AgentStatusBreakdown week={week} money={money} gatewayAgents={gatewayAgents} />
   if (kind === 'ai') return <SpendBreakdown money={money} />
   if (kind === 'company') {
     const company = (money?.books?.companies || []).find((row) => row.label === companyLabel)
@@ -2508,7 +2575,7 @@ export default function CockpitLayout({ user, onSwitchView, onOpenSettings, onOp
     const titles = {
       shipped: 'Cards shipped, 7 days',
       releases: 'Releases, 7 days',
-      agents: 'Agent status, 7 days',
+      agents: 'Agents, 7 days',
       ai: 'AI and cloud spend, 7 days',
     }
     const release =
@@ -2534,6 +2601,7 @@ export default function CockpitLayout({ user, onSwitchView, onOpenSettings, onOp
         week={data?.week}
         money={money}
         release={release}
+        gatewayAgents={gateway.data?.agents || []}
         onOpenRelease={(item) =>
           setDrawer({
             type: 'breakdown',

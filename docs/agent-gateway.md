@@ -101,7 +101,7 @@ At **80%** of any active cap, Bigas posts once per month to **bigas-pm** (`DISCO
 
 Your own Cursor and Claude (owner credentials) are counted together for stats but **never** blocked.
 
-**Limitation:** Bigas cannot see model spend inside your local Cursor or Claude IDE sessions billed to those vendors — only gateway call counts (and spend Bigas or the agent reports).
+**Limitation:** Bigas cannot see model spend inside Grok, Cursor, or Claude IDE sessions billed to those vendors — only gateway call counts (and spend a tool explicitly reports). Setting a spend cap alone leaves **0 / N** until something passes `spend` into `record_monthly_call`; use a **call cap** to meter usage today. Cockpit **Agents, 7 days** shows outside-agent budgets and run receipts (same drawer as Implement time / list-price costs).
 
 Optional **Cursor implementation cap:** `POST /api/gateway/settings/cursor-cap` with `monthly_cursor_runs_limit` limits **In Progress (AI)** card runs per month (off when unset).
 

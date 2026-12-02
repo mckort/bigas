@@ -32,6 +32,37 @@ def _ts(seconds: float):
     return datetime.fromtimestamp(seconds, tz=timezone.utc)
 
 
+def as_epoch(value: Any, default: float = 0.0) -> float:
+    """Coerce Firestore timestamps / numbers to epoch seconds for receipt sorts."""
+    if value is None or isinstance(value, bool):
+        return default
+    if isinstance(value, (int, float)):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
+    if hasattr(value, "timestamp") and callable(value.timestamp):
+        try:
+            return float(value.timestamp())
+        except (TypeError, ValueError, OSError):
+            return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_receipt_row(row: Optional[dict]) -> Optional[dict]:
+    if not row:
+        return None
+    out = dict(row)
+    out.pop("expire_at", None)
+    for key in ("started_at", "ended_at", "last_activity_at", "created_at", "expires_at"):
+        if key in out and out[key] is not None:
+            out[key] = as_epoch(out[key], default=0.0)
+    return out
+
+
 def window_key(name: str, agent_id: str, window_seconds: int, now: Optional[float] = None) -> str:
     start = int((now if now is not None else _now()) // window_seconds) * window_seconds
     return f"{agent_id}:{name}:{start}"
@@ -168,7 +199,7 @@ class MemoryGatewayStore:
             self._receipts = {
                 k: v
                 for k, v in self._receipts.items()
-                if float(v.get("started_at") or 0) >= cutoff
+                if as_epoch(v.get("started_at")) >= cutoff
             }
 
     def get_receipt(self, run_id: str) -> Optional[dict]:
@@ -197,7 +228,7 @@ class MemoryGatewayStore:
             after_id = parts[1] if len(parts) > 1 else ""
         with self._lock:
             rows = [copy.deepcopy(r) for r in self._receipts.values()]
-        rows.sort(key=lambda r: (float(r.get("started_at") or 0), r.get("id") or ""), reverse=True)
+        rows.sort(key=lambda r: (as_epoch(r.get("started_at")), r.get("id") or ""), reverse=True)
 
         def _matches(row: dict) -> bool:
             if agent_id and row.get("agent_id") != agent_id:
@@ -211,7 +242,7 @@ class MemoryGatewayStore:
             return True
 
         def _after(row: dict) -> bool:
-            ts = float(row.get("started_at") or 0)
+            ts = as_epoch(row.get("started_at"))
             rid = row.get("id") or ""
             if not cursor:
                 return True
@@ -221,8 +252,8 @@ class MemoryGatewayStore:
                 return True
             return False
 
-        out = [r for r in rows if _matches(r) and _after(r)]
-        return out[:limit]
+        out = [_normalize_receipt_row(r) for r in rows if _matches(r) and _after(r)]
+        return [r for r in out if r][:limit]
 
 
 class FirestoreGatewayStore:
@@ -388,9 +419,10 @@ class FirestoreGatewayStore:
 
     def put_receipt(self, receipt: dict) -> None:
         row = dict(receipt)
-        started = float(row.get("started_at") or _now())
+        started = as_epoch(row.get("started_at"), default=_now())
+        row["started_at"] = started
         row.setdefault("expires_at", started + RECEIPT_RETENTION_SECONDS)
-        row["expire_at"] = _ts(row["expires_at"])
+        row["expire_at"] = _ts(float(row["expires_at"]))
         self._receipts.document(row["id"]).set(row)
         fc.invalidate_firestore_cache("gateway_receipt", row["id"])
 
@@ -406,9 +438,22 @@ class FirestoreGatewayStore:
         snap = self._receipts.document(run_id).get()
         if not snap.exists:
             return None
-        row = snap.to_dict() or {}
-        row.pop("expire_at", None)
-        return row
+        return _normalize_receipt_row(snap.to_dict() or {})
+
+    def _stream_receipts(self, query, *, ordered: bool) -> List[dict]:
+        try:
+            stream = query.limit(500).stream()
+            items = [_normalize_receipt_row(d.to_dict() or {}) for d in stream]
+            return [row for row in items if row]
+        except Exception as exc:
+            if ordered:
+                logger.warning(
+                    "gateway_agent_runs ordered query failed (%s); falling back without order_by",
+                    exc,
+                )
+                raise
+            logger.exception("gateway_agent_runs query failed")
+            raise
 
     def list_receipts(
         self,
@@ -429,11 +474,15 @@ class FirestoreGatewayStore:
             query = query.where("outcome", "==", outcome)
         if status:
             query = query.where("status", "==", status)
-        query = query.order_by("started_at", direction=self._firestore.Query.DESCENDING)
-        items = [d.to_dict() for d in query.limit(500).stream()]
-        for row in items:
-            row.pop("expire_at", None)
-        items.sort(key=lambda r: float(r.get("started_at") or 0), reverse=True)
+        ordered_query = query.order_by(
+            "started_at", direction=self._firestore.Query.DESCENDING
+        )
+        try:
+            items = self._stream_receipts(ordered_query, ordered=True)
+        except Exception:
+            # Missing composite index (or similar): equality filters only, sort here.
+            items = self._stream_receipts(query, ordered=False)
+        items.sort(key=lambda r: (as_epoch(r.get("started_at")), r.get("id") or ""), reverse=True)
         if cursor:
             parts = str(cursor).split(":", 1)
             try:
@@ -444,8 +493,11 @@ class FirestoreGatewayStore:
             items = [
                 r
                 for r in items
-                if float(r.get("started_at") or 0) < after_ts
-                or (float(r.get("started_at") or 0) == after_ts and (r.get("id") or "") < after_id)
+                if as_epoch(r.get("started_at")) < after_ts
+                or (
+                    as_epoch(r.get("started_at")) == after_ts
+                    and (r.get("id") or "") < after_id
+                )
             ]
         return items[:limit]
 
