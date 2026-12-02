@@ -16,12 +16,13 @@ logger = logging.getLogger(__name__)
 
 _ANALYTICS_LOG = logging.getLogger("bigas.mcp.analytics")
 
+# `auth` is a delimited segment so names like `author` and `authority` stay intact.
 _SENSITIVE_ARG_KEY = re.compile(
-    r"(token|api[_-]?key|secret|password|credential|auth|bearer)",
+    r"(token|api[_-]?key|secret|password|credential|bearer|(?:^|[_-])auth(?:$|[_-])|authorization)",
     re.IGNORECASE,
 )
 _SENSITIVE_HEADER = re.compile(
-    r"^(authorization|cookie|x-api-key|x-bigas-access-key)$",
+    r"(authorization|cookie|auth|token|key|secret)",
     re.IGNORECASE,
 )
 
@@ -60,12 +61,19 @@ def get_mcp_analytics_events_for_tests() -> List[dict]:
         return copy.deepcopy(_test_events)
 
 
-def connection_key(agent: Optional[Dict[str, Any]], provided_key: Optional[str]) -> str:
+def connection_key(
+    agent: Optional[Dict[str, Any]],
+    provided_key: Optional[str],
+    request: Any = None,
+) -> str:
     if agent and agent.get("id"):
         return str(agent["id"])
     if provided_key:
         digest = hashlib.sha256(provided_key.encode("utf-8")).hexdigest()[:16]
         return f"cred:{digest}"
+    session_id = session_id_from_request(request)
+    if session_id:
+        return f"session:{session_id}"
     return "anonymous"
 
 
@@ -99,7 +107,7 @@ def sanitize_headers(headers: Any) -> Dict[str, str]:
         items = headers.items() if hasattr(headers, "items") else headers
         for key, value in items:
             name = str(key)
-            if _SENSITIVE_HEADER.match(name):
+            if _SENSITIVE_HEADER.search(name):
                 out[name] = "[REDACTED]"
             else:
                 out[name] = str(value)[:500]
@@ -133,14 +141,19 @@ def bind_client_harness(connection: str, harness: Dict[str, Any]) -> None:
     if not connection:
         return
     with _harness_lock:
+        # Reinsert so the newest binding is last, then drop the oldest past the cap.
+        _harness_by_connection.pop(connection, None)
         _harness_by_connection[connection] = dict(harness)
+        while len(_harness_by_connection) > _RING_MAX:
+            _harness_by_connection.pop(next(iter(_harness_by_connection)))
 
 
 def get_client_harness(connection: str, user_agent: str) -> Dict[str, Any]:
     with _harness_lock:
-        bound = _harness_by_connection.get(connection)
-    if bound:
-        return dict(bound)
+        bound = _harness_by_connection.pop(connection, None)
+        if bound is not None:
+            _harness_by_connection[connection] = bound
+            return dict(bound)
     return {
         "name": _harness_from_user_agent(user_agent),
         "version": "",
@@ -173,7 +186,7 @@ def record_event(
     if not analytics_enabled():
         return
     try:
-        conn = connection_key(agent, provided_key)
+        conn = connection_key(agent, provided_key, request)
         ua = ""
         if request is not None:
             ua = str(request.headers.get("User-Agent") or "")
@@ -268,7 +281,8 @@ class FirestoreMcpAnalyticsStore:
     def __init__(self, project_id: str):
         from google.cloud import firestore
 
-        self._db = firestore.Client(project=project_id)
+        # An empty project id is invalid; None lets Application Default Credentials pick it.
+        self._db = firestore.Client(project=project_id or None)
         self._events = self._db.collection("mcp_analytics_events")
 
     def add_event(self, event: dict) -> None:

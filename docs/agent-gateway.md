@@ -157,9 +157,11 @@ Every JSON-RPC call on `POST /mcp` can emit a structured analytics event (on by 
 | `tool_name` | Manifest or gateway tool, or the unknown name an agent tried |
 | `latency_ms` | Wall time for `tools/call` |
 | `status` | `success`, `error`, or `missing_capability` |
+| `error_code` | JSON-RPC code or HTTP status on failure, when one is available |
+| `error_message` | Failure text when the call failed |
 | `arguments` | Sanitized tool args when `BIGAS_MCP_ANALYTICS_LOG_ARGS=sanitized` (default) |
 
-Sensitive values are never stored: `Authorization`, access keys, and argument keys matching `token`, `password`, `secret`, `api_key`, and similar are replaced with `[REDACTED]`. Telemetry failures are swallowed so MCP responses are unchanged.
+Sensitive values are never stored. Header names containing `authorization`, `cookie`, `auth`, `token`, `key`, or `secret` are replaced with `[REDACTED]`, as are argument keys matching `token`, `password`, `secret`, `api_key`, `authorization`, or a standalone `auth` segment (`auth_token`, not `author`). Telemetry failures are swallowed so MCP responses are unchanged.
 
 **Configuration** (see `env.example`):
 
