@@ -418,6 +418,34 @@ def create_app():
     return app
 
 
+def _mcp_tool_error_details(payload):
+    """Return (error_code, error_message) from a failed tool payload or MCP result."""
+    if not isinstance(payload, dict):
+        return None, None
+    structured = payload.get("structuredContent")
+    source = structured if isinstance(structured, dict) else payload
+    message = None
+    code = None
+    err = source.get("error")
+    if isinstance(err, str) and err.strip():
+        message = err.strip()
+    elif err is not None and not isinstance(err, (dict, list)):
+        text = str(err).strip()
+        message = text or None
+    raw_code = source.get("code")
+    if isinstance(raw_code, int) and not isinstance(raw_code, bool):
+        code = raw_code
+    elif not message and isinstance(raw_code, str) and raw_code.strip():
+        message = raw_code.strip()
+    if not message:
+        content = payload.get("content")
+        if isinstance(content, list) and content and isinstance(content[0], dict):
+            text = content[0].get("text")
+            if isinstance(text, str) and text.strip():
+                message = text.strip()
+    return code, message
+
+
 def _gateway_result(payload, is_error: bool) -> dict:
     if is_error and isinstance(payload, dict) and isinstance(payload.get("error"), str):
         text = payload["error"]
@@ -586,6 +614,8 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
 
     @app.route("/mcp", methods=["GET", "POST", "OPTIONS"])
     def mcp_endpoint():
+        from bigas.gateway import mcp_analytics
+
         if request.method == "OPTIONS":
             return app.make_default_options_response()
         if request.method == "GET":
@@ -620,8 +650,6 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
         params = payload.get("params") or {}
 
         if method == "initialize":
-            from bigas.gateway import mcp_analytics
-
             mcp_analytics.record_initialize(request, agent, provided_key, params)
             protocol_version = params.get("protocolVersion") or "2025-03-26"
             return jsonify(
@@ -665,8 +693,6 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
 
         if method == "tools/call":
             import time as _mcp_time
-
-            from bigas.gateway import mcp_analytics
 
             _tool_started = _mcp_time.perf_counter()
             tool_name = params.get("name")
@@ -758,7 +784,15 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
                         receipts.on_tool(agent, tool_name, decision="allowed", arguments=arguments)
                     except Exception:
                         logger.exception("Run receipt gateway tool hook failed")
-                _emit_mcp_tool("error" if is_error else "success")
+                if is_error:
+                    err_code, err_message = _mcp_tool_error_details(payload)
+                else:
+                    err_code, err_message = None, None
+                _emit_mcp_tool(
+                    "error" if is_error else "success",
+                    error_code=err_code,
+                    error_message=err_message,
+                )
                 return jsonify(_jsonrpc_result(request_id, _gateway_result(payload, is_error)))
 
             selected = next((t for t in manifest_tools if isinstance(t, dict) and t.get("name") == tool_name), None)
@@ -782,7 +816,15 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
 
             if agent is not None and agent.get("kind") != "owner":
                 gw_payload = _gateway_call(app, agent, selected, arguments)
-                _emit_mcp_tool("error" if gw_payload.get("isError") else "success")
+                if gw_payload.get("isError"):
+                    err_code, err_message = _mcp_tool_error_details(gw_payload)
+                else:
+                    err_code, err_message = None, None
+                _emit_mcp_tool(
+                    "error" if gw_payload.get("isError") else "success",
+                    error_code=err_code,
+                    error_message=err_message,
+                )
                 return jsonify(_jsonrpc_result(request_id, gw_payload))
 
             headers = {}
@@ -828,12 +870,14 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
             if agent is not None and agent.get("kind") == "owner" and not result["isError"]:
                 gateway.record_monthly_call(agent, tool_name)
 
-            _emit_mcp_tool("error" if result["isError"] else "success")
+            _emit_mcp_tool(
+                "error" if result["isError"] else "success",
+                error_code=tool_resp.status_code if result["isError"] else None,
+                error_message=response_text if result["isError"] else None,
+            )
             return jsonify(_jsonrpc_result(request_id, result))
 
-        from bigas.gateway import mcp_analytics as _mcp_analytics
-
-        _mcp_analytics.record_tool_call(
+        mcp_analytics.record_tool_call(
             request=request,
             agent=agent,
             provided_key=provided_key,
