@@ -241,7 +241,7 @@ def record_call(
         usd = float(bigas_usd or 0.0)
     except (TypeError, ValueError):
         usd = 0.0
-    if usd > 0 and agent.get("kind") != "owner":
+    if usd > 0:
         usd_micros = int(round(usd * 1_000_000))
         if usd_micros > 0:
             store.incr_counter(_metric_key(actor_id, "bigas_usd_micros", month), usd_micros)

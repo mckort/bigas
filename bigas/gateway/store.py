@@ -33,7 +33,7 @@ def _ts(seconds: float):
 
 
 def as_epoch(value: Any, default: float = 0.0) -> float:
-    """Coerce Firestore timestamps / numbers to epoch seconds for receipt sorts."""
+    """Coerce Firestore timestamps, epoch numbers, or ISO strings to epoch seconds."""
     if value is None or isinstance(value, bool):
         return default
     if isinstance(value, (int, float)):
@@ -44,6 +44,21 @@ def as_epoch(value: Any, default: float = 0.0) -> float:
     if hasattr(value, "timestamp") and callable(value.timestamp):
         try:
             return float(value.timestamp())
+        except (TypeError, ValueError, OSError):
+            return default
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return default
+        try:
+            return float(text)
+        except ValueError:
+            pass
+        try:
+            from datetime import datetime
+
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            return float(parsed.timestamp())
         except (TypeError, ValueError, OSError):
             return default
     try:

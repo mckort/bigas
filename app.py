@@ -493,9 +493,11 @@ def _gateway_call(app: Flask, agent: dict, selected: dict, arguments: dict) -> d
 
     started = _time.time()
     from bigas.gateway import request_cost
+    from bigas.gateway.budget import OWNER_STATS_ID
 
     bigas_usd = 0.0
-    with request_cost.track_gateway_agent_cost(agent.get("id") or ""):
+    actor_id = agent.get("id") or (OWNER_STATS_ID if agent.get("kind") == "owner" else "")
+    with request_cost.track_gateway_agent_cost(actor_id):
         try:
             status_code, body, text = gateway.dispatch_with_owner_key(app, agent=agent)(
                 selected.get("path") or "", (selected.get("method") or "POST").upper(), args

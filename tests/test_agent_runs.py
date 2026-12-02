@@ -309,8 +309,11 @@ def test_as_epoch_accepts_datetime_like():
     dt = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
     assert as_epoch(dt) == dt.timestamp()
     assert as_epoch(12.5) == 12.5
+    assert as_epoch("12.5") == 12.5
     assert as_epoch(None) == 0.0
     assert as_epoch("nope") == 0.0
+    assert as_epoch("2025-01-01T00:00:00Z") == datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp()
+    assert as_epoch("2026-12-01T12:00:00+00:00") == dt.timestamp()
 
 
 def test_gateway_run_indexes_cover_outcome_and_combined_filters():
