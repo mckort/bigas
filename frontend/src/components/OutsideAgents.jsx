@@ -201,12 +201,15 @@ function AgentPolicyEditor({ catalog, projects, services, level, busy, onSave })
     setDirty(true)
   }
 
-  const applyPreset = () => {
+  const applyPreset = useCallback(() => {
     onSave({ apply_level_preset: true, level })
     setDirty(false)
-  }
+  }, [onSave, level])
 
-  const save = () => onSave({ projects: draftProjects, services: draftServices, confirm_projects: true })
+  const save = useCallback(
+    () => onSave({ projects: draftProjects, services: draftServices, confirm_projects: true }),
+    [onSave, draftProjects, draftServices],
+  )
 
   return (
     <div className="space-y-4">
@@ -429,7 +432,7 @@ function ConnectForm({ levels, catalog, onDone, showToast }) {
       <div>
         <p className="text-sm font-medium mb-1">Projects (optional)</p>
         <p className="text-xs text-muted mb-2">Default is none. Pick only what this agent should touch.</p>
-        <ul className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-40 overflow-y-auto">
+        <ul className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5 max-h-40 overflow-y-auto">
           {(catalog?.projects || []).map((key) => (
             <li key={key}>
               <label className="flex items-center gap-1.5 text-xs border border-border rounded-lg px-2 py-1.5 cursor-pointer">
