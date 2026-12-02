@@ -301,6 +301,21 @@ def run_okr_in_progress(
             + ", ".join(kr["title"] for kr in activity[:2])
             + ". Stop opening tasks; change the work."
         )
+    off_pace_payload: Dict[str, Any] = {"alerts": [], "dispatched": []}
+    try:
+        from bigas.okr.alerts import process_off_pace_alerts
+
+        off_pace_payload = process_off_pace_alerts(
+            ticket,
+            annotated,
+            store=store,
+            children=children,
+        )
+        stamped = off_pace_payload.get("key_results")
+        if isinstance(stamped, list) and stamped:
+            key_results = normalize_key_results(stamped)
+    except Exception:
+        logger.warning("OKR off-pace alert failed for %s", key, exc_info=True)
     briefing = " ".join(briefing_bits)
     if ticket_id:
         store.update_ticket(
@@ -321,6 +336,8 @@ def run_okr_in_progress(
         "next_steps": next_steps,
         "progress": objective_progress(key_results),
         "briefing": briefing,
+        "off_pace_alerts": off_pace_payload.get("alerts") or [],
+        "off_pace_dispatched": off_pace_payload.get("dispatched") or [],
     }
 
 

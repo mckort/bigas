@@ -106,7 +106,7 @@ def normalize_key_result(raw: Any) -> Optional[Dict[str, Any]]:
     gap = str(raw.get("measurement_gap") or "").strip()
     if not measurable and not gap:
         gap = "Define a metric source, baseline, and target before this KR can be scored."
-    return {
+    item = {
         "id": kr_id,
         "title": title[:240],
         "metric": str(raw.get("metric") or title).strip()[:240],
@@ -123,7 +123,11 @@ def normalize_key_result(raw: Any) -> Optional[Dict[str, Any]]:
         "signed_off_at": str(raw.get("signed_off_at") or "").strip(),
         "signed_off_by": str(raw.get("signed_off_by") or "").strip(),
         "ai_note": str(raw.get("ai_note") or "").strip(),
+        "last_off_pace_alert_at": str(raw.get("last_off_pace_alert_at") or "").strip(),
     }
+    if raw.get("last_off_pace_projected") is not None and raw.get("last_off_pace_projected") != "":
+        item["last_off_pace_projected"] = _as_float(raw.get("last_off_pace_projected"))
+    return item
 
 
 def normalize_key_results(raw: Any) -> List[Dict[str, Any]]:
