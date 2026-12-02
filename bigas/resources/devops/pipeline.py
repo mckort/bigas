@@ -1221,20 +1221,27 @@ def run_chat_deploy_pipeline(
             return {"status": "complete", "summary": err}
         confirmed = bool(pending)
 
-    if confirmed and (pending or {}).get("kind") == "prepare":
+    if confirmed and pending:
+        # Reuse the pre-check already shown in chat. Do not post or run it again.
         clear_pending_release_notes(thread_id)
-        try:
-            risk = check_deployment_risk(project_key=pending.get("project_key"))
-        except Exception as e:
-            _complete_pipeline_progress(thread_id)
-            _post(thread_id, f"Pre-check failed: {e}")
-            return {"status": "complete", "summary": str(e)}
+        risk = pending.get("risk") if isinstance(pending.get("risk"), dict) else None
+        if not risk:
+            # Older pending payloads (before risk was stored) still need a check.
+            try:
+                risk = check_deployment_risk(
+                    project_key=pending.get("project_key"),
+                    head_ref=pending.get("head_ref"),
+                )
+            except Exception as e:
+                _complete_pipeline_progress(thread_id)
+                _post(thread_id, f"Pre-check failed: {e}")
+                return {"status": "complete", "summary": str(e)}
         return start_confirmed_deploy(
             thread_id=thread_id,
             project_key=pending.get("project_key") or "",
             risk=risk,
-            release_version=pending.get("version"),
-            ref=risk.get("head_ref") or "main",
+            release_version=pending.get("version") if pending.get("kind") == "prepare" else None,
+            ref=(risk or {}).get("head_ref") or pending.get("head_ref") or "main",
         )
 
     notes_pending = pending_release_notes(thread_id)
@@ -1295,7 +1302,13 @@ def run_chat_deploy_pipeline(
             _complete_pipeline_progress(thread_id, project_key=key)
             _set_pending(
                 thread_id,
-                {"project_key": key, "risk_level": risk_level, "repo": risk.get("repo")},
+                {
+                    "project_key": key,
+                    "risk_level": risk_level,
+                    "repo": risk.get("repo"),
+                    "head_ref": risk.get("head_ref"),
+                    "risk": risk,
+                },
             )
             other = [k for k in _all_pendings(thread_id) if k != key]
             yes_hint = f"**yes {key}**" if other else "**yes**"

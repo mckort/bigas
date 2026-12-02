@@ -675,6 +675,8 @@ def test_prepare_asks_on_medium_risk(monkeypatch):
     assert result["status"] == "complete"
     pending = chat.get_thread(thread["thread_id"]).get("pending_deploy")
     assert pending and pending["risk_level"] == "high"
+    assert isinstance(pending.get("risk"), dict)
+    assert pending["risk"]["risk_level"] == "high"
     blob = "\n".join(m["content"] for m in chat.list_messages(thread["thread_id"]))
     assert "high" in blob.lower()
     assert (
@@ -950,6 +952,14 @@ def test_prepare_confirm_deploys_main(monkeypatch):
     create_release("VFA", name="0.1.0")
     chat = get_chat_store()
     thread = chat.create_thread("user-1", "devops")
+    risk_calls = {"n": 0}
+    stored_risk = _low_risk()
+    stored_risk["head_ref"] = "main"
+
+    def _count_risk(**kwargs):
+        risk_calls["n"] += 1
+        return stored_risk
+
     chat.patch_thread(
         thread["thread_id"],
         pending_deploy={
@@ -958,11 +968,13 @@ def test_prepare_confirm_deploys_main(monkeypatch):
             "version": "0.1.0",
             "risk_level": "high",
             "repo": "mckort/vcfieldassistant",
+            "head_ref": "main",
+            "risk": stored_risk,
             "open_ticket_keys": ["VFA-9"],
         },
     )
 
-    monkeypatch.setattr("bigas.resources.devops.pipeline.check_deployment_risk", _low_risk)
+    monkeypatch.setattr("bigas.resources.devops.pipeline.check_deployment_risk", _count_risk)
 
     def _trigger(**kwargs):
         return {
@@ -982,12 +994,14 @@ def test_prepare_confirm_deploys_main(monkeypatch):
     assert should_run_deploy_pipeline("ja", thread["thread_id"]) is True
     result = run_chat_deploy_pipeline(thread_id=thread["thread_id"], user_message="ja")
     assert result["status"] == "in_progress"
+    assert risk_calls["n"] == 0
     poll = chat.get_thread(thread["thread_id"]).get("pending_deploy_poll")
     assert poll and poll.get("release_version") == "0.1.0"
     assert poll.get("ref") == "main"
     blob = "\n".join(m["content"] for m in chat.list_messages(thread["thread_id"]))
     assert "Deploy VFA 0.1.0" in blob
     assert "deploy-backend.yml #55" in blob
+    assert "🔎 **Pre-check:**" not in blob
 
 
 def test_prepare_yes_wins_over_leftover_release_notes(monkeypatch):
