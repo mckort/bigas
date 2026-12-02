@@ -285,6 +285,18 @@ def _books(today: date) -> Dict[str, Any]:
     return {"configured": True, "companies": rows}
 
 
+def _feature_amounts(raw: Any) -> Dict[str, float]:
+    """Parse a name → number map, skipping values that are not numbers."""
+    if not isinstance(raw, dict):
+        return {}
+    amounts: Dict[str, float] = {}
+    for name, value in raw.items():
+        amount = _num(value)
+        if amount is not None:
+            amounts[str(name)] = amount
+    return amounts
+
+
 def _feature_cost_map(
     report: Dict[str, Any],
     breakdown: Dict[str, Any],
@@ -297,16 +309,13 @@ def _feature_cost_map(
     Agent status needs every feature (including mid-ranked Cursor Implement /
     Autofix), so pass ``prefer_totals=True`` to read ``totals.by_feature``.
     """
-    out: Dict[str, float] = {}
     totals = report.get("totals") if isinstance(report.get("totals"), dict) else {}
     raw = totals.get("by_feature")
-    if prefer_totals and isinstance(raw, dict):
-        for name, value in raw.items():
-            amount = _num(value)
-            if amount is not None:
-                out[str(name)] = amount
-        if out:
-            return out
+    if prefer_totals:
+        from_totals = _feature_amounts(raw)
+        if from_totals:
+            return from_totals
+    out: Dict[str, float] = {}
     for row in breakdown.get("features") or []:
         if not isinstance(row, dict):
             continue
@@ -316,12 +325,7 @@ def _feature_cost_map(
             out[name] = amount
     if out:
         return out
-    if isinstance(raw, dict):
-        for name, value in raw.items():
-            amount = _num(value)
-            if amount is not None:
-                out[str(name)] = amount
-    return out
+    return _feature_amounts(raw)
 
 
 def _ai_spend() -> Dict[str, Any]:
