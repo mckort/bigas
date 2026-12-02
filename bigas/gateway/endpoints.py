@@ -8,7 +8,7 @@ from __future__ import annotations
 from flask import Blueprint, current_app, g, jsonify, request
 
 from bigas.chat.auth import chat_admin_emails, is_chat_admin, require_chat_auth
-from bigas.gateway import budget, policy
+from bigas.gateway import budget, policy, services as gw_services
 from bigas.gateway import service as gw
 from bigas.mcp_urls import mcp_public_base_url
 
@@ -70,6 +70,26 @@ def overview():
                 {"id": key, "label": policy.LEVELS[key]["label"], "summary": policy.LEVELS[key]["summary"]}
                 for key in policy.LEVEL_ORDER
             ],
+            "catalog": {
+                "projects": gw_services.portfolio_keys_for_ui(),
+                "services": gw_services.catalog_for_api(),
+            },
+        }
+    )
+
+
+@gateway_bp.route("/catalog", methods=["GET"])
+@require_chat_auth
+def gateway_catalog():
+    err = _owner_error()
+    if err:
+        return err
+    return jsonify(
+        {
+            "projects": gw_services.portfolio_keys_for_ui(),
+            "services": gw_services.catalog_for_api(),
+            "project_modes": list(gw_services.PROJECT_MODES),
+            "service_modes": list(gw_services.SERVICE_MODES),
         }
     )
 
@@ -82,7 +102,13 @@ def connect():
         return err
     body = request.get_json(silent=True) or {}
     try:
-        agent, token = gw.connect_agent(body.get("name") or "", body.get("level") or "", created_by=_who())
+        agent, token = gw.connect_agent(
+            body.get("name") or "",
+            body.get("level") or "",
+            created_by=_who(),
+            projects=body.get("projects"),
+            services=body.get("services"),
+        )
     except gw.GatewayError as exc:
         return _err(exc)
     return jsonify(
@@ -134,6 +160,14 @@ def change_agent(agent_id: str):
                 kwargs[key] = body.get(key)
         if body.get("resume_budget"):
             kwargs["resume_budget"] = True
+        if "projects" in body:
+            kwargs["projects"] = body.get("projects")
+        if "services" in body:
+            kwargs["services"] = body.get("services")
+        if body.get("apply_level_preset"):
+            kwargs["apply_level_preset"] = True
+        if body.get("confirm_projects"):
+            kwargs["clear_project_confirmation"] = True
         agent = gw.update_agent(agent_id, **kwargs)
     except gw.GatewayError as exc:
         return _err(exc, 404 if "No agent" in str(exc) else 400)

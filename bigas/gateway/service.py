@@ -17,7 +17,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from bigas.gateway import budget, policy
+from bigas.gateway import budget, policy, services as gw_services
 from bigas.gateway.policy import ALLOW, DENY, LEVELS, OWNER, Decision
 from bigas.gateway.store import get_gateway_store, window_key
 from bigas.gateway.tiers import ACT, PROPOSE, TIER_LABELS, is_financial, is_irreversible, tool_tier
@@ -202,14 +202,31 @@ def _new_token(agent_id: str) -> str:
     return f"{TOKEN_PREFIX}{agent_id.replace('-', '')[:12]}_{secrets.token_urlsafe(32)}"
 
 
+def _prepare_agent_policy(agent: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not agent or agent.get("kind") == OWNER:
+        return agent
+    level = agent.get("level") or "look"
+    if "services" not in agent:
+        agent["services"] = gw_services.preset_services_for_level(level)
+    if "projects" not in agent:
+        agent["projects"] = {
+            k: level for k in gw_services.portfolio_keys_for_ui()
+        }
+        agent["needs_project_confirmation"] = True
+    return agent
+
+
 def get_agent(agent_id: str) -> Optional[Dict[str, Any]]:
-    return _cached(f"agent:{agent_id}", lambda: get_gateway_store().get_agent(agent_id))
+    def _load():
+        return _prepare_agent_policy(get_gateway_store().get_agent(agent_id))
+
+    return _cached(f"agent:{agent_id}", _load)
 
 
 def list_agents() -> List[Dict[str, Any]]:
-    agents = get_gateway_store().list_agents()
+    agents = [_prepare_agent_policy(a) for a in get_gateway_store().list_agents()]
     agents.sort(key=lambda a: a.get("created_at") or 0)
-    return agents
+    return [_ for _ in agents if _]
 
 
 def _save_agent(agent: Dict[str, Any]) -> None:
@@ -224,7 +241,14 @@ def _check_level(level: str) -> str:
     return level
 
 
-def connect_agent(name: str, level: str, *, created_by: str = "") -> Tuple[Dict[str, Any], str]:
+def connect_agent(
+    name: str,
+    level: str,
+    *,
+    created_by: str = "",
+    projects: Optional[Dict[str, str]] = None,
+    services: Optional[Dict[str, str]] = None,
+) -> Tuple[Dict[str, Any], str]:
     """Create an agent and its token. The token is returned once and never stored."""
     name = (name or "").strip()
     agent_id = _slug(name)
@@ -259,6 +283,9 @@ def connect_agent(name: str, level: str, *, created_by: str = "") -> Tuple[Dict[
         "paused_by_budget": False,
         "paused_by_budget_month": None,
         "warning_80_sent_month": None,
+        "projects": gw_services.normalize_project_map(projects),
+        "services": gw_services.normalize_service_map(services, level=level),
+        "needs_project_confirmation": False,
     }
     store.put_token(token_hash, agent_id)
     _save_agent(agent)
@@ -371,6 +398,17 @@ def update_agent(agent_id: str, **changes: Any) -> Dict[str, Any]:
             agent["paused_by_budget"] = False
             agent["paused_by_budget_month"] = None
             agent["suspended"] = False
+    if "projects" in changes:
+        agent["projects"] = gw_services.normalize_project_map(changes.get("projects"))
+        agent["needs_project_confirmation"] = False
+    if "services" in changes:
+        agent["services"] = gw_services.normalize_service_map(
+            changes.get("services"), level=agent.get("level") or "look"
+        )
+    if changes.get("clear_project_confirmation"):
+        agent["needs_project_confirmation"] = False
+    if changes.get("apply_level_preset"):
+        agent["services"] = gw_services.preset_services_for_level(agent.get("level") or "look")
     _save_agent(agent)
     return agent
 
@@ -429,14 +467,33 @@ def count_usage(agent: Dict[str, Any], counters: List[str]) -> None:
         store.incr_counter(window_key(name, agent["id"], policy.LIMIT_WINDOWS[name]))
 
 
-def check(agent: Dict[str, Any], tool: str) -> Decision:
+def check(
+    agent: Dict[str, Any],
+    tool: str,
+    arguments: Optional[Dict[str, Any]] = None,
+) -> Decision:
     tier = tool_tier(tool)
     if agent.get("kind") == OWNER:
         return Decision(ALLOW, tier)
+    agent = _prepare_agent_policy(dict(agent)) or agent
     blocked = budget.check_before_call(agent, tool)
     if blocked is not None:
         return blocked
-    return policy.decide(agent, tool, paused=is_paused(), used=_used(agent))
+    return policy.decide(
+        agent, tool, paused=is_paused(), used=_used(agent), arguments=arguments
+    )
+
+
+def policy_context_for_call(
+    tool: str, arguments: Optional[Dict[str, Any]]
+) -> Dict[str, str]:
+    defn = gw_services.service_for_tool(tool)
+    keys = gw_services.extract_project_keys(tool, arguments or {})[0] if defn else []
+    return {
+        "service": defn.id if defn else "",
+        "service_label": defn.label if defn else "",
+        "project_key": keys[0] if keys else "",
+    }
 
 
 def record_monthly_call(
@@ -471,6 +528,7 @@ def _audit_entry(
     arguments: Optional[Dict[str, Any]] = None,
     exec_status: str = "",
 ) -> Dict[str, Any]:
+    ctx = policy_context_for_call(tool, arguments)
     return {
         "ts": time.time(),
         "agent_id": agent["id"],
@@ -485,6 +543,8 @@ def _audit_entry(
         "approval_id": approval_id or None,
         "ms": ms,
         "args": sorted((arguments or {}).keys()),
+        "project_key": ctx.get("project_key") or None,
+        "service": ctx.get("service") or None,
     }
 
 
@@ -648,6 +708,10 @@ def create_approval(
         "result_status": None,
         "result": None,
     }
+    ctx = policy_context_for_call(tool, arguments or {})
+    approval["project_key"] = ctx.get("project_key") or ""
+    approval["service"] = ctx.get("service") or ""
+    approval["service_label"] = ctx.get("service_label") or ""
     get_gateway_store().put_approval(approval)
     if decision is not None:
         count_usage(agent, decision.counters)
@@ -728,10 +792,10 @@ def approve_approval(
         raise GatewayError(f"That request is already {approval['status']}.")
     if args_hash(approval.get("arguments") or {}) != approval.get("args_sha256"):
         raise GatewayError("The stored request was changed after it was made. Deny it.")
-    agent = get_gateway_store().get_agent(approval["agent_id"])
+    agent = get_agent(approval["agent_id"])
     if not agent:
         raise GatewayError("The agent behind this request was removed.")
-    recheck = check(agent, approval["tool"])
+    recheck = check(agent, approval["tool"], arguments=approval.get("arguments"))
     if recheck.outcome == DENY:
         audit(
             agent,
@@ -902,11 +966,22 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
         tips.append(
             "Irreversible and financial tools always need owner approval, even at Operate level."
         )
+    services_map = dict(agent.get("services") or gw_services.preset_services_for_level(agent.get("level") or "look"))
+    projects_map = dict(agent.get("projects") or {})
+    visible_count = len(groups["runs"]) + len(groups["needs_approval"])
     return {
         "agent": agent.get("name"),
         "level": agent.get("level"),
         "summary": level.get("summary", ""),
         "paused": bool(agent.get("suspended")) or is_paused(),
+        "allowed_projects": projects_map,
+        "services": services_map,
+        "needs_project_confirmation": bool(agent.get("needs_project_confirmation")),
+        "tools_summary": {
+            "direct_execution_count": len(groups["runs"]),
+            "requires_approval_count": len(groups["needs_approval"]),
+            "visible_count": visible_count,
+        },
         "runs_directly": groups["runs"],
         "needs_owner_approval": groups["needs_approval"],
         "irreversible_tools": irreversible,
@@ -964,6 +1039,10 @@ def agent_view(agent: Dict[str, Any], tool_names: Optional[List[str]] = None) ->
         "paused_by_budget": bool(agent.get("paused_by_budget")),
         "allow_tools": agent.get("allow_tools") or [],
         "deny_tools": agent.get("deny_tools") or [],
+        "projects": dict(agent.get("projects") or {}),
+        "services": dict(agent.get("services") or gw_services.preset_services_for_level(agent.get("level") or "look")),
+        "needs_project_confirmation": bool(agent.get("needs_project_confirmation")),
+        "portfolio_keys": gw_services.portfolio_keys_for_ui(),
         "token_hint": agent.get("token_hint") or "",
         "created_at": agent.get("created_at"),
         "last_used_at": agent.get("last_used_at"),
@@ -1007,6 +1086,9 @@ def approval_view(approval: Dict[str, Any]) -> Dict[str, Any]:
         "decided_at": approval.get("decided_at"),
         "note": approval.get("note") or "",
         "result": approval.get("result"),
+        "project_key": approval.get("project_key") or "",
+        "service": approval.get("service") or "",
+        "service_label": approval.get("service_label") or "",
     }
 
 

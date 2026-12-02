@@ -441,7 +441,7 @@ def _gateway_call(app: Flask, agent: dict, selected: dict, arguments: dict) -> d
 
     tool_name = selected.get("name") or ""
     args, intent = gateway.split_intent(arguments)
-    decision = gateway.check(agent, tool_name)
+    decision = gateway.check(agent, tool_name, arguments=args)
     if decision.outcome == HOLD:
         approval = gateway.create_approval(agent, selected, args, intent=intent, decision=decision)
         gateway.audit(
@@ -674,7 +674,7 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
 
                 names = [t.get("name") for t in manifest_tools if isinstance(t, dict) and t.get("name")]
                 if agent.get("kind") != "owner":
-                    gw_decision = gateway.check(agent, tool_name)
+                    gw_decision = gateway.check(agent, tool_name, arguments=arguments)
                     if gw_decision.outcome != GW_ALLOW:
                         gateway.audit(
                             agent,
