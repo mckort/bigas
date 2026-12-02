@@ -558,6 +558,32 @@ def test_new_token_revokes_old_one_immediately():
     assert _rpc(client, new, "tools/list").status_code == 200
 
 
+def test_tool_errors_include_message_in_analytics():
+    from bigas.gateway import mcp_analytics
+
+    mcp_analytics.reset_mcp_analytics_for_tests()
+    app = _app()
+    client = app.test_client()
+    _, token = gw.connect_agent("grok", "look")
+
+    denied = _call(client, token, "create_ticket", {"author": "Ada"})
+    assert denied["isError"] is True
+    missing = _call(client, token, "get_approval_status", {"approval_id": "nope"})
+    assert missing["isError"] is True
+
+    by_tool = {
+        e["tool_name"]: e
+        for e in mcp_analytics.get_mcp_analytics_events_for_tests()
+        if e.get("event_type") == "tool_call"
+    }
+    assert by_tool["create_ticket"]["status"] == "error"
+    assert by_tool["create_ticket"]["error_message"]
+    assert by_tool["create_ticket"]["arguments"]["author"] == "Ada"
+    assert by_tool["get_approval_status"]["status"] == "error"
+    assert "approval" in (by_tool["get_approval_status"]["error_message"] or "").lower()
+    mcp_analytics.reset_mcp_analytics_for_tests()
+
+
 def test_whoami_explains_level_and_limits():
     _, token = gw.connect_agent("grok", "operate")
     result = _call(_app().test_client(), token, "gateway_whoami")

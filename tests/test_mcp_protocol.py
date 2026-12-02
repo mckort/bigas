@@ -213,3 +213,58 @@ def test_tools_call_uses_summary_as_text(monkeypatch):
     assert text.startswith("{") is False
     assert result["structuredContent"]["launched"] is True
     assert result["structuredContent"]["summary"].startswith("Autofix is running")
+
+
+def test_tools_call_error_records_status_and_message(monkeypatch):
+    from flask import jsonify
+
+    from bigas.gateway import mcp_analytics
+
+    mcp_analytics.reset_mcp_analytics_for_tests()
+    monkeypatch.setenv("SERVER_URL", "https://mcp.example.test")
+    app = Flask(__name__)
+    app.config["BIGAS_ACCESS_MODE"] = "restricted"
+    app.config["BIGAS_ACCESS_KEYS"] = {"test-key"}
+    app.config["BIGAS_ACCESS_HEADER"] = "X-Bigas-Access-Key"
+
+    @app.route("/mcp/tools/lookup_ticket", methods=["POST"])
+    def lookup_ticket():
+        return jsonify({"error": "ticket missing"}), 404
+
+    def manifest():
+        return {
+            "tools": [
+                {
+                    "name": "lookup_ticket",
+                    "description": "lookup",
+                    "path": "/mcp/tools/lookup_ticket",
+                    "method": "POST",
+                    "parameters": {"type": "object", "properties": {}},
+                }
+            ]
+        }
+
+    register_mcp_jsonrpc_routes(app, manifest)
+    resp = app.test_client().post(
+        "/mcp",
+        headers={"Authorization": "Bearer test-key"},
+        json={
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "lookup_ticket", "arguments": {"author": "Ada"}},
+        },
+    )
+    assert resp.status_code == 200
+    result = resp.get_json()["result"]
+    assert result["isError"] is True
+    events = [
+        e
+        for e in mcp_analytics.get_mcp_analytics_events_for_tests()
+        if e.get("tool_name") == "lookup_ticket"
+    ]
+    assert events
+    assert events[-1]["status"] == "error"
+    assert events[-1]["error_code"] == 404
+    assert "ticket missing" in (events[-1]["error_message"] or "")
+    assert events[-1]["arguments"]["author"] == "Ada"
