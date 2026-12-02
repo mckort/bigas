@@ -40,6 +40,21 @@ Some tools are also tagged **irreversible** or **financial** in the same file (`
 
 Opening a pull request (`create_github_pr`) is not in that set. It stays a Propose action: Propose agents open it directly, and it counts toward proposals per day. `tools/list` follows the level, so a safety-tagged tool from a higher tier stays hidden unless that agent's `allow_tools` names it.
 
+## Per-project and per-service access
+
+Look, Propose and Operate are still **presets**, but the gateway enforces a matrix you edit in the cockpit (**Outside agents** → open an agent):
+
+| Axis | Modes | What it controls |
+|---|---|---|
+| **Projects** | Off · Look · Propose · Operate | Tickets, GitHub, deploys, GA4, and other project-scoped tools for that portfolio key (`bigas/gateway/services.py` extracts `project_key`, issue keys, repos, and sites from each call). |
+| **Services** | Off · Read · Write | GA4, ads platforms, board, GitHub, deploy, Discord side-effects, X drafts, and the rest of the catalog in `bigas/gateway/services.py`. Write still routes irreversible and financial tools through **Needs you**. |
+
+- **Connect:** after picking a level, choose projects (default **none**) and optionally expand **Customize services**.
+- **New agents** start with no projects until you pick them. **Legacy agents** without a stored project list are treated as “all projects at the current level” once, with a cockpit prompt to confirm and save.
+- **`gateway_whoami`** returns `allowed_projects`, `services`, and `tools_summary` so the agent can see its effective surface.
+- **`post_to_discord: true`** on analytics tools requires **Discord** on Write; otherwise the call is denied (not silently stripped).
+- **Accounted** stays Off with copy that the gateway does not proxy books yet.
+
 ## Approvals
 
 When an outside agent calls a tool that needs you — an Act tool at Operate level, or any irreversible or financial tool at any level — Bigas stores the call exactly as sent and answers the agent at once with an `approval_id`. You see the request at the top of **Needs you**, with the agent's reason (agents can add an `_intent` argument), what it will send, and **Approve and run** or **Deny**. Discord gets a short message if `DISCORD_WEBHOOK_URL_GATEWAY` (or the Chief of Staff or Product webhook) is set.
