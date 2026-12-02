@@ -34,33 +34,47 @@ _USAGE_ATTEMPTS = 3
 _USAGE_RETRY_DELAY_SECONDS = 0.75
 
 
+def _matching_run_usage(runs: Any, run_id: str) -> Optional[CursorTokenUsage]:
+    """Return the run that matches ``run_id`` when it has recorded tokens."""
+    rid = (run_id or "").strip()
+    if not rid or not isinstance(runs, list):
+        return None
+    for run in runs:
+        if not isinstance(run, Mapping):
+            continue
+        if str(run.get("id") or "").strip() != rid:
+            continue
+        usage = CursorTokenUsage.from_mapping(run.get("usage") or {})
+        if usage.total_tokens > 0:
+            return usage
+    return None
+
+
 def _usage_from_payload(
     payload: Any, *, run_id: str = ""
 ) -> CursorTokenUsage:
-    """Parse Cursor /usage JSON; prefer totals, then matching run, then sum runs."""
+    """Parse Cursor /usage JSON.
+
+    A requested ``run_id`` wins over agent-level ``totalUsage``, so a multi-run
+    payload reports that run instead of the cumulative agent tokens. Otherwise
+    prefer totals, then the sum of runs.
+    """
     if not isinstance(payload, Mapping):
         return CursorTokenUsage()
 
     total = payload.get("totalUsage") or payload.get("total_usage") or {}
+    runs = payload.get("runs") or []
+    matched = _matching_run_usage(runs, run_id)
+    if matched is not None:
+        return matched
+
     if isinstance(total, Mapping) and total:
         usage = CursorTokenUsage.from_mapping(total)
         if usage.total_tokens > 0:
             return usage
 
-    runs = payload.get("runs") or []
     if not isinstance(runs, list) or not runs:
         return CursorTokenUsage.from_mapping(total if isinstance(total, Mapping) else None)
-
-    rid = (run_id or "").strip()
-    if rid:
-        for run in runs:
-            if not isinstance(run, Mapping):
-                continue
-            if str(run.get("id") or "").strip() != rid:
-                continue
-            usage = CursorTokenUsage.from_mapping(run.get("usage") or {})
-            if usage.total_tokens > 0:
-                return usage
 
     inp = out = cw = cr = 0
     for run in runs:

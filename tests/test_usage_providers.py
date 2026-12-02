@@ -1003,6 +1003,50 @@ class CursorProviderTests(unittest.TestCase):
         self.assertEqual(usage.output_tokens, 50)
         self.assertEqual(usage.cache_read_tokens, 100)
 
+    def test_usage_from_payload_run_id_beats_total_usage(self):
+        from bigas.providers.usage.cursor import _usage_from_payload
+
+        usage = _usage_from_payload(
+            {
+                "totalUsage": {
+                    "inputTokens": 9000,
+                    "outputTokens": 900,
+                    "totalTokens": 9900,
+                },
+                "runs": [
+                    {
+                        "id": "run-other",
+                        "usage": {"inputTokens": 4000, "outputTokens": 400},
+                    },
+                    {
+                        "id": "run-wanted",
+                        "usage": {"inputTokens": 500, "outputTokens": 50},
+                    },
+                ],
+            },
+            run_id="run-wanted",
+        )
+        self.assertEqual(usage.input_tokens, 500)
+        self.assertEqual(usage.output_tokens, 50)
+
+        cumulative = _usage_from_payload(
+            {
+                "totalUsage": {
+                    "inputTokens": 9000,
+                    "outputTokens": 900,
+                },
+                "runs": [
+                    {
+                        "id": "run-other",
+                        "usage": {"inputTokens": 4000, "outputTokens": 400},
+                    },
+                ],
+            },
+            run_id="run-missing",
+        )
+        self.assertEqual(cumulative.input_tokens, 9000)
+        self.assertEqual(cumulative.output_tokens, 900)
+
 
 class GcpBillingTests(unittest.TestCase):
     @patch.dict(
