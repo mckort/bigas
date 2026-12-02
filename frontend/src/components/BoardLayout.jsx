@@ -15,6 +15,7 @@ import {
   fetchTicket,
   fetchTicketAttachmentBlob,
   fetchTicketByKey,
+  releaseTicketClaim,
   markProjectReleaseReleased,
   shipProjectRelease,
   updateProjectRelease,
@@ -380,6 +381,43 @@ function TicketLinks({ ticket, className = '' }) {
   )
 }
 
+function claimIsActive(ticket) {
+  const holder = String(ticket?.claimed_by || '').trim()
+  const expires = ticket?.claim_expires_at
+  if (!holder || !expires) return false
+  const end = new Date(expires)
+  if (Number.isNaN(end.getTime())) return false
+  return end.getTime() > Date.now()
+}
+
+function claimBadgeLabel(ticket) {
+  if (!claimIsActive(ticket)) return ''
+  const holder = String(ticket.claimed_by || '').trim()
+  const claimedAt = ticket.claimed_at
+  let rel = ''
+  if (claimedAt) {
+    const start = new Date(claimedAt)
+    if (!Number.isNaN(start.getTime())) {
+      const mins = Math.max(0, Math.round((Date.now() - start.getTime()) / 60000))
+      rel = mins < 1 ? 'just now' : `${mins}m ago`
+    }
+  }
+  return `Claimed by ${holder}${rel ? ` · ${rel}` : ''}`
+}
+
+function ClaimBadge({ ticket }) {
+  const label = claimBadgeLabel(ticket)
+  if (!label) return null
+  return (
+    <p
+      className="text-[11px] text-amber-700 dark:text-amber-300 mt-1 truncate max-w-full"
+      title={label}
+    >
+      🔒 <span className="inline-block max-w-[120px] sm:max-w-none truncate align-bottom">{label}</span>
+    </p>
+  )
+}
+
 function TicketCard({
   ticket,
   parentEpic,
@@ -501,6 +539,7 @@ function TicketCard({
         }
       />
       <TicketLinks ticket={ticket} className="mt-2" />
+      <ClaimBadge ticket={ticket} />
       {cycleLabel && (
         <p className="text-[11px] text-muted mt-2">{cycleLabel}</p>
       )}
@@ -962,7 +1001,7 @@ function TicketComments({ ticketId }) {
   )
 }
 
-function TicketModal({ ticket, columns, board, initialStatus, initialParentKey, initialParentKrId, epics, releases, saveError, onSaveError, onClose, onSave, onDelete }) {
+function TicketModal({ ticket, columns, board, initialStatus, initialParentKey, initialParentKrId, epics, releases, saveError, onSaveError, onClose, onSave, onDelete, onClaimReleased }) {
   const labelEditorRef = useRef(null)
   const [form, setForm] = useState({
     title: ticket?.title || '',
@@ -995,6 +1034,8 @@ function TicketModal({ ticket, columns, board, initialStatus, initialParentKey, 
   const [pendingFiles, setPendingFiles] = useState([])
   const [attachmentRefreshToken, setAttachmentRefreshToken] = useState(0)
   const [saving, setSaving] = useState(false)
+  const [releasingClaim, setReleasingClaim] = useState(false)
+  const activeClaim = !isNew && claimIsActive(ticket)
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -1254,6 +1295,35 @@ function TicketModal({ ticket, columns, board, initialStatus, initialParentKey, 
               ))}
             </select>
           </label>
+          {activeClaim && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex flex-col sm:flex-row sm:items-center gap-3">
+              <p className="text-sm flex-1 min-w-0 truncate" title={claimBadgeLabel(ticket)}>
+                🔒 {claimBadgeLabel(ticket)}
+              </p>
+              <button
+                type="button"
+                disabled={releasingClaim}
+                className="min-h-[44px] min-w-[44px] px-4 py-2 text-sm rounded-lg border border-border bg-elevated hover:bg-surface disabled:opacity-50"
+                onClick={async () => {
+                  setReleasingClaim(true)
+                  onSaveError?.('')
+                  try {
+                    await releaseTicketClaim(ticket.key, { force: true })
+                    const refreshed = await fetchTicketByKey(ticket.key)
+                    if (refreshed?.ticket) {
+                      onClaimReleased?.(refreshed.ticket)
+                    }
+                  } catch (err) {
+                    onSaveError?.(err.message || 'Could not release claim')
+                  } finally {
+                    setReleasingClaim(false)
+                  }
+                }}
+              >
+                {releasingClaim ? 'Releasing…' : 'Force release'}
+              </button>
+            </div>
+          )}
           {board?.workflow_enabled && (
             <label className="block text-sm">
               <span className="text-muted text-xs">Release</span>
@@ -2469,6 +2539,10 @@ export default function BoardLayout({ user, onLogout, onDiscussTicket, onSwitchV
           onClose={closeModal}
           onSave={handleSave}
           onDelete={handleDeleteTicket}
+          onClaimReleased={(t) => {
+            setModalTicket(t)
+            loadTickets()
+          }}
         />
       )}
       {showReleases && activeBoard?.project_key && (

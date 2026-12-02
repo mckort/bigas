@@ -183,6 +183,13 @@ export async function fetchTicketByKey(key) {
   return apiFetch(`/api/tickets/by-key/${encodeURIComponent(key)}`)
 }
 
+export async function releaseTicketClaim(key, { force = true } = {}) {
+  return apiFetch(`/api/tickets/by-key/${encodeURIComponent(key)}/release-claim`, {
+    method: 'POST',
+    body: JSON.stringify({ force }),
+  })
+}
+
 export async function fetchTicket(ticketId) {
   return apiFetch(`/api/tickets/${ticketId}`)
 }
