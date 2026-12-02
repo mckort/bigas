@@ -111,3 +111,127 @@ def test_default_ttl_env(monkeypatch):
     assert default_claim_ttl_seconds() == 120
     monkeypatch.delenv("BIGAS_TICKET_CLAIM_TTL_SECONDS", raising=False)
     assert default_claim_ttl_seconds() == 7200
+
+
+def test_automation_claim_keeps_assignee():
+    from bigas.tickets.claims import finish_automation_claim, try_automation_claim
+
+    store = get_ticket_store()
+    board = store.create_board("dev-user", name="Bigas", project_key="BIG")
+    store.create_ticket(
+        board["board_id"],
+        title="Keep assignee",
+        key="BIG-910",
+        assignee={"type": "human", "id": "marcus", "display_name": "Marcus"},
+    )
+    ok, reason = try_automation_claim("BIG-910")
+    assert ok, reason
+    ticket = store.get_ticket_by_key("BIG-910")
+    assert ticket.get("claimed_by") == "bigas-internal-worker"
+    assert ticket.get("assignee", {}).get("id") == "marcus"
+    finish_automation_claim("BIG-910")
+    released = store.get_ticket_by_key("BIG-910")
+    assert not claim_is_active(released)
+    assert released.get("assignee", {}).get("id") == "marcus"
+
+
+def test_conflict_message_omits_blank_expiry():
+    from bigas.tickets.claims import _conflict_message
+
+    assert _conflict_message("grok", "") == "Card already claimed by grok"
+    assert _conflict_message("grok", "not-a-date") == "Card already claimed by grok"
+    timed = _conflict_message("grok", "2026-12-02T15:04:00+00:00")
+    assert timed == "Card already claimed by grok until 15:04 UTC"
+
+
+def test_resolve_claim_actor_from_gateway_agent():
+    from flask import Flask, g
+
+    from bigas.tickets.claims import resolve_claim_actor
+
+    app = Flask(__name__)
+    with app.test_request_context("/mcp/tools/claim_ticket", method="POST"):
+        g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
+        claimer_id, assignee = resolve_claim_actor()
+    assert claimer_id == "grok-growth"
+    assert assignee["type"] == "agent"
+    assert assignee["display_name"] == "Grok Growth"
+
+
+def test_resolve_claim_actor_requires_identity():
+    from flask import Flask
+
+    from bigas.tickets.claims import resolve_claim_actor
+
+    app = Flask(__name__)
+    with app.test_request_context("/mcp/tools/claim_ticket", method="POST"):
+        with pytest.raises(TicketClaimError, match="Could not resolve claiming agent"):
+            resolve_claim_actor()
+
+
+@pytest.fixture
+def client(monkeypatch, memory_ticket_store):
+    monkeypatch.setenv("GA4_PROPERTY_ID", "test-property")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("CHAT_ENABLED", "true")
+    monkeypatch.setenv("CHAT_AUTH_MODE", "dev")
+    monkeypatch.setenv("CHAT_DEV_TOKEN", "test-dev-token")
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    monkeypatch.setenv("BIGAS_ACCESS_MODE", "open")
+    monkeypatch.setenv("BIGAS_AGENT_GATEWAY", "off")
+    from app import create_app
+
+    app = create_app()
+    # TicketService binds get_ticket_store at import. Point it at this test's store.
+    monkeypatch.setattr("bigas.tickets.service.get_ticket_store", lambda: memory_ticket_store)
+    app.config["TESTING"] = True
+    with app.test_client() as test_client:
+        yield test_client
+
+
+def _auth_headers():
+    return {"Authorization": "Bearer test-dev-token", "Content-Type": "application/json"}
+
+
+def test_claim_ticket_missing_actor_is_400(client):
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-912")
+    resp = client.post("/mcp/tools/claim_ticket", json={"issue_key": "BIG-912"})
+    assert resp.status_code == 400
+    body = resp.get_json()
+    assert body["ok"] is False
+    assert "resolve" in body["error"].lower()
+
+
+def test_claim_ticket_uses_bound_gateway_agent(client):
+    from bigas.tickets.claims import bound_gateway_agent
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-913")
+    agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
+    with bound_gateway_agent(agent):
+        resp = client.post("/mcp/tools/claim_ticket", json={"issue_key": "BIG-913"})
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    ticket = resp.get_json()["ticket"]
+    assert ticket["claimed_by"] == "grok-growth"
+    assert ticket["assignee"]["id"] == "grok-growth"
+
+
+def test_release_claim_forbidden_when_board_missing(client, memory_ticket_store):
+    store = memory_ticket_store
+    board = store.create_board("dev-user", name="Bigas", project_key="BIG")
+    store.create_ticket(board["board_id"], title="Orphan", key="BIG-914")
+    allowed = client.post(
+        "/api/tickets/by-key/BIG-914/release-claim",
+        headers=_auth_headers(),
+        json={"force": True},
+    )
+    assert allowed.status_code == 200, allowed.get_data(as_text=True)
+    store.get_board = lambda _board_id: None
+    resp = client.post(
+        "/api/tickets/by-key/BIG-914/release-claim",
+        headers=_auth_headers(),
+        json={"force": True},
+    )
+    assert resp.status_code == 403, resp.get_data(as_text=True)
+    assert resp.get_json()["error"] == "Forbidden"

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterator, Optional, Tuple
 
 from bigas.tickets.actors import (
     ACTOR_HEADER,
@@ -16,6 +18,13 @@ from bigas.tickets.actors import (
 CLAIM_AUDIT_MAX = 100
 INTERNAL_AUTOMATION_AGENT = "bigas-internal-worker"
 DEFAULT_TTL_SECONDS = 7200
+
+# Gateway dispatch runs the tool in a nested request. The agent dict is kept
+# here so that request can copy it onto flask.g.gateway_agent.
+_GATEWAY_AGENT: ContextVar[Optional[Dict[str, Any]]] = ContextVar(
+    "bigas_claim_gateway_agent",
+    default=None,
+)
 
 
 class TicketClaimConflict(RuntimeError):
@@ -102,16 +111,14 @@ def _append_claim_audit(
 
 
 def _conflict_message(claimed_by: str, expires_at: str) -> str:
-    expiry = (expires_at or "").strip()
-    if expiry:
-        try:
-            dt = parse_claim_time(expiry)
-            if dt:
-                expiry = dt.strftime("%H:%M UTC")
-        except Exception:
-            pass
+    raw = (expires_at or "").strip()
+    expiry = ""
+    if raw:
+        dt = parse_claim_time(raw)
+        if dt:
+            expiry = dt.strftime("%H:%M UTC")
     holder = claimed_by or "another agent"
-    return f"Card already claimed by {holder} until {expiry}"
+    return f"Card already claimed by {holder}{f' until {expiry}' if expiry else ''}"
 
 
 def _claim_assignee(claimer_id: str, explicit: Any = None) -> Dict[str, str]:
@@ -133,7 +140,7 @@ def compute_claim_updates(
     ticket: Dict[str, Any],
     *,
     claimer_id: str,
-    assignee: Dict[str, str],
+    assignee: Optional[Dict[str, str]],
     ttl_seconds: int,
     now: Optional[datetime] = None,
 ) -> Tuple[Dict[str, Any], str]:
@@ -176,10 +183,11 @@ def compute_claim_updates(
         "claimed_at": moment.isoformat(),
         "claim_expires_at": new_expires.isoformat(),
         "claim_lock_version": version,
-        "assignee": assignee,
         "claim_audit": audit,
         "updated_at": _utcnow_iso(),
     }
+    if assignee is not None:
+        updates["assignee"] = assignee
     return updates, event
 
 
@@ -258,6 +266,37 @@ def clear_claim_field_updates(ticket: Dict[str, Any], *, reason: str = "status_c
     }
 
 
+def actor_from_gateway_agent(agent: Dict[str, Any]) -> Dict[str, str]:
+    return agent_actor_from_gateway(agent)
+
+
+@contextmanager
+def bound_gateway_agent(agent: Optional[Dict[str, Any]]) -> Iterator[None]:
+    """Remember the gateway agent across the nested tool request."""
+    if not isinstance(agent, dict) or not (agent.get("id") or agent.get("name")):
+        yield
+        return
+    token = _GATEWAY_AGENT.set(agent)
+    try:
+        yield
+    finally:
+        _GATEWAY_AGENT.reset(token)
+
+
+def bind_request_gateway_agent() -> None:
+    """Copy the dispatching gateway agent onto flask.g for this request."""
+    agent = _GATEWAY_AGENT.get()
+    if not isinstance(agent, dict):
+        return
+    try:
+        from flask import g, has_request_context
+
+        if has_request_context():
+            g.gateway_agent = agent
+    except Exception:
+        return
+
+
 def resolve_claim_actor(
     *,
     explicit: Any = None,
@@ -268,13 +307,19 @@ def resolve_claim_actor(
         claimer_id = str(assignee.get("id") or "").strip().lower()
         return claimer_id, assignee
     try:
-        from flask import has_request_context, request
+        from flask import g, has_request_context, request
 
         if has_request_context():
             header = actor_from_header(request.headers.get(ACTOR_HEADER))
             if header:
                 claimer_id = str(header.get("id") or "").strip().lower()
                 return claimer_id, header
+            agent = getattr(g, "gateway_agent", None)
+            if isinstance(agent, dict) and (agent.get("id") or agent.get("name")):
+                gateway_actor = actor_from_gateway_agent(agent)
+                claimer_id = str(gateway_actor.get("id") or "").strip().lower()
+                if claimer_id:
+                    return claimer_id, gateway_actor
     except Exception:
         pass
     fallback = (fallback_id or "").strip().lower()
@@ -282,10 +327,6 @@ def resolve_claim_actor(
         assignee = _claim_assignee(fallback)
         return fallback, assignee
     raise TicketClaimError("Could not resolve claiming agent (set X-Bigas-Actor or claimer_id)")
-
-
-def actor_from_gateway_agent(agent: Dict[str, Any]) -> Dict[str, str]:
-    return agent_actor_from_gateway(agent)
 
 
 class TicketClaimService:
@@ -303,12 +344,14 @@ class TicketClaimService:
         claimer_id: str,
         assignee: Optional[Dict[str, str]] = None,
         ttl_seconds: Optional[int] = None,
+        keep_assignee: bool = False,
     ) -> Dict[str, Any]:
         key = (issue_key or "").strip().upper()
         if not key:
             raise TicketClaimError("issue_key is required")
         ttl = ttl_seconds if ttl_seconds is not None else default_claim_ttl_seconds()
-        actor = assignee or _claim_assignee(claimer_id)
+        # keep_assignee leaves the card's assignee alone (internal automation).
+        actor = None if keep_assignee else (assignee or _claim_assignee(claimer_id))
         ticket = self._store.claim_ticket(
             key,
             claimer_id=claimer_id,
@@ -362,7 +405,12 @@ def try_automation_claim(
 ) -> Tuple[bool, str]:
     """Claim a card for an internal AI pipeline step. Returns (ok, reason)."""
     try:
-        TicketClaimService().claim(issue_key, claimer_id=agent_id)
+        TicketClaimService().claim(
+            issue_key,
+            claimer_id=agent_id,
+            assignee=None,
+            keep_assignee=True,
+        )
         return True, ""
     except TicketClaimConflict as exc:
         return False, str(exc)

@@ -143,7 +143,7 @@ API: `GET /api/agent-runs` (filters: `agent`, `card_id`, `outcome`), `GET /api/a
 
 Before changing a card, outside agents should call **`claim_ticket`** (Propose tier). Bigas sets `claimed_by`, `claimed_at`, and `claim_expires_at` in one Firestore transaction (or in-memory lock in tests), sets **assignee** to the claiming agent, and returns **409** if another agent still holds an active lease. Call **`heartbeat_ticket`** on long runs and **`release_ticket`** when you finish. Use **`search_tickets`** with `unclaimed_only: true` to find free work.
 
-Internal AI column triggers (Research, Design, Implement) claim as `bigas-internal-worker` and skip when an external agent already holds the lock. The board shows a lock badge; the ticket detail modal includes **Force release** for the board owner.
+Internal AI column triggers (Research, Design, Implement) claim as `bigas-internal-worker` without changing the card's assignee, and skip when an external agent already holds the lock. The board shows a lock badge; the ticket detail modal includes **Force release** for the board owner.
 
 Default lease: **2 hours** (`BIGAS_TICKET_CLAIM_TTL_SECONDS`, default 7200). Expired claims can be taken over; the event is stored on the card's `claim_audit` trail.
 

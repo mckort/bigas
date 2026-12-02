@@ -1008,7 +1008,7 @@ class MemoryTicketStore:
         issue_key: str,
         *,
         claimer_id: str,
-        assignee: Dict[str, Any],
+        assignee: Optional[Dict[str, Any]],
         ttl_seconds: int,
     ) -> Optional[Dict[str, Any]]:
         from bigas.tickets.claims import TicketClaimConflict, compute_claim_updates
@@ -1895,7 +1895,7 @@ class FirestoreTicketStore:
         issue_key: str,
         *,
         claimer_id: str,
-        assignee: Dict[str, Any],
+        assignee: Optional[Dict[str, Any]],
         ttl_seconds: int,
     ) -> Optional[Dict[str, Any]]:
         from google.cloud import firestore

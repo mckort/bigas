@@ -210,7 +210,7 @@ def ticket_release_claim(key: str):
     from bigas.tickets.store import get_ticket_store
 
     board = get_ticket_store().get_board(ticket.get("board_id") or "")
-    if board and board.get("user_id") != user_id:
+    if not board or board.get("user_id") != user_id:
         return jsonify({"error": "Forbidden"}), 403
     body = request.get_json(silent=True) or {}
     force = str(body.get("force", "true")).strip().lower() not in {"0", "false", "no"}

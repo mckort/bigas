@@ -1308,10 +1308,16 @@ function TicketModal({ ticket, columns, board, initialStatus, initialParentKey, 
                   setReleasingClaim(true)
                   onSaveError?.('')
                   try {
-                    await releaseTicketClaim(ticket.key, { force: true })
-                    const refreshed = await fetchTicketByKey(ticket.key)
-                    if (refreshed?.ticket) {
-                      onClaimReleased?.(refreshed.ticket)
+                    const res = await releaseTicketClaim(ticket.key, { force: true })
+                    let refreshed = null
+                    try {
+                      refreshed = await fetchTicketByKey(ticket.key)
+                    } catch {
+                      refreshed = null
+                    }
+                    const released = res?.ticket || refreshed?.ticket
+                    if (released) {
+                      onClaimReleased?.(released)
                     }
                   } catch (err) {
                     onSaveError?.(err.message || 'Could not release claim')

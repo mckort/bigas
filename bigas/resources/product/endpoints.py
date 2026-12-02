@@ -950,15 +950,6 @@ def _claim_ticket_response(data: dict, *, action: str = "claim"):
     issue_key = str(data.get("issue_key") or data.get("key") or "").strip()
     if not issue_key:
         return jsonify({"ok": False, "error": "issue_key is required"}), 400
-    claimer_id = str(data.get("claimer_id") or "").strip()
-    if claimer_id:
-        assignee = None
-        actor_id = claimer_id.lower()
-    else:
-        actor_id, assignee = resolve_claim_actor(
-            explicit=data.get("assignee"),
-            fallback_id=str(data.get("agent_id") or ""),
-        )
     ttl_raw = data.get("ttl_seconds") if action == "claim" else data.get("extend_by_seconds")
     try:
         ttl = int(ttl_raw) if ttl_raw is not None else default_claim_ttl_seconds()
@@ -966,6 +957,15 @@ def _claim_ticket_response(data: dict, *, action: str = "claim"):
         ttl = default_claim_ttl_seconds()
     service = TicketClaimService()
     try:
+        claimer_id = str(data.get("claimer_id") or "").strip()
+        if claimer_id:
+            assignee = None
+            actor_id = claimer_id.lower()
+        else:
+            actor_id, assignee = resolve_claim_actor(
+                explicit=data.get("assignee"),
+                fallback_id=str(data.get("agent_id") or ""),
+            )
         if action == "release":
             ticket = service.release(
                 issue_key,
