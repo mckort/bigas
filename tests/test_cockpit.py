@@ -1711,6 +1711,121 @@ def test_newest_successful_sha_keeps_the_successful_run_timestamp():
     )
     assert (sha, at) == ("abc", "2026-11-12T08:00:00Z")
     assert newest_successful_sha([]) == ("", "")
+    sha, at = newest_successful_sha(
+        [
+            {
+                "conclusion": "success",
+                "head_sha": "other",
+                "head_branch": "feature",
+                "updated_at": "2026-11-12T16:00:00Z",
+            },
+            {
+                "conclusion": "success",
+                "head_sha": "main-sha",
+                "head_branch": "main",
+                "updated_at": "2026-11-12T08:00:00Z",
+            },
+        ],
+        production="main",
+    )
+    assert (sha, at) == ("main-sha", "2026-11-12T08:00:00Z")
+
+
+def test_workflow_ahead_ignores_github_branch_filter_omitting_latest_dispatch(monkeypatch):
+    """GitHub branch=main can hide the newest workflow_dispatch deploy on main."""
+    from types import SimpleNamespace
+
+    from bigas.cockpit_freshness import fetch_deploy_freshness, reset_cache_for_tests
+
+    reset_cache_for_tests()
+
+    class Git:
+        def __init__(self):
+            self.branch_filtered = False
+            self.compared = []
+
+        def list_workflow_runs(self, owner, name, workflow, branch=None, limit=10):
+            # Reproduce the API quirk: branch=main drops the newest success.
+            if branch:
+                self.branch_filtered = True
+                return [
+                    {
+                        "conclusion": "success",
+                        "head_sha": "sha-morning",
+                        "head_branch": "main",
+                        "updated_at": "2026-12-02T07:20:00Z",
+                    }
+                ]
+            return [
+                {
+                    "conclusion": "success",
+                    "head_sha": "sha-now",
+                    "head_branch": "main",
+                    "updated_at": "2026-12-02T17:47:00Z",
+                },
+                {
+                    "conclusion": "success",
+                    "head_sha": "sha-feature",
+                    "head_branch": "cursor/other",
+                    "updated_at": "2026-12-02T16:00:00Z",
+                },
+                {
+                    "conclusion": "success",
+                    "head_sha": "sha-morning",
+                    "head_branch": "main",
+                    "updated_at": "2026-12-02T07:20:00Z",
+                },
+            ]
+
+        def get_ref_sha(self, owner, name, ref):
+            return "sha-now"
+
+        def compare_refs(self, owner, name, base, head):
+            self.compared.append((base, head))
+            return {
+                "ahead_by": 3,
+                "total_commits": 3,
+                "commits": [
+                    {
+                        "sha": "aaa",
+                        "html_url": "https://github.com/mckort/bigas/commit/aaa",
+                        "commit": {"message": "BIG-258: already deployed"},
+                    }
+                ],
+            }
+
+    target = SimpleNamespace(
+        repo="mckort/bigas",
+        dispatch_repo="mckort/bigas",
+        workflows=["deploy.yml"],
+    )
+    monkeypatch.setattr("bigas.resources.devops.config.resolve_deploy_target", lambda **kwargs: target)
+
+    class Cfg:
+        def base_branch_for_repo(self, repo):
+            return "main"
+
+    monkeypatch.setattr(
+        "bigas.resources.product.jira_automation.config.JiraAutomationConfig.from_env",
+        lambda: Cfg(),
+    )
+
+    git = Git()
+    result = fetch_deploy_freshness(
+        git,
+        {
+            "key": "BIG",
+            "mode": "versioned",
+            "release_mode": "development",
+            "version": "",
+            "need_latest": False,
+        },
+    )
+    assert git.branch_filtered is False
+    assert git.compared == []
+    assert result["ahead"] is False
+    assert result["pending"] == []
+    assert result["pending_count"] == 0
 
 
 def test_workflow_ahead_ignores_a_failed_run_on_the_same_sha(monkeypatch):
