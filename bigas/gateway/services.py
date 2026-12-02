@@ -47,9 +47,15 @@ CATALOG: Dict[str, ServiceDefinition] = {
         "gateway_meta",
         "Gateway meta",
         "global",
-        _s("gateway_whoami", "get_approval_status", "list_my_approvals"),
+        _s(
+            "gateway_whoami",
+            "get_approval_status",
+            "list_my_approvals",
+            "get_job_status",
+            "get_job_result",
+        ),
         _s(),
-        notes="Always on for connected agents.",
+        notes="Always on for connected agents. Job status tools poll any async job, not one project.",
     ),
     "board_tickets": ServiceDefinition(
         "board_tickets",
@@ -118,8 +124,6 @@ CATALOG: Dict[str, ServiceDefinition] = {
             "get_stored_reports",
             "get_latest_report",
             "analyze_underperforming_pages",
-            "get_job_status",
-            "get_job_result",
         ),
         _s(),
     ),
@@ -522,13 +526,15 @@ def project_mode(agent: Dict[str, Any], project_key: str) -> str:
 
 
 def strictest_project_level(modes: Iterable[str]) -> str:
-    order = {"operate": 3, "propose": 2, "look": 1, PROJECT_OFF: 0}
-    best = PROJECT_OFF
-    best_rank = -1
+    """Least permissive project mode. Off and unknown values are ignored."""
+    order = {"look": 1, "propose": 2, "operate": 3}
+    best = ""
+    best_rank = 99
     for m in modes:
-        m = (m or PROJECT_OFF).lower()
-        rank = order.get(m, 0)
-        if rank > best_rank:
-            best_rank = rank
-            best = m if rank else PROJECT_OFF
-    return best if best != PROJECT_OFF else ""
+        m = (m or "").strip().lower()
+        rank = order.get(m)
+        if rank is None or rank >= best_rank:
+            continue
+        best_rank = rank
+        best = m
+    return best

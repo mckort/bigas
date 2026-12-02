@@ -7,6 +7,7 @@ checked, counted and logged; Act tools wait in the approval queue.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -203,7 +204,14 @@ def _new_token(agent_id: str) -> str:
 
 
 def _prepare_agent_policy(agent: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    if not agent or agent.get("kind") == OWNER:
+    """Return a deep copy with policy defaults filled in.
+
+    Callers can mutate the result without changing the store row or a later read.
+    """
+    if not agent:
+        return agent
+    agent = copy.deepcopy(agent)
+    if agent.get("kind") == OWNER:
         return agent
     level = agent.get("level") or "look"
     if "services" not in agent:
@@ -220,18 +228,34 @@ def get_agent(agent_id: str) -> Optional[Dict[str, Any]]:
     def _load():
         return _prepare_agent_policy(get_gateway_store().get_agent(agent_id))
 
-    return _cached(f"agent:{agent_id}", _load)
+    loaded = _cached(f"agent:{agent_id}", _load)
+    if not isinstance(loaded, dict):
+        return loaded
+    return copy.deepcopy(loaded)
 
 
 def list_agents() -> List[Dict[str, Any]]:
-    agents = [_prepare_agent_policy(a) for a in get_gateway_store().list_agents()]
+    agents = [
+        prepared
+        for prepared in (_prepare_agent_policy(row) for row in get_gateway_store().list_agents())
+        if prepared
+    ]
     agents.sort(key=lambda a: a.get("created_at") or 0)
-    return [_ for _ in agents if _]
+    return agents
+
+
+def _agent_cache_keys(agent: Dict[str, Any]) -> List[str]:
+    """Every in-process lookup key for this agent (id and token hash)."""
+    keys = [f"agent:{agent['id']}"]
+    token_hash = agent.get("token_hash")
+    if token_hash:
+        keys.append(f"tok:{token_hash}")
+    return keys
 
 
 def _save_agent(agent: Dict[str, Any]) -> None:
     get_gateway_store().put_agent(agent)
-    _forget(f"agent:{agent['id']}")
+    _forget(*_agent_cache_keys(agent))
 
 
 def _check_level(level: str) -> str:

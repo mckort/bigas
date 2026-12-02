@@ -36,7 +36,7 @@ Pick one level per agent. Start low; you can change the level later without a ne
 
 Every tool has a tier: **Look**, **Propose**, **Act** or **Never** (`bigas/gateway/tiers.py`). A new tool that is not classified counts as **Act**, so it waits for you until someone gives it a tier. **Never** tools (cleanup jobs, OAuth code exchange, webhooks) are off for every outside agent.
 
-Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). An outside agent at **any** level — Look, Propose or Operate — always waits for your approval on those tools; Operate cannot bypass them. Each of those requests counts toward **10 approval requests per day** at every level, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag. Owner credentials still run everything directly.
+Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). Those never run directly. When the project's level allows that tier and the service is on Write, the call waits for your approval; Operate cannot skip that wait. A Look or Propose project cannot ask to deploy, and Deploy or Releases left on Read cannot be approved into a deploy or hotfix. Each approval request counts toward **10 approval requests per day** at every level, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag. Owner credentials still run everything directly.
 
 Opening a pull request (`create_github_pr`) is not in that set. It stays a Propose action: Propose agents open it directly, and it counts toward proposals per day. `tools/list` follows the level, so a safety-tagged tool from a higher tier stays hidden unless that agent's `allow_tools` names it.
 
@@ -51,13 +51,15 @@ Look, Propose and Operate are still **presets**, but the gateway enforces a matr
 
 - **Connect:** after picking a level, choose projects (default **none**) and optionally expand **Customize services**.
 - **New agents** start with no projects until you pick them. **Legacy agents** without a stored project list are treated as “all projects at the current level” once, with a cockpit prompt to confirm and save.
+- A project-scoped call must name a project, issue, repo, or site. An empty argument object is refused. A call that names several projects is limited to the strictest of those levels, and each project must allow the tool's tier.
+- `get_job_status` and `get_job_result` are global gateway tools. They poll any async job and do not need a project or Google Analytics.
 - **`gateway_whoami`** returns `allowed_projects`, `services`, and `tools_summary` so the agent can see its effective surface.
 - **`post_to_discord: true`** on analytics tools requires **Discord** on Write; otherwise the call is denied (not silently stripped).
 - **Accounted** stays Off with copy that the gateway does not proxy books yet.
 
 ## Approvals
 
-When an outside agent calls a tool that needs you — an Act tool at Operate level, or any irreversible or financial tool at any level — Bigas stores the call exactly as sent and answers the agent at once with an `approval_id`. You see the request at the top of **Needs you**, with the agent's reason (agents can add an `_intent` argument), what it will send, and **Approve and run** or **Deny**. Discord gets a short message if `DISCORD_WEBHOOK_URL_GATEWAY` (or the Chief of Staff or Product webhook) is set.
+When an outside agent calls a tool that needs you — an Act tool on an Operate project, or an irreversible or financial tool whose project level and service Write mode allow it — Bigas stores the call exactly as sent and answers the agent at once with an `approval_id`. You see the request at the top of **Needs you**, with the agent's reason (agents can add an `_intent` argument), what it will send, and **Approve and run** or **Deny**. Discord gets a short message if `DISCORD_WEBHOOK_URL_GATEWAY` (or the Chief of Staff or Product webhook) is set.
 
 - Approve runs the stored call, not a new one. If it was changed after it was made, Bigas refuses to run it.
 - Pause, level and limits are checked again when you approve.

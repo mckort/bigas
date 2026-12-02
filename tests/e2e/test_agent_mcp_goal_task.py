@@ -165,7 +165,7 @@ def _seed_goal_linked_task() -> Tuple[str, str]:
 
 def test_external_agent_completes_goal_linked_task_via_mcp(app):
     issue_key, ticket_id = _seed_goal_linked_task()
-    _, token = gw.connect_agent(AGENT_NAME, "propose")
+    _, token = gw.connect_agent(AGENT_NAME, "propose", projects={"BIG": "propose"})
     client = app.test_client()
     agent = ExternalMcpClient(client, token)
 
@@ -199,7 +199,7 @@ def test_external_agent_completes_goal_linked_task_via_mcp(app):
 
     search = agent.call_tool(
         "search_tickets",
-        {"jql": f'key = {issue_key} AND text ~ "telemetry"'},
+        {"project_key": "BIG", "jql": f'key = {issue_key} AND text ~ "telemetry"'},
     )
     assert search.get("isError") is False
     issues = search["structuredContent"].get("issues") or []
@@ -232,10 +232,10 @@ def test_invalid_agent_token_rejected(app):
     assert resp.status_code == 401
 
 
-def test_propose_agent_irreversible_deploy_held_for_approval(app):
-    """Irreversible tools (e.g. trigger_deployment) hold at every level, including Propose."""
+def test_operate_project_irreversible_deploy_held_for_approval(app):
+    """A deploy waits for approval when the project is Operate and Deploy is on Write."""
     _seed_goal_linked_task()
-    _, token = gw.connect_agent(AGENT_NAME, "propose")
+    _, token = gw.connect_agent(AGENT_NAME, "operate", projects={"BIG": "operate"})
     agent = ExternalMcpClient(app.test_client(), token)
     result = agent.call_tool("trigger_deployment", {"project_key": "BIG"})
     assert result.get("isError") is False

@@ -119,7 +119,7 @@ def test_unknown_tools_need_approval_and_reads_are_look():
 
 def test_levels_decide_in_plain_words():
     look = _agent("look")
-    d = policy.decide(look, "create_ticket")
+    d = policy.decide(look, "create_ticket", arguments={"project_key": "BIG"})
     assert d.outcome == policy.DENY
     assert "Propose" in d.reason and "cockpit" in d.reason
 
@@ -207,6 +207,7 @@ def test_deny_list_and_allow_list_only_narrow():
     agent = _agent("operate", deny_tools=["create_*"])
     assert policy.decide(agent, "create_ticket").code == "denied_tool"
     agent = _agent("look", allow_tools=["*"])
+    agent["services"] = {**agent["services"], "deploy_sites": gw_services.SERVICE_WRITE}
     assert policy.decide(agent, "trigger_deployment").outcome == policy.HOLD
     assert policy.decide(agent, "trigger_deployment").code == "approval_required_safety_tier"
 
@@ -228,12 +229,13 @@ def test_create_github_pr_is_a_propose_action():
     capped = policy.decide(agent, "create_github_pr", used={"proposals_per_day": 20})
     assert capped.outcome == policy.DENY and capped.code == "limit_reached"
     look = _agent("look")
-    assert policy.decide(look, "create_github_pr").code == "level_too_low"
+    assert policy.decide(look, "create_github_pr", arguments={"project_key": "BIG"}).code == "level_too_low"
 
 
 @pytest.mark.parametrize("level", ["look", "propose", "operate"])
 def test_safety_approval_requests_capped_at_every_level(level):
     agent = _agent(level)
+    agent["services"] = {**agent["services"], "deploy_sites": gw_services.SERVICE_WRITE}
     assert policy.level_limits(agent)["approval_requests_per_day"] == 10
     held = policy.decide(agent, "trigger_deployment", used={"approval_requests_per_day": 9})
     assert held.outcome == policy.HOLD
@@ -249,6 +251,7 @@ def test_safety_counters_skip_limits_the_level_does_not_set(monkeypatch):
     }
     monkeypatch.setattr(policy, "LEVELS", custom)
     agent = _agent("look")
+    agent["services"] = {**agent["services"], "deploy_sites": gw_services.SERVICE_WRITE}
     d = policy.decide(agent, "trigger_deployment")
     assert d.outcome == policy.HOLD
     assert d.counters == ["calls_per_hour"]
@@ -274,6 +277,12 @@ def test_higher_tier_safety_tools_stay_hidden_unless_allowed():
 @pytest.mark.parametrize("level", ["look", "propose", "operate"])
 def test_irreversible_tool_always_held_for_outside_agents(level):
     agent = _agent(level)
+    if level == "look":
+        denied = policy.decide(agent, "trigger_deployment")
+        assert denied.outcome == policy.DENY
+        assert denied.code == "service_read_only"
+        agent = _agent(level)
+        agent["services"] = {**agent["services"], "deploy_sites": gw_services.SERVICE_WRITE}
     d = policy.decide(agent, "trigger_deployment")
     assert d.outcome == policy.HOLD
     assert d.code == "approval_required_safety_tier"
@@ -352,7 +361,7 @@ def test_gateway_whoami_writes_audit_row():
 def test_approve_recheck_deny_writes_audit(monkeypatch):
     app = _app()
     _, token = _connect("grok", "operate")
-    pending = _call(app.test_client(), token, "trigger_deployment", {})["structuredContent"]
+    pending = _call(app.test_client(), token, "trigger_deployment", {"project_key": "BIG"})["structuredContent"]
     real_check = gw.check
 
     def deny_trigger(agent, tool, arguments=None):
@@ -398,7 +407,7 @@ def test_look_tool_still_runs_when_audit_write_fails(monkeypatch):
     monkeypatch.setattr(store, "add_audit", fail_all)
     app = _app()
     _, token = _connect("grok", "look")
-    result = _call(app.test_client(), token, "get_latest_report")
+    result = _call(app.test_client(), token, "get_latest_report", {"project_key": "BIG"})
     assert result["isError"] is False
     assert app.config["CALLS"][-1][0] == "get_latest_report"
 
@@ -489,10 +498,10 @@ def test_list_audit_filters_by_timestamp_range():
     app = _app()
     client = app.test_client()
     _, token = _connect("grok2", "look")
-    _call(client, token, "get_latest_report")
+    _call(client, token, "get_latest_report", {"project_key": "BIG"})
     mid = _time.time()
     _time.sleep(0.01)
-    _call(client, token, "get_latest_report")
+    _call(client, token, "get_latest_report", {"project_key": "BIG"})
     from bigas.gateway.store import get_gateway_store
 
     rows = get_gateway_store().list_audit("grok2", limit=10, since=mid)
@@ -538,7 +547,7 @@ def test_denied_request_tells_agent_the_note():
     app = _app()
     client = app.test_client()
     _, token = _connect("grok", "operate")
-    pending = _call(client, token, "trigger_deployment", {})["structuredContent"]
+    pending = _call(client, token, "trigger_deployment", {"project_key": "BIG"})["structuredContent"]
     gw.deny_approval(pending["approval_id"], by="me", note="not on a Friday")
     status = _call(client, token, "get_approval_status", {"approval_id": pending["approval_id"]})
     assert status["structuredContent"]["status"] == "denied"
@@ -561,7 +570,7 @@ def test_tampered_approval_cannot_run():
 def test_expired_request_cannot_be_approved(monkeypatch):
     app = _app()
     _, token = _connect("grok", "operate")
-    pending = _call(app.test_client(), token, "trigger_deployment", {})["structuredContent"]
+    pending = _call(app.test_client(), token, "trigger_deployment", {"project_key": "BIG"})["structuredContent"]
     real = gw.time.time
     monkeypatch.setattr(gw.time, "time", lambda: real() + 3 * 3600)
     with pytest.raises(gw.GatewayError, match="expired"):
@@ -572,7 +581,7 @@ def test_pause_all_stops_agents_and_cancels_pending_but_not_owner():
     app = _app()
     client = app.test_client()
     _, token = _connect("grok", "operate")
-    pending = _call(client, token, "trigger_deployment", {})["structuredContent"]
+    pending = _call(client, token, "trigger_deployment", {"project_key": "BIG"})["structuredContent"]
     gw.set_paused(True, by="me")
     assert gw.get_approval(pending["approval_id"])["status"] == "cancelled"
     assert _call(client, token, "get_latest_report")["isError"] is True
@@ -601,33 +610,33 @@ def test_whoami_explains_level_and_limits():
     assert "calls per hour" in data["limits"]
 
 
-def test_look_agent_irreversible_mcp_hold_not_denied():
+def test_look_project_cannot_ask_to_deploy():
     app = _app()
     client = app.test_client()
     agent, token = _connect("grok", "look")
     gw.update_agent(agent["id"], allow_tools=["*"])
     result = _call(client, token, "trigger_deployment", {"project_key": "BIG"})
-    assert result["isError"] is False
-    assert result["structuredContent"]["status"] == "pending_approval"
+    assert result["isError"] is True
+    assert "Look access" in result["content"][0]["text"]
     assert not any(c[0] == "trigger_deployment" for c in app.config["CALLS"])
 
 
-def test_propose_agent_irreversible_mcp_hold():
+def test_propose_project_cannot_ask_to_deploy():
     app = _app()
     client = app.test_client()
     agent, token = _connect("grok", "propose")
     gw.update_agent(agent["id"], allow_tools=["trigger_deployment"])
-    result = _call(client, token, "trigger_deployment", {})
-    assert result["isError"] is False
-    assert result["structuredContent"]["status"] == "pending_approval"
+    result = _call(client, token, "trigger_deployment", {"project_key": "BIG"})
+    assert result["isError"] is True
+    assert "Propose access" in result["content"][0]["text"]
 
 
 def test_agent_cannot_read_other_agents_approvals():
     app = _app()
     client = app.test_client()
-    _, a = gw.connect_agent("grok", "operate")
+    _, a = gw.connect_agent("grok", "operate", projects={"BIG": "operate"})
     _, b = gw.connect_agent("other", "operate")
-    pending = _call(client, a, "trigger_deployment", {})["structuredContent"]
+    pending = _call(client, a, "trigger_deployment", {"project_key": "BIG"})["structuredContent"]
     result = _call(client, b, "get_approval_status", {"approval_id": pending["approval_id"]})
     assert result["isError"] is True
 
@@ -652,6 +661,27 @@ def test_gateway_off_changes_nothing(monkeypatch):
     resp = _rpc(_app().test_client(), OWNER_KEY, "tools/list")
     names = {t["name"] for t in resp.get_json()["result"]["tools"]}
     assert names == set(TOOLS)
+
+
+def test_get_agent_mutation_does_not_poison_the_cache():
+    gw.connect_agent("grok", "look", projects={"BIG": "look"})
+    first = gw.get_agent("grok")
+    first["services"]["board_tickets"] = "off"
+    first["projects"]["BIG"] = "off"
+    again = gw.get_agent("grok")
+    assert again["services"]["board_tickets"] != "off"
+    assert again["projects"]["BIG"] == "look"
+
+
+def test_save_agent_forgets_id_and_token_cache():
+    _, token = gw.connect_agent("grok", "look")
+    assert gw.resolve_agent(token)["level"] == "look"
+    assert any(key.startswith("tok:") for key in gw._cache)
+    assert any(key.startswith("agent:") for key in gw._cache)
+    gw.update_agent("grok", level="propose")
+    assert not any(key.startswith("tok:") for key in gw._cache)
+    assert not any(key.startswith("agent:") for key in gw._cache)
+    assert gw.resolve_agent(token)["level"] == "propose"
 
 
 def test_connect_names_are_unique_and_levels_checked():

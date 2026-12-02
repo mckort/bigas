@@ -241,7 +241,9 @@ def decide(
                 "discord_off",
             )
 
-    if defn.scope == "project" and arguments:
+    # Empty {} is a real call (MCP sends it). None means "no call arguments"
+    # (explain / visibility) and does not invent a project.
+    if defn.scope == "project" and arguments is not None:
         keys, _ = gw_services.extract_project_keys(tool, arguments)
         if not keys:
             return Decision(
@@ -252,12 +254,23 @@ def decide(
             )
         for pk in keys:
             pmode = gw_services.project_mode(agent, pk)
-            if pmode == gw_services.PROJECT_OFF or not pmode:
+            effective = LEVELS.get(pmode or "")
+            if pmode == gw_services.PROJECT_OFF or not pmode or not effective:
                 return Decision(
                     DENY,
                     tier,
                     f"Access denied: agent is not authorized for project '{pk}'.",
                     "project_denied",
+                )
+            if tier not in effective["run"] and tier not in effective["hold"]:
+                needed = "operate" if tier == ACT else "propose"
+                return Decision(
+                    DENY,
+                    tier,
+                    f"{tool} is a {TIER_LABELS[tier]} tool and {name} has {effective['label']} access "
+                    f"on project '{pk}'. "
+                    f"The owner can raise it to {LEVELS[needed]['label']} in the cockpit.",
+                    "level_too_low",
                 )
 
     if _matches(tool, agent.get("deny_tools") or []):
@@ -269,30 +282,18 @@ def decide(
     level_key = effective_level_key(agent, tool, arguments)
     level = LEVELS.get(level_key)
     if not level:
-        if defn.scope == "project" and arguments:
-            keys, _ = gw_services.extract_project_keys(tool, arguments)
-            if keys:
-                pk = keys[0]
-                return Decision(
-                    DENY,
-                    tier,
-                    f"Access denied: agent is not authorized for project '{pk}'.",
-                    "project_denied",
-                )
         return Decision(DENY, tier, f"{name} has no access level set.", "no_level")
 
-    if defn.scope == "project" and arguments:
-        keys, _ = gw_services.extract_project_keys(tool, arguments)
-        for pk in keys:
-            pmode = gw_services.project_mode(agent, pk)
-            effective = LEVELS.get(pmode or "")
-            if not effective:
-                return Decision(
-                    DENY,
-                    tier,
-                    f"Access denied: agent is not authorized for project '{pk}'.",
-                    "project_denied",
-                )
+    # Write capability before a safety hold. Approving a hold runs the tool, so a
+    # Read service must not be able to reach that queue.
+    mode = gw_services.service_mode(agent, defn.id)
+    if gw_services.tool_requires_write_capability(tool) and mode != gw_services.SERVICE_WRITE:
+        return Decision(
+            DENY,
+            tier,
+            f"{tool} needs {defn.label} on Write for {name}.",
+            "service_read_only",
+        )
 
     if requires_safety_approval(tool):
         limits = level_limits(agent)
@@ -325,15 +326,6 @@ def decide(
             f"{tool} is a {TIER_LABELS[tier]} tool and {name} has {level['label']} access. "
             f"The owner can raise it to {LEVELS[needed]['label']} in the cockpit.",
             "level_too_low",
-        )
-
-    mode = gw_services.service_mode(agent, defn.id)
-    if gw_services.tool_requires_write_capability(tool) and mode != gw_services.SERVICE_WRITE:
-        return Decision(
-            DENY,
-            tier,
-            f"{tool} needs {defn.label} on Write for {name}.",
-            "service_read_only",
         )
 
     limits = level_limits(agent)

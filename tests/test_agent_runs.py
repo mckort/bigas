@@ -97,11 +97,11 @@ def _call(client, token, name, arguments=None):
 
 
 def test_card_claim_to_pr_produces_one_receipt():
-    _, token = gw.connect_agent("grok", "operate")
+    _, token = gw.connect_agent("grok", "operate", projects={"BIG": "operate"})
     app = _mcp_app()
     client = app.test_client()
     _call(client, token, "update_ticket", {"issue_key": "BIG-236", "status": "In Progress"})
-    _call(client, token, "get_latest_report", {})
+    _call(client, token, "get_latest_report", {"project_key": "BIG"})
     _call(
         client,
         token,
@@ -176,7 +176,7 @@ def test_held_ticket_move_stays_open_until_the_owner_decides():
 
 
 def test_approved_ticket_move_counts_the_grant_and_closes():
-    agent, _ = gw.connect_agent("grok", "operate")
+    agent, _ = gw.connect_agent("grok", "operate", projects={"BIG": "operate"})
     receipts.on_tool(
         agent,
         "update_ticket",

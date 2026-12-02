@@ -74,7 +74,12 @@ def _app():
 def _call(client, token, name="get_latest_report"):
     resp = client.post(
         "/mcp",
-        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": {}}},
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": {"project_key": "GPWW"}},
+        },
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 200
@@ -82,7 +87,7 @@ def _call(client, token, name="get_latest_report"):
 
 
 def test_ten_call_cap_pauses_on_eleventh(_env):
-    _, token = gw.connect_agent("grok", "look")
+    _, token = gw.connect_agent("grok", "look", projects={"GPWW": "look"})
     gw.update_agent("grok", monthly_call_limit=10)
     client = _app().test_client()
     for i in range(10):
@@ -106,7 +111,7 @@ def test_ten_call_cap_pauses_on_eleventh(_env):
 
 
 def test_eighty_percent_warning_once(_env, monkeypatch):
-    _, token = gw.connect_agent("grok", "look")
+    _, token = gw.connect_agent("grok", "look", projects={"GPWW": "look"})
     gw.update_agent("grok", monthly_call_limit=10)
     client = _app().test_client()
     for _ in range(7):
@@ -136,7 +141,7 @@ def test_owner_never_blocked(_env):
 
 
 def test_resume_budget(_env):
-    _, token = gw.connect_agent("grok", "look")
+    _, token = gw.connect_agent("grok", "look", projects={"GPWW": "look"})
     gw.update_agent("grok", monthly_call_limit=1)
     client = _app().test_client()
     _call(client, token)
@@ -248,7 +253,7 @@ def test_owner_without_id_attributes_bigas_usd(_env, monkeypatch):
 
 def test_approved_operate_call_counts_once(_env):
     app = _app()
-    _, token = gw.connect_agent("grok", "operate")
+    _, token = gw.connect_agent("grok", "operate", projects={"GPWW": "operate"})
     gw.update_agent("grok", monthly_operate_limit=1, monthly_call_limit=10)
     client = app.test_client()
     held = _call(client, token, "trigger_deployment")
@@ -274,7 +279,7 @@ def test_approved_operate_call_counts_once(_env):
 
 
 def test_denied_operate_call_does_not_count(_env):
-    _, token = gw.connect_agent("grok", "operate")
+    _, token = gw.connect_agent("grok", "operate", projects={"GPWW": "operate"})
     gw.update_agent("grok", monthly_operate_limit=2)
     pending = _call(_app().test_client(), token, "trigger_deployment")["structuredContent"]
     gw.deny_approval(pending["approval_id"], by="me", note="no")
@@ -284,7 +289,7 @@ def test_denied_operate_call_does_not_count(_env):
 
 
 def test_budget_pause_clears_when_the_month_rolls(_env, monkeypatch):
-    _, token = gw.connect_agent("grok", "look")
+    _, token = gw.connect_agent("grok", "look", projects={"GPWW": "look"})
     gw.update_agent("grok", monthly_call_limit=1)
     client = _app().test_client()
     assert _call(client, token)["isError"] is False
