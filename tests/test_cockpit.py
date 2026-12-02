@@ -1430,6 +1430,56 @@ def test_money_summary_keeps_cloud_invoice_out_of_the_list_price_breakdown(monke
     cockpit_money.reset_cache_for_tests()
 
 
+def test_money_agent_status_uses_full_feature_totals(monkeypatch):
+    """Implement cost must come from totals.by_feature, not the top-N drawer."""
+    from bigas import cockpit_money
+
+    cockpit_money.reset_cache_for_tests()
+    monkeypatch.setenv("BIGAS_USAGE_PROVIDERS", "cursor,llm_logs")
+    monkeypatch.delenv("ACCOUNTED_CFO_COMPANIES", raising=False)
+    report = {
+        "totals": {
+            "est_cost_usd": 30.5,
+            "by_provider": {"cursor": 12.0, "llm_logs": 18.5},
+            "by_feature": {
+                "cto_pr_review": 18.0,
+                "cto_implement": 12.0,
+                "jira_research": 0.27,
+                "jira_design": 0.23,
+            },
+            "activity_by_feature": {
+                "cto_pr_review": 3,
+                "cto_implement": 2,
+                "jira_research": 5,
+                "jira_design": 4,
+            },
+        },
+        "events": [
+            {
+                "provider": "llm_logs",
+                "feature": "cto_pr_review",
+                "est_cost_usd": 18,
+                "cost_estimate": True,
+                "meta": {"app": "bigas"},
+            },
+        ],
+        "top_prs": [],
+    }
+    monkeypatch.setattr("bigas.resources.cto.usage.service.fetch_ai_usage", lambda days=7: report)
+    monkeypatch.setattr(
+        "bigas.resources.cto.usage.service.enrich_with_prior_period",
+        lambda item: {**item, "prior_period": {"totals": {"est_cost_usd": 10}}},
+    )
+    out = cockpit_money.money_summary()
+    agents = {row["id"]: row for row in out["ai"]["agents"]}
+    assert agents["implement"]["cost_usd"] == 12.0
+    assert agents["implement"]["calls"] == 2
+    assert agents["implement"]["cost_per_call"] == 6.0
+    assert agents["research"]["cost_usd"] == 0.27
+    assert agents["design"]["cost_usd"] == 0.23
+    cockpit_money.reset_cache_for_tests()
+
+
 def test_ship_card_is_blue_only_when_something_new_can_deploy():
     from bigas.cockpit import latest_released_deploy
 
