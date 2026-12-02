@@ -95,6 +95,40 @@ def _retire_mechanical_children(store, children: List[Dict[str, Any]], key_resul
     return closed
 
 
+def _merge_off_pace_stamps(
+    key_results: Sequence[Dict[str, Any]],
+    stamped: Sequence[Any],
+) -> List[Dict[str, Any]]:
+    """Copy only dedup stamps onto the existing KR rows.
+
+    Off-pace evaluation runs on annotated copies. Replacing the saved rows
+    with a fresh normalization of those copies drops fields that are not
+    part of the KR model.
+    """
+    by_id: Dict[str, Dict[str, Any]] = {}
+    for item in stamped or []:
+        if not isinstance(item, dict):
+            continue
+        kr_id = str(item.get("id") or "").strip()
+        if kr_id:
+            by_id[kr_id] = item
+    merged: List[Dict[str, Any]] = []
+    for kr in key_results:
+        stamp = by_id.get(str(kr.get("id") or "").strip())
+        if stamp is None:
+            merged.append(kr)
+            continue
+        out = dict(kr)
+        if "last_off_pace_alert_at" in stamp:
+            out["last_off_pace_alert_at"] = stamp.get("last_off_pace_alert_at") or ""
+        if "last_off_pace_projected" in stamp:
+            projected = stamp.get("last_off_pace_projected")
+            if projected is not None and projected != "":
+                out["last_off_pace_projected"] = projected
+        merged.append(out)
+    return merged
+
+
 def run_okr_in_progress(
     ticket: Dict[str, Any],
     *,
@@ -313,7 +347,7 @@ def run_okr_in_progress(
         )
         stamped = off_pace_payload.get("key_results")
         if isinstance(stamped, list) and stamped:
-            key_results = normalize_key_results(stamped)
+            key_results = _merge_off_pace_stamps(key_results, stamped)
     except Exception:
         logger.warning("OKR off-pace alert failed for %s", key, exc_info=True)
     briefing = " ".join(briefing_bits)

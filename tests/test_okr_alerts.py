@@ -127,6 +127,7 @@ def test_gpww17_integration_customer_count_and_channels(monkeypatch):
         post_discord_fn=_fake_discord,
     )
     assert result["alerts"]
+    assert result["key_results"][0]["last_off_pace_alert_at"] == "2026-12-01T12:00:00Z"
     body = result["alerts"][0]["blocks"][0]["body"]
     assert "At the current rate you reach" in body
     assert "31 Dec" in body
@@ -152,3 +153,39 @@ def test_gpww17_integration_customer_count_and_channels(monkeypatch):
         post_discord_fn=_fake_discord,
     )
     assert not second["dispatched"]
+
+
+def test_engine_merges_only_alert_stamps():
+    from bigas.okr.engine import _merge_off_pace_stamps
+
+    existing = [
+        {
+            "id": "kr-pay",
+            "title": "Paying customers",
+            "current": 3,
+            "ai_note": "store refresh",
+            "progress": 0.3,
+            "health": "at_risk",
+        },
+        {"id": "kr-other", "title": "Untouched", "custom_flag": True},
+    ]
+    stamped = [
+        {
+            "id": "kr-pay",
+            "title": "Paying customers",
+            "current": 3,
+            "progress": 0.99,
+            "health": "off_track",
+            "linked_open": 4,
+            "last_off_pace_alert_at": "2026-12-01T12:00:00Z",
+            "last_off_pace_projected": 4.2,
+        }
+    ]
+    merged = _merge_off_pace_stamps(existing, stamped)
+    assert merged[0]["last_off_pace_alert_at"] == "2026-12-01T12:00:00Z"
+    assert merged[0]["last_off_pace_projected"] == 4.2
+    assert merged[0]["ai_note"] == "store refresh"
+    assert merged[0]["progress"] == 0.3
+    assert merged[0]["health"] == "at_risk"
+    assert "linked_open" not in merged[0]
+    assert merged[1] == existing[1]

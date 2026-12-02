@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from bigas.okr.context import _cycle_window
 from bigas.okr.forecast import ForecastResult, calculate_kr_forecast, is_off_pace
-from bigas.okr.model import normalize_key_results, parse_iso
+from bigas.okr.model import parse_iso
 from bigas.okr.options import generate_strategic_options
 from bigas.resources.product.jira_automation.config import BIGAS_COMMENT_MARKER
 
@@ -118,11 +118,14 @@ def _ensure_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
-def _mark_kr_alerted(kr: Dict[str, Any], forecast: ForecastResult) -> Dict[str, Any]:
+def _mark_kr_alerted(
+    kr: Dict[str, Any],
+    forecast: ForecastResult,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
     out = dict(kr)
-    out["last_off_pace_alert_at"] = (
-        datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    )
+    stamp = _ensure_utc(now or datetime.now(timezone.utc)).replace(microsecond=0)
+    out["last_off_pace_alert_at"] = stamp.isoformat().replace("+00:00", "Z")
     out["last_off_pace_projected"] = round(forecast.projected_value, 4)
     return out
 
@@ -226,7 +229,7 @@ def process_off_pace_alerts(
     if not hits:
         return {"alerts": [], "key_results": list(key_results), "dispatched": []}
 
-    krs = [dict(kr) for kr in normalize_key_results(key_results)]
+    krs = [dict(kr) for kr in key_results]
     by_id = {kr.get("id"): kr for kr in krs}
     dispatched: List[str] = []
     blocks: List[Dict[str, Any]] = []
@@ -260,7 +263,7 @@ def process_off_pace_alerts(
                     logger.warning("Off-pace Discord post failed for %s", objective_key, exc_info=True)
             dispatched.append(f"kr:{kr_id}")
             if kr_id and kr_id in by_id:
-                by_id[kr_id] = _mark_kr_alerted(by_id[kr_id], forecast)
+                by_id[kr_id] = _mark_kr_alerted(by_id[kr_id], forecast, now)
 
     updated = [by_id.get(k.get("id"), k) for k in krs]
     alert_payload = {
