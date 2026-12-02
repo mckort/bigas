@@ -202,22 +202,96 @@ def latest_github_release(client: Any, repo: str) -> Optional[Dict[str, str]]:
     return None
 
 
-def newest_successful_sha(runs: List[Dict[str, Any]]) -> Tuple[str, str]:
+def _run_targets_branch(run: Dict[str, Any], production: str) -> bool:
+    """True when the run was for ``production``.
+
+    GitHub's ``branch=`` query on workflow runs can omit recent
+    ``workflow_dispatch`` deploys even when ``head_branch`` matches, so callers
+    list without that filter and keep only production runs here.
+
+    An empty ``head_branch`` is accepted only for ``workflow_dispatch`` (manual
+    deploys) or when ``event`` is missing (thin fixtures / older payloads).
+    ``schedule``, ``release``, and other events without a branch are ignored so
+    they are not treated as production deploys.
+    """
+    wanted = (production or "").strip().lower()
+    if not wanted:
+        return True
+    head = str(run.get("head_branch") or "").strip().lower()
+    if head:
+        return head == wanted
+    event = str(run.get("event") or "").strip().lower()
+    return (not event) or event == "workflow_dispatch"
+
+
+def newest_successful_sha(
+    runs: List[Dict[str, Any]],
+    *,
+    production: str = "",
+) -> Tuple[str, str]:
     """Sha and timestamp of the newest successful run. GitHub lists newest first.
 
     The timestamp is that run's own ``updated_at`` (or ``created_at``). A failed
     run that shares the sha is ignored, so it cannot win a comparison across
-    workflows. ``("", "")`` when nothing succeeded.
+    workflows. When ``production`` is set, runs for other branches are skipped.
+    ``("", "")`` when nothing succeeded.
     """
     for run in runs or []:
         if not isinstance(run, dict):
             continue
         if (run.get("conclusion") or "").lower() != "success":
             continue
+        if production and not _run_targets_branch(run, production):
+            continue
         sha = str(run.get("head_sha") or "").strip()
         at = str(run.get("updated_at") or run.get("created_at") or "")
         return sha, at
     return "", ""
+
+
+def _newest_deploy_sha_from_runs(
+    client: Any,
+    owner: str,
+    name: str,
+    workflow: str,
+    production: str,
+) -> Tuple[str, str]:
+    """Newest successful production deploy sha for one workflow.
+
+    Prefer an unfiltered run list (GitHub's ``branch=`` filter can drop the
+    newest ``workflow_dispatch`` on production). If that page has no production
+    match — e.g. twenty feature-branch runs filled the window — fall back to
+    ``branch=production`` so an older production deploy is still found.
+    """
+    try:
+        runs = client.list_workflow_runs(owner, name, workflow, limit=20)
+    except Exception:
+        logger.warning("Could not list %s runs for %s/%s", workflow, owner, name, exc_info=True)
+        raise
+    sha, at = newest_successful_sha(
+        runs if isinstance(runs, list) else [],
+        production=production,
+    )
+    if sha or not production:
+        return sha, at
+    try:
+        fallback = client.list_workflow_runs(
+            owner, name, workflow, branch=production, limit=20
+        )
+    except Exception:
+        logger.warning(
+            "Could not list %s runs on %s for %s/%s",
+            workflow,
+            production,
+            owner,
+            name,
+            exc_info=True,
+        )
+        return "", ""
+    return newest_successful_sha(
+        fallback if isinstance(fallback, list) else [],
+        production=production,
+    )
 
 
 def _app_ahead(client: Any, spec: Dict[str, Any]) -> tuple:
@@ -295,6 +369,10 @@ def _workflow_ahead(
 
     The commits since that successful run are the next deploy. A compare that
     fails leaves the flag and an empty list.
+
+    See ``_newest_deploy_sha_from_runs``: unfiltered list first (avoids the
+    ``branch=`` omit quirk), then ``branch=production`` if that page had no
+    production run.
     """
     names = [item for item in workflows if item and "eas-preview" not in item]
     if not names:
@@ -304,12 +382,12 @@ def _workflow_ahead(
     saw = False
     for workflow in names:
         try:
-            runs = client.list_workflow_runs(owner, name, workflow, branch=production, limit=10)
+            sha, at = _newest_deploy_sha_from_runs(
+                client, owner, name, workflow, production
+            )
         except Exception:
-            logger.warning("Could not list %s runs for %s/%s", workflow, owner, name, exc_info=True)
             continue
         saw = True
-        sha, at = newest_successful_sha(runs if isinstance(runs, list) else [])
         if not sha:
             continue
         if at >= newest_at:

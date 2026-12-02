@@ -1711,6 +1711,218 @@ def test_newest_successful_sha_keeps_the_successful_run_timestamp():
     )
     assert (sha, at) == ("abc", "2026-11-12T08:00:00Z")
     assert newest_successful_sha([]) == ("", "")
+    sha, at = newest_successful_sha(
+        [
+            {
+                "conclusion": "success",
+                "head_sha": "other",
+                "head_branch": "feature",
+                "updated_at": "2026-11-12T16:00:00Z",
+            },
+            {
+                "conclusion": "success",
+                "head_sha": "main-sha",
+                "head_branch": "main",
+                "updated_at": "2026-11-12T08:00:00Z",
+            },
+        ],
+        production="main",
+    )
+    assert (sha, at) == ("main-sha", "2026-11-12T08:00:00Z")
+    # schedule/release without head_branch must not count as production.
+    assert newest_successful_sha(
+        [
+            {
+                "conclusion": "success",
+                "head_sha": "sched",
+                "event": "schedule",
+                "updated_at": "2026-11-12T17:00:00Z",
+            }
+        ],
+        production="main",
+    ) == ("", "")
+    # workflow_dispatch without head_branch still counts (manual deploy payloads).
+    assert newest_successful_sha(
+        [
+            {
+                "conclusion": "success",
+                "head_sha": "dispatch",
+                "event": "workflow_dispatch",
+                "updated_at": "2026-11-12T17:00:00Z",
+            }
+        ],
+        production="main",
+    ) == ("dispatch", "2026-11-12T17:00:00Z")
+
+
+def test_workflow_ahead_ignores_github_branch_filter_omitting_latest_dispatch(monkeypatch):
+    """GitHub branch=main can hide the newest workflow_dispatch deploy on main."""
+    from types import SimpleNamespace
+
+    from bigas.cockpit_freshness import fetch_deploy_freshness, reset_cache_for_tests
+
+    reset_cache_for_tests()
+
+    class Git:
+        def __init__(self):
+            self.branch_calls = 0
+            self.compared = []
+
+        def list_workflow_runs(self, owner, name, workflow, branch=None, limit=10):
+            # Reproduce the API quirk: branch=main drops the newest success.
+            if branch:
+                self.branch_calls += 1
+                return [
+                    {
+                        "conclusion": "success",
+                        "head_sha": "sha-morning",
+                        "head_branch": "main",
+                        "updated_at": "2026-12-02T07:20:00Z",
+                    }
+                ]
+            return [
+                {
+                    "conclusion": "success",
+                    "head_sha": "sha-now",
+                    "head_branch": "main",
+                    "updated_at": "2026-12-02T17:47:00Z",
+                },
+                {
+                    "conclusion": "success",
+                    "head_sha": "sha-feature",
+                    "head_branch": "cursor/other",
+                    "updated_at": "2026-12-02T16:00:00Z",
+                },
+                {
+                    "conclusion": "success",
+                    "head_sha": "sha-morning",
+                    "head_branch": "main",
+                    "updated_at": "2026-12-02T07:20:00Z",
+                },
+            ]
+
+        def get_ref_sha(self, owner, name, ref):
+            return "sha-now"
+
+        def compare_refs(self, owner, name, base, head):
+            self.compared.append((base, head))
+            return {
+                "ahead_by": 3,
+                "total_commits": 3,
+                "commits": [
+                    {
+                        "sha": "aaa",
+                        "html_url": "https://github.com/mckort/bigas/commit/aaa",
+                        "commit": {"message": "BIG-258: already deployed"},
+                    }
+                ],
+            }
+
+    target = SimpleNamespace(
+        repo="mckort/bigas",
+        dispatch_repo="mckort/bigas",
+        workflows=["deploy.yml"],
+    )
+    monkeypatch.setattr("bigas.resources.devops.config.resolve_deploy_target", lambda **kwargs: target)
+
+    class Cfg:
+        def base_branch_for_repo(self, repo):
+            return "main"
+
+    monkeypatch.setattr(
+        "bigas.resources.product.jira_automation.config.JiraAutomationConfig.from_env",
+        lambda: Cfg(),
+    )
+
+    git = Git()
+    result = fetch_deploy_freshness(
+        git,
+        {
+            "key": "BIG",
+            "mode": "versioned",
+            "release_mode": "development",
+            "version": "",
+            "need_latest": False,
+        },
+    )
+    assert git.branch_calls == 0
+    assert git.compared == []
+    assert result["ahead"] is False
+    assert result["pending"] == []
+    assert result["pending_count"] == 0
+
+
+def test_workflow_ahead_falls_back_to_branch_filter_when_unfiltered_has_no_production(
+    monkeypatch,
+):
+    """Feature-branch noise can fill the unfiltered page; still find a production deploy."""
+    from types import SimpleNamespace
+
+    from bigas.cockpit_freshness import fetch_deploy_freshness, reset_cache_for_tests
+
+    reset_cache_for_tests()
+
+    class Git:
+        def __init__(self):
+            self.branch_calls = 0
+
+        def list_workflow_runs(self, owner, name, workflow, branch=None, limit=10):
+            if branch == "main":
+                self.branch_calls += 1
+                return [
+                    {
+                        "conclusion": "success",
+                        "head_sha": "sha-prod",
+                        "head_branch": "main",
+                        "updated_at": "2026-12-02T07:20:00Z",
+                    }
+                ]
+            return [
+                {
+                    "conclusion": "success",
+                    "head_sha": f"sha-feature-{i}",
+                    "head_branch": f"cursor/feature-{i}",
+                    "updated_at": f"2026-12-02T16:{i:02d}:00Z",
+                }
+                for i in range(20)
+            ]
+
+        def get_ref_sha(self, owner, name, ref):
+            return "sha-prod"
+
+        def compare_refs(self, owner, name, base, head):
+            raise AssertionError("should not compare when tip matches deploy sha")
+
+    target = SimpleNamespace(
+        repo="mckort/bigas",
+        dispatch_repo="mckort/bigas",
+        workflows=["deploy.yml"],
+    )
+    monkeypatch.setattr("bigas.resources.devops.config.resolve_deploy_target", lambda **kwargs: target)
+
+    class Cfg:
+        def base_branch_for_repo(self, repo):
+            return "main"
+
+    monkeypatch.setattr(
+        "bigas.resources.product.jira_automation.config.JiraAutomationConfig.from_env",
+        lambda: Cfg(),
+    )
+
+    git = Git()
+    result = fetch_deploy_freshness(
+        git,
+        {
+            "key": "BIG",
+            "mode": "versioned",
+            "release_mode": "development",
+            "version": "",
+            "need_latest": False,
+        },
+    )
+    assert git.branch_calls == 1
+    assert result["ahead"] is False
+    assert result["pending"] == []
 
 
 def test_workflow_ahead_ignores_a_failed_run_on_the_same_sha(monkeypatch):
