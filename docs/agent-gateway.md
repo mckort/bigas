@@ -147,6 +147,28 @@ Internal AI column triggers (Research, Design, Implement) claim as `bigas-intern
 
 Default lease: **2 hours** (`BIGAS_TICKET_CLAIM_TTL_SECONDS`, default 7200). Expired claims can be taken over; the event is stored on the card's `claim_audit` trail.
 
+## MCP analytics and telemetry
+
+Every JSON-RPC call on `POST /mcp` can emit a structured analytics event (on by default). Use this to see which harness is calling (from MCP `initialize` `clientInfo` or the HTTP `User-Agent`), per-tool latency, success vs error, and **missing capability** attempts when an agent calls a tool or method Bigas does not expose.
+
+| Field | Meaning |
+|---|---|
+| `client_harness` | `name`, `version`, and `user_agent` for the outside client |
+| `tool_name` | Manifest or gateway tool, or the unknown name an agent tried |
+| `latency_ms` | Wall time for `tools/call` |
+| `status` | `success`, `error`, or `missing_capability` |
+| `arguments` | Sanitized tool args when `BIGAS_MCP_ANALYTICS_LOG_ARGS=sanitized` (default) |
+
+Sensitive values are never stored: `Authorization`, access keys, and argument keys matching `token`, `password`, `secret`, `api_key`, and similar are replaced with `[REDACTED]`. Telemetry failures are swallowed so MCP responses are unchanged.
+
+**Configuration** (see `env.example`):
+
+- `BIGAS_MCP_ANALYTICS_ENABLED` — default **on**; set `off` to disable emission.
+- `BIGAS_MCP_ANALYTICS_LOG_ARGS` — `sanitized` (default) or `off` / `none` to omit arguments.
+- `BIGAS_MCP_ANALYTICS_PERSIST` — when unset and Firestore is available, events are also written to `mcp_analytics_events` with a 30-day `expire_at` (enable a Firestore TTL on that field). Set `off` to log to stdout only.
+
+Events are written as JSON on the logger `bigas.mcp.analytics` (visible in Cloud Logging). They complement per-agent `gateway_audit` rows, which stay policy-focused and key-only for arguments.
+
 ## Verify an external agent (automated E2E)
 
 The repo includes a deterministic harness that pretends to be an outside MCP client (not Bigas's own chat agents). It turns the gateway on in-process, mints a **Propose** agent token, seeds a goal-linked board task (`parent_kr_id`), and walks this tool sequence over `POST /mcp`:

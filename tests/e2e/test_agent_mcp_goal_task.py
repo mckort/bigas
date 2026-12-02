@@ -21,6 +21,7 @@ os.environ.setdefault("CHAT_AUTH_MODE", "dev")
 os.environ.setdefault("CHAT_DEV_TOKEN", "test-dev-token")
 
 from app import create_app
+from bigas.gateway import mcp_analytics
 from bigas.gateway import service as gw
 from bigas.gateway.store import reset_gateway_store_for_tests
 from bigas.oauth.store import reset_oauth_store_for_tests
@@ -113,6 +114,7 @@ def _e2e_env(monkeypatch):
     monkeypatch.delenv("DISCORD_WEBHOOK_URL_PRODUCT", raising=False)
     reset_gateway_store_for_tests()
     reset_oauth_store_for_tests()
+    mcp_analytics.reset_mcp_analytics_for_tests()
     gw.reset_cache_for_tests()
     ticket_store_module._store = None
     reset_attachment_blob_store_for_tests()
@@ -180,6 +182,10 @@ def test_external_agent_completes_goal_linked_task_via_mcp(app):
     )
     assert init.status_code == 200
 
+    init_events = [e for e in mcp_analytics.get_mcp_analytics_events_for_tests() if e["event_type"] == "initialize"]
+    assert init_events
+    assert init_events[0]["client_harness"]["name"] == "external-mock"
+
     whoami = agent.call_tool("gateway_whoami")
     assert whoami.get("isError") is False
     identity = whoami["structuredContent"]
@@ -220,6 +226,39 @@ def test_external_agent_completes_goal_linked_task_via_mcp(app):
     audited_tools = {row["tool"] for row in gw.recent_activity(agent_id, limit=50)}
     for name in ("gateway_whoami", "lookup_ticket", "search_tickets", "update_ticket"):
         assert name in audited_tools, f"missing audit row for {name}"
+
+    analytics_tools = {
+        e["tool_name"]
+        for e in mcp_analytics.get_mcp_analytics_events_for_tests()
+        if e.get("event_type") == "tool_call" and e.get("status") == "success"
+    }
+    for name in ("gateway_whoami", "lookup_ticket", "search_tickets", "update_ticket"):
+        assert name in analytics_tools, f"missing analytics for {name}"
+    whoami_events = [
+        e for e in mcp_analytics.get_mcp_analytics_events_for_tests() if e.get("tool_name") == "gateway_whoami"
+    ]
+    assert whoami_events[0].get("latency_ms") is not None
+    assert whoami_events[0]["latency_ms"] >= 0
+
+    missing_resp = agent.post(
+        "tools/call",
+        {"name": "totally_unknown_mcp_tool_xyz", "arguments": {}},
+        rpc_id=99,
+    )
+    assert missing_resp.status_code == 200
+    missing_body = missing_resp.get_json()
+    assert missing_body and "error" in missing_body
+    gap_events = [
+        e
+        for e in mcp_analytics.get_mcp_analytics_events_for_tests()
+        if e.get("status") == "missing_capability" and e.get("tool_name") == "totally_unknown_mcp_tool_xyz"
+    ]
+    assert gap_events
+
+    joined_analytics = json.dumps(mcp_analytics.get_mcp_analytics_events_for_tests())
+    assert token not in joined_analytics
+    assert "Bearer" not in joined_analytics
+    assert OWNER_KEY not in joined_analytics
 
 
 def test_invalid_agent_token_rejected(app):

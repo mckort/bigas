@@ -620,6 +620,9 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
         params = payload.get("params") or {}
 
         if method == "initialize":
+            from bigas.gateway import mcp_analytics
+
+            mcp_analytics.record_initialize(request, agent, provided_key, params)
             protocol_version = params.get("protocolVersion") or "2025-03-26"
             return jsonify(
                 _jsonrpc_result(
@@ -661,9 +664,35 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
             return jsonify(_jsonrpc_result(request_id, {"tools": tools}))
 
         if method == "tools/call":
+            import time as _mcp_time
+
+            from bigas.gateway import mcp_analytics
+
+            _tool_started = _mcp_time.perf_counter()
             tool_name = params.get("name")
             arguments = params.get("arguments") or {}
+
+            def _emit_mcp_tool(
+                status: str,
+                *,
+                name=None,
+                error_code=None,
+                error_message=None,
+            ) -> None:
+                mcp_analytics.record_tool_call(
+                    request=request,
+                    agent=agent,
+                    provided_key=provided_key,
+                    tool_name=name if name is not None else (tool_name or ""),
+                    arguments=arguments,
+                    latency_ms=(_mcp_time.perf_counter() - _tool_started) * 1000,
+                    status=status,
+                    error_code=error_code,
+                    error_message=error_message,
+                )
+
             if not tool_name:
+                _emit_mcp_tool("error", name="", error_code=-32602, error_message="Missing tool name")
                 return jsonify(_jsonrpc_error(request_id, -32602, "Missing tool name in tools/call"))
 
             manifest = get_manifest_json() or {}
@@ -697,6 +726,11 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
                             )
                         except Exception:
                             logger.exception("Run receipt meta-tool deny hook failed")
+                        _emit_mcp_tool(
+                            "error",
+                            error_code=-32603,
+                            error_message=gw_decision.reason,
+                        )
                         return jsonify(
                             _jsonrpc_result(
                                 request_id,
@@ -724,21 +758,32 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
                         receipts.on_tool(agent, tool_name, decision="allowed", arguments=arguments)
                     except Exception:
                         logger.exception("Run receipt gateway tool hook failed")
+                _emit_mcp_tool("error" if is_error else "success")
                 return jsonify(_jsonrpc_result(request_id, _gateway_result(payload, is_error)))
 
             selected = next((t for t in manifest_tools if isinstance(t, dict) and t.get("name") == tool_name), None)
             if not selected:
+                _emit_mcp_tool(
+                    "missing_capability",
+                    error_code=-32601,
+                    error_message=f"Tool not found: {tool_name}",
+                )
                 return jsonify(_jsonrpc_error(request_id, -32601, f"Tool not found: {tool_name}"))
 
             tool_path = selected.get("path")
             tool_method = (selected.get("method") or "POST").upper()
             if not tool_path:
+                _emit_mcp_tool(
+                    "error",
+                    error_code=-32603,
+                    error_message=f"Tool path missing for: {tool_name}",
+                )
                 return jsonify(_jsonrpc_error(request_id, -32603, f"Tool path missing for: {tool_name}"))
 
             if agent is not None and agent.get("kind") != "owner":
-                return jsonify(
-                    _jsonrpc_result(request_id, _gateway_call(app, agent, selected, arguments))
-                )
+                gw_payload = _gateway_call(app, agent, selected, arguments)
+                _emit_mcp_tool("error" if gw_payload.get("isError") else "success")
+                return jsonify(_jsonrpc_result(request_id, gw_payload))
 
             headers = {}
             if mode == "restricted" and provided_key:
@@ -783,8 +828,22 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
             if agent is not None and agent.get("kind") == "owner" and not result["isError"]:
                 gateway.record_monthly_call(agent, tool_name)
 
+            _emit_mcp_tool("error" if result["isError"] else "success")
             return jsonify(_jsonrpc_result(request_id, result))
 
+        from bigas.gateway import mcp_analytics as _mcp_analytics
+
+        _mcp_analytics.record_tool_call(
+            request=request,
+            agent=agent,
+            provided_key=provided_key,
+            tool_name=str(method or ""),
+            arguments=params if isinstance(params, dict) else {},
+            latency_ms=0.0,
+            status="missing_capability",
+            error_code=-32601,
+            error_message=f"Method not found: {method}",
+        )
         return jsonify(_jsonrpc_error(request_id, -32601, f"Method not found: {method}")), 404
 
     @app.route("/.well-known/mcp.json", methods=["GET"])
