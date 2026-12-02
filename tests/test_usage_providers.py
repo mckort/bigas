@@ -868,7 +868,14 @@ class LlmLogsParseTests(unittest.TestCase):
 
 
 class CursorProviderTests(unittest.TestCase):
-    @patch.dict("os.environ", {"CURSOR_API_KEY": "test-key", "BIGAS_CTO_AUTOFIX_MODEL": "composer-2.5"})
+    @patch.dict(
+        "os.environ",
+        {
+            "CURSOR_API_KEY": "test-key",
+            "BIGAS_CTO_AUTOFIX_MODEL": "composer-2.5",
+            "BIGAS_JIRA_IMPLEMENT_MODEL": "claude-4.6-sonnet-thinking",
+        },
+    )
     def test_fetch_filters_bigas_autofix_and_window(self):
         client = MagicMock()
         client.list_agents.return_value = {
@@ -919,7 +926,82 @@ class CursorProviderTests(unittest.TestCase):
         self.assertEqual(by_id["bc-new"].feature, "cto_autofix")
         self.assertEqual(by_id["bc-new"].meta.get("repo"), "acme/app")
         self.assertEqual(by_id["bc-impl"].feature, "cto_implement")
+        self.assertEqual(by_id["bc-impl"].model, "claude-4.6-sonnet-thinking")
+        self.assertEqual(by_id["bc-new"].model, "composer-2.5")
         self.assertIsNotNone(by_id["bc-new"].est_cost_usd)
+        called_with_run = False
+        for call in client.get_usage.call_args_list:
+            args, kwargs = call
+            if kwargs.get("run_id") in {"run-1", "run-2"}:
+                called_with_run = True
+            elif len(args) >= 2 and args[1] in {"run-1", "run-2"}:
+                called_with_run = True
+        self.assertTrue(called_with_run, msg=str(client.get_usage.call_args_list))
+
+    @patch.dict("os.environ", {"CURSOR_API_KEY": "test-key", "BIGAS_CTO_AUTOFIX_MODEL": "composer-2.5"})
+    def test_fetch_retries_empty_metering_then_prices(self):
+        client = MagicMock()
+        client.list_agents.return_value = {
+            "items": [
+                {
+                    "id": "bc-lag",
+                    "name": "Bigas autofix acme/app#9 (1/5)",
+                    "createdAt": "2026-08-09T10:00:00.000Z",
+                    "latestRunId": "run-lag",
+                }
+            ]
+        }
+        empty = {"totalUsage": {}, "runs": []}
+        filled = {
+            "totalUsage": {
+                "inputTokens": 2000,
+                "outputTokens": 400,
+                "cacheWriteTokens": 0,
+                "cacheReadTokens": 0,
+                "totalTokens": 2400,
+            }
+        }
+        # run-scoped empty → agent-scoped empty → retry run-scoped filled
+        client.get_usage.side_effect = [empty, empty, filled]
+
+        provider = CursorCloudAgentUsageProvider(api_key="test-key")
+        provider._client = client
+        with patch("bigas.providers.usage.cursor.time.sleep"):
+            events = provider.fetch_usage(
+                start=datetime(2026, 8, 3, tzinfo=timezone.utc),
+                end=datetime(2026, 8, 10, tzinfo=timezone.utc),
+            )
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].total_tokens, 2400)
+        self.assertIsNotNone(events[0].est_cost_usd)
+        self.assertGreaterEqual(client.get_usage.call_count, 2)
+
+    def test_usage_from_payload_prefers_matching_run(self):
+        from bigas.providers.usage.cursor import _usage_from_payload
+
+        usage = _usage_from_payload(
+            {
+                "totalUsage": {},
+                "runs": [
+                    {
+                        "id": "run-other",
+                        "usage": {"inputTokens": 10, "outputTokens": 1},
+                    },
+                    {
+                        "id": "run-wanted",
+                        "usage": {
+                            "inputTokens": 500,
+                            "outputTokens": 50,
+                            "cacheReadTokens": 100,
+                        },
+                    },
+                ],
+            },
+            run_id="run-wanted",
+        )
+        self.assertEqual(usage.input_tokens, 500)
+        self.assertEqual(usage.output_tokens, 50)
+        self.assertEqual(usage.cache_read_tokens, 100)
 
 
 class GcpBillingTests(unittest.TestCase):

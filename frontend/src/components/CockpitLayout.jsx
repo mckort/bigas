@@ -1121,13 +1121,13 @@ function AgentStatusBreakdown({ week, money }) {
                       : '—'}
                   </td>
                   <td className="py-1 pr-2 tabular-nums">
-                    {row.cost_usd == null ? '—' : formatAmount(row.cost_usd, 'USD')}
+                    {row.cost_usd == null ? '—' : formatMoney(row.cost_usd, 'USD')}
                   </td>
                   <td className="py-1 pr-2 tabular-nums text-muted">
-                    {row.cost_per_call == null ? '—' : formatAmount(row.cost_per_call, 'USD')}
+                    {row.cost_per_call == null ? '—' : formatMoney(row.cost_per_call, 'USD')}
                   </td>
                   <td className="py-1 tabular-nums text-muted" title="Per-agent monthly budget">
-                    {row.budget_usd == null ? '—' : formatAmount(row.budget_usd, 'USD')}
+                    {row.budget_usd == null ? '—' : formatMoney(row.budget_usd, 'USD')}
                   </td>
                 </tr>
               )

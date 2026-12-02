@@ -285,9 +285,28 @@ def _books(today: date) -> Dict[str, Any]:
     return {"configured": True, "companies": rows}
 
 
-def _feature_cost_map(report: Dict[str, Any], breakdown: Dict[str, Any]) -> Dict[str, float]:
-    """Prefer list-price feature rows from the breakdown; fall back to totals."""
+def _feature_cost_map(
+    report: Dict[str, Any],
+    breakdown: Dict[str, Any],
+    *,
+    prefer_totals: bool = False,
+) -> Dict[str, float]:
+    """Map feature → USD.
+
+    Breakdown rows are the top list-price features for the money drawer.
+    Agent status needs every feature (including mid-ranked Cursor Implement /
+    Autofix), so pass ``prefer_totals=True`` to read ``totals.by_feature``.
+    """
     out: Dict[str, float] = {}
+    totals = report.get("totals") if isinstance(report.get("totals"), dict) else {}
+    raw = totals.get("by_feature")
+    if prefer_totals and isinstance(raw, dict):
+        for name, value in raw.items():
+            amount = _num(value)
+            if amount is not None:
+                out[str(name)] = amount
+        if out:
+            return out
     for row in breakdown.get("features") or []:
         if not isinstance(row, dict):
             continue
@@ -297,8 +316,6 @@ def _feature_cost_map(report: Dict[str, Any], breakdown: Dict[str, Any]) -> Dict
             out[name] = amount
     if out:
         return out
-    totals = report.get("totals") if isinstance(report.get("totals"), dict) else {}
-    raw = totals.get("by_feature")
     if isinstance(raw, dict):
         for name, value in raw.items():
             amount = _num(value)
@@ -338,8 +355,10 @@ def _ai_spend() -> Dict[str, Any]:
         if not isinstance(raw_errors, list):
             raw_errors = [raw_errors]
         breakdown = _spend_breakdown(report)
+        # Agent rows need full feature totals (not the top-N breakdown drawer).
+        # Cursor Implement/Autofix costs are often mid-ranked and would drop out.
         agents = build_agent_status(
-            feature_costs=_feature_cost_map(report, breakdown),
+            feature_costs=_feature_cost_map(report, breakdown, prefer_totals=True),
             feature_calls=_call_counts(totals.get("activity_by_feature")),
         )
         return {

@@ -4,9 +4,10 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from typing import List, Optional, Tuple
+from typing import Any, List, Mapping, Optional
 from urllib.parse import urlparse
 
 from bigas.providers.usage.base import UsageEvent, UsageProvider, usage_provider_enabled
@@ -17,6 +18,7 @@ from bigas.resources.cto.autofix.cursor_client import (
 from bigas.resources.cto.usage.pricing import (
     CursorTokenUsage,
     default_autofix_model,
+    default_implement_model,
     estimate_cursor_cost_usd,
 )
 
@@ -27,6 +29,60 @@ _BIGAS_IMPLEMENT_NAME_RE = re.compile(r"^Bigas implement\b", re.IGNORECASE)
 _PR_IN_NAME_RE = re.compile(
     r"(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?P<pr>\d+)"
 )
+# Money tile fetches many agents; keep retries short (Discord finalize uses longer).
+_USAGE_ATTEMPTS = 3
+_USAGE_RETRY_DELAY_SECONDS = 0.75
+
+
+def _usage_from_payload(
+    payload: Any, *, run_id: str = ""
+) -> CursorTokenUsage:
+    """Parse Cursor /usage JSON; prefer totals, then matching run, then sum runs."""
+    if not isinstance(payload, Mapping):
+        return CursorTokenUsage()
+
+    total = payload.get("totalUsage") or payload.get("total_usage") or {}
+    if isinstance(total, Mapping) and total:
+        usage = CursorTokenUsage.from_mapping(total)
+        if usage.total_tokens > 0:
+            return usage
+
+    runs = payload.get("runs") or []
+    if not isinstance(runs, list) or not runs:
+        return CursorTokenUsage.from_mapping(total if isinstance(total, Mapping) else None)
+
+    rid = (run_id or "").strip()
+    if rid:
+        for run in runs:
+            if not isinstance(run, Mapping):
+                continue
+            if str(run.get("id") or "").strip() != rid:
+                continue
+            usage = CursorTokenUsage.from_mapping(run.get("usage") or {})
+            if usage.total_tokens > 0:
+                return usage
+
+    inp = out = cw = cr = 0
+    for run in runs:
+        if not isinstance(run, Mapping):
+            continue
+        u = CursorTokenUsage.from_mapping(run.get("usage") or {})
+        inp += u.input_tokens
+        out += u.output_tokens
+        cw += u.cache_write_tokens
+        cr += u.cache_read_tokens
+    return CursorTokenUsage(
+        input_tokens=inp,
+        output_tokens=out,
+        cache_write_tokens=cw,
+        cache_read_tokens=cr,
+    )
+
+
+def _model_for_feature(feature: str) -> str:
+    if feature == "cto_implement":
+        return default_implement_model()
+    return default_autofix_model()
 
 
 def _cursor_feature_for_name(name: str) -> Optional[str]:
@@ -87,7 +143,6 @@ class CursorCloudAgentUsageProvider(UsageProvider):
         if not key:
             raise ValueError("CURSOR_API_KEY is required for CursorCloudAgentUsageProvider")
         self._client = CursorCloudAgentClient(api_key=key)
-        self._model = default_autofix_model()
 
     def fetch_usage(
         self,
@@ -194,6 +249,47 @@ class CursorCloudAgentUsageProvider(UsageProvider):
 
         return events
 
+    def _fetch_usage_with_retry(
+        self, *, agent_id: str, run_id: str
+    ) -> CursorTokenUsage:
+        """Pass runId and retry briefly — metering often lags right after FINISHED."""
+        usage = CursorTokenUsage()
+        rid = (run_id or "").strip() or None
+        for attempt in range(_USAGE_ATTEMPTS):
+            try:
+                payload = self._client.get_usage(agent_id, run_id=rid)
+            except CursorCloudAgentError as e:
+                logger.warning(
+                    "Cursor get_usage failed for %s (attempt %s/%s): %s",
+                    agent_id,
+                    attempt + 1,
+                    _USAGE_ATTEMPTS,
+                    e,
+                )
+                if attempt + 1 >= _USAGE_ATTEMPTS:
+                    return usage
+                time.sleep(_USAGE_RETRY_DELAY_SECONDS)
+                continue
+
+            usage = _usage_from_payload(payload, run_id=rid or "")
+            if usage.total_tokens > 0:
+                return usage
+
+            # Agent-scoped totals sometimes populate when run-scoped is still empty.
+            if rid:
+                try:
+                    fallback = self._client.get_usage(agent_id)
+                except CursorCloudAgentError:
+                    fallback = None
+                if fallback is not None:
+                    agent_usage = _usage_from_payload(fallback, run_id=rid)
+                    if agent_usage.total_tokens > 0:
+                        return agent_usage
+
+            if attempt + 1 < _USAGE_ATTEMPTS:
+                time.sleep(_USAGE_RETRY_DELAY_SECONDS)
+        return usage
+
     def _event_for_agent(
         self,
         *,
@@ -204,36 +300,10 @@ class CursorCloudAgentUsageProvider(UsageProvider):
         latest_run_id: str,
         agent_url: str,
     ) -> Optional[UsageEvent]:
-        try:
-            usage_payload = self._client.get_usage(agent_id)
-        except CursorCloudAgentError as e:
-            logger.warning("Cursor get_usage failed for %s: %s", agent_id, e)
-            return None
-
-        total = usage_payload.get("totalUsage") or usage_payload.get("total_usage") or {}
-        if not isinstance(total, dict):
-            total = {}
-        usage = CursorTokenUsage.from_mapping(total)
-        if usage.total_tokens == 0:
-            runs = usage_payload.get("runs") or []
-            if isinstance(runs, list):
-                inp = out = cw = cr = 0
-                for run in runs:
-                    if not isinstance(run, dict):
-                        continue
-                    u = CursorTokenUsage.from_mapping(run.get("usage") or {})
-                    inp += u.input_tokens
-                    out += u.output_tokens
-                    cw += u.cache_write_tokens
-                    cr += u.cache_read_tokens
-                usage = CursorTokenUsage(
-                    input_tokens=inp,
-                    output_tokens=out,
-                    cache_write_tokens=cw,
-                    cache_read_tokens=cr,
-                )
-
-        model = self._model
+        run_id = (latest_run_id or "").strip()
+        usage = self._fetch_usage_with_retry(agent_id=agent_id, run_id=run_id)
+        feature_key = feature or "cto_autofix"
+        model = _model_for_feature(feature_key)
         m = _PR_IN_NAME_RE.search(name or "")
         pr_url = (
             f"https://github.com/{m.group('repo')}/pull/{m.group('pr')}" if m else ""
@@ -244,7 +314,7 @@ class CursorCloudAgentUsageProvider(UsageProvider):
             provider=self.name,
             source_id=agent_id,
             started_at=created_at,
-            feature=feature or "cto_autofix",
+            feature=feature_key,
             model=model,
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
@@ -256,7 +326,7 @@ class CursorCloudAgentUsageProvider(UsageProvider):
             meta={
                 "agent_name": name,
                 "agent_url": agent_url or f"https://cursor.com/agents/{agent_id}",
-                "run_id": (latest_run_id or "").strip(),
+                "run_id": run_id,
                 "pr_url": pr_url,
                 "repo": repo,
             },
