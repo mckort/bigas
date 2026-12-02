@@ -157,6 +157,33 @@ def test_monthly_usage_resets_by_month_key():
     assert budget.get_monthly_usage("grok", "2025-12")["calls_total"] == 0
 
 
+def test_record_call_tracks_bigas_usd_and_converted_spend(monkeypatch):
+    monkeypatch.setenv("BIGAS_BUDGET_USD_SEK", "10")
+    agent = {"id": "grok-growth", "kind": "agent", "budget_currency": "SEK"}
+    budget.record_call(agent, "get_latest_report", spend=12.5, bigas_usd=1.25)
+    usage = budget.get_monthly_usage("grok-growth")
+    assert usage["calls_total"] == 1
+    assert usage["bigas_cost_usd"] == 1.25
+    assert usage["spend_total"] == 12.5
+    view = budget.budget_view({**agent, "monthly_spend_limit": 100})
+    assert view["used"]["bigas_usd"] == 1.25
+    assert view["used"]["spend"] == 12.5
+
+
+def test_request_cost_context_accumulates_usd():
+    from bigas.gateway import request_cost
+
+    with request_cost.track_gateway_agent_cost("grok-growth"):
+        assert request_cost.current_gateway_agent_id() == "grok-growth"
+        request_cost.add_bigas_cost_usd(0.4)
+        request_cost.add_bigas_cost_usd(0.15)
+        assert request_cost.take_bigas_cost_usd() == 0.55
+        assert request_cost.usd_to_budget_units(0.55, "SEK") == 5.5
+        assert request_cost.usd_to_budget_units(0.55, "USD") == 0.55
+    assert request_cost.current_gateway_agent_id() is None
+    assert request_cost.take_bigas_cost_usd() == 0.0
+
+
 def test_whoami_includes_budget(_env):
     _, token = gw.connect_agent("grok", "look")
     gw.update_agent("grok", monthly_call_limit=100)

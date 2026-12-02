@@ -1098,8 +1098,8 @@ function OutsideAgentBudgetStrip({ agents }) {
     <div className="mt-4 border-t border-border pt-3">
       <h4 className="text-[11px] uppercase tracking-wider text-muted font-semibold mb-1">Outside agents, this month</h4>
       <p className="text-[11px] text-muted mb-2">
-        Gateway call counts. Spend stays 0 until a tool reports SEK/USD — Grok/Cursor/Claude IDE model bills are not
-        visible here.
+        Gateway calls always shown. Bigas $ is list-price LLM cost from tools this agent ran (not the agent’s own
+        Grok/Cursor bill).
       </p>
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
@@ -1107,7 +1107,7 @@ function OutsideAgentBudgetStrip({ agents }) {
             <tr className="text-left text-[10px] uppercase tracking-wider text-muted">
               <th className="py-1 pr-2 font-semibold">Agent</th>
               <th className="py-1 pr-2 font-semibold">Calls</th>
-              <th className="py-1 pr-2 font-semibold">Operate</th>
+              <th className="py-1 pr-2 font-semibold">Bigas $</th>
               <th className="py-1 font-semibold">Spend</th>
             </tr>
           </thead>
@@ -1119,6 +1119,7 @@ function OutsideAgentBudgetStrip({ agents }) {
               const currency = limits.currency || agent.budget_currency || 'SEK'
               const spendUsed = used.spend ?? 0
               const spendMax = limits.spend
+              const bigasUsd = Number(used.bigas_usd ?? 0)
               return (
                 <tr key={agent.id} className="border-t border-border">
                   <td className="py-1 pr-2 font-medium">
@@ -1132,15 +1133,10 @@ function OutsideAgentBudgetStrip({ agents }) {
                     {limits.calls != null ? ` / ${limits.calls}` : ''}
                   </td>
                   <td className="py-1 pr-2 tabular-nums text-muted">
-                    {used.operate ?? 0}
-                    {limits.operate != null ? ` / ${limits.operate}` : ''}
+                    ${bigasUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
                   <td className="py-1 tabular-nums text-muted">
-                    {spendMax == null
-                      ? '—'
-                      : `${spendUsed} / ${spendMax} ${currency}${
-                          spendUsed === 0 && (used.calls ?? 0) > 0 ? ' (unmetered)' : ''
-                        }`}
+                    {spendMax == null ? '—' : `${spendUsed} / ${spendMax} ${currency}`}
                   </td>
                 </tr>
               )

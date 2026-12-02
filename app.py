@@ -492,37 +492,43 @@ def _gateway_call(app: Flask, agent: dict, selected: dict, arguments: dict) -> d
             )
 
     started = _time.time()
-    try:
-        status_code, body, text = gateway.dispatch_with_owner_key(app, agent=agent)(
-            selected.get("path") or "", (selected.get("method") or "POST").upper(), args
-        )
-    except Exception:
-        logger.exception("Gateway tool dispatch failed for %s", tool_name)
-        duration_ms = int((_time.time() - started) * 1000)
-        if reserved_id:
-            gateway.complete_audit_outcome(
-                agent,
-                reserved_id,
-                status=500,
-                ms=duration_ms,
-                exec_status="failure",
-                code="error",
+    from bigas.gateway import request_cost
+
+    bigas_usd = 0.0
+    with request_cost.track_gateway_agent_cost(agent.get("id") or ""):
+        try:
+            status_code, body, text = gateway.dispatch_with_owner_key(app, agent=agent)(
+                selected.get("path") or "", (selected.get("method") or "POST").upper(), args
             )
-        else:
-            gateway.audit(
-                agent,
-                tool_name,
-                "allowed",
-                tier=decision.tier,
-                code="error",
-                status=500,
-                ms=duration_ms,
-                arguments=args,
-                exec_status="failure",
-            )
-        return _gateway_result({"error": "Tool execution failed", "code": "dispatch_failed"}, True)
+        except Exception:
+            logger.exception("Gateway tool dispatch failed for %s", tool_name)
+            duration_ms = int((_time.time() - started) * 1000)
+            if reserved_id:
+                gateway.complete_audit_outcome(
+                    agent,
+                    reserved_id,
+                    status=500,
+                    ms=duration_ms,
+                    exec_status="failure",
+                    code="error",
+                )
+            else:
+                gateway.audit(
+                    agent,
+                    tool_name,
+                    "allowed",
+                    tier=decision.tier,
+                    code="error",
+                    status=500,
+                    ms=duration_ms,
+                    arguments=args,
+                    exec_status="failure",
+                )
+            return _gateway_result({"error": "Tool execution failed", "code": "dispatch_failed"}, True)
+        bigas_usd = request_cost.take_bigas_cost_usd()
     gateway.count_usage(agent, decision.counters)
-    gateway.record_monthly_call(agent, tool_name)
+    spend = request_cost.usd_to_budget_units(bigas_usd, agent.get("budget_currency") or "SEK")
+    gateway.record_monthly_call(agent, tool_name, spend=spend, bigas_usd=bigas_usd)
     duration_ms = int((_time.time() - started) * 1000)
     exec_status = "success" if status_code < 400 else "failure"
     if reserved_id:

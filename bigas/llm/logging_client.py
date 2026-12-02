@@ -133,14 +133,27 @@ class LoggingLLMClient(LLMClient):
         if usage is None or not usage.has_counts:
             return
         try:
+            from bigas.gateway import request_cost
+            from bigas.llm.usage import estimate_cost_usd
+
+            extra = _default_usage_extra(feature=self._feature, model=self._model)
+            agent_id = request_cost.current_gateway_agent_id()
+            if agent_id:
+                extra["gateway_agent_id"] = agent_id
+            payload = usage_log_payload(
+                feature=self._feature,
+                model=self._model,
+                usage=usage,
+                **extra,
+            )
+            est = payload.get("est_cost_usd")
+            if est is None:
+                est = estimate_cost_usd(self._model, usage)
+            if agent_id and est is not None:
+                request_cost.add_bigas_cost_usd(float(est))
             logger.info(
                 json.dumps(
-                    usage_log_payload(
-                        feature=self._feature,
-                        model=self._model,
-                        usage=usage,
-                        **_default_usage_extra(feature=self._feature, model=self._model),
-                    ),
+                    payload,
                     ensure_ascii=True,
                     sort_keys=True,
                 )
