@@ -1068,17 +1068,19 @@ def dispatch_with_owner_key(
         import json
 
         from bigas.tickets.actors import ACTOR_HEADER, agent_actor_from_gateway
+        from bigas.tickets.claims import bound_gateway_agent
 
         header = app.config.get("BIGAS_ACCESS_HEADER", "X-Bigas-Access-Key")
         keys = sorted(app.config.get("BIGAS_ACCESS_KEYS") or [])
         headers = {header: keys[0]} if keys else {}
         if agent:
             headers[ACTOR_HEADER] = json.dumps(agent_actor_from_gateway(agent), ensure_ascii=False)
-        with app.test_client() as client:
-            if (method or "POST").upper() == "GET":
-                resp = client.open(path, method="GET", headers=headers, query_string=arguments)
-            else:
-                resp = client.open(path, method=method or "POST", headers=headers, json=arguments)
+        with bound_gateway_agent(agent):
+            with app.test_client() as client:
+                if (method or "POST").upper() == "GET":
+                    resp = client.open(path, method="GET", headers=headers, query_string=arguments)
+                else:
+                    resp = client.open(path, method=method or "POST", headers=headers, json=arguments)
         text = resp.get_data(as_text=True)
         body = resp.get_json(silent=True) if resp.is_json else None
         if isinstance(body, dict) and isinstance(body.get("summary"), str) and body["summary"].strip():

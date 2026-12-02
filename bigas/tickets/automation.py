@@ -107,6 +107,23 @@ class InternalTicketAutomation:
             )
             return {"ok": True, "skipped": True, "reason": "daily_quota_exceeded"}
 
+        from bigas.tickets.claims import finish_automation_claim, try_automation_claim
+
+        ok_claim, claim_reason = try_automation_claim(issue_key)
+        if not ok_claim:
+            quota.release()
+            _IDEMPOTENCY.clear(cache_key)
+            self._adapter.add_comment(
+                issue_key,
+                f"{BIGAS_COMMENT_MARKER} Skipped AI run: {claim_reason}",
+            )
+            return {
+                "ok": True,
+                "skipped": True,
+                "reason": "claim_held",
+                "detail": claim_reason,
+            }
+
         jira = self._adapter
         try:
             if handler == HANDLER_RESEARCH:
@@ -162,6 +179,8 @@ class InternalTicketAutomation:
             except Exception:
                 pass
             return {"ok": False, "error": str(exc), "issue_key": issue_key}
+        finally:
+            finish_automation_claim(issue_key)
 
     def _maybe_up_next_auto_advance(
         self,

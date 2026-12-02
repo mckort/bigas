@@ -319,6 +319,14 @@ def _apply_ticket_field_updates(
             # Up next queue ends once the card reaches Final approval or Done.
             if (is_final_approval_status(st) or st == "Done") and ticket.get("up_next"):
                 updates["up_next"] = False
+            merged_status_ticket = {**ticket, **updates}
+            if (
+                (st == "Done" or is_final_approval_status(st))
+                and str(merged_status_ticket.get("claimed_by") or "").strip()
+            ):
+                from bigas.tickets.claims import clear_claim_field_updates
+
+                updates.update(clear_claim_field_updates(merged_status_ticket))
         elif key == "title":
             title = (value or "").strip()
             if title:
@@ -994,6 +1002,88 @@ class MemoryTicketStore:
                 "error": error,
             }
             board["updated_at"] = _utcnow_iso()
+
+    def claim_ticket(
+        self,
+        issue_key: str,
+        *,
+        claimer_id: str,
+        assignee: Optional[Dict[str, Any]],
+        ttl_seconds: int,
+    ) -> Optional[Dict[str, Any]]:
+        from bigas.tickets.claims import TicketClaimConflict, compute_claim_updates
+
+        key = (issue_key or "").strip().upper()
+        with self._lock:
+            ticket_id = self._key_index.get(key)
+            if not ticket_id:
+                return None
+            ticket = self._tickets.get(ticket_id)
+            if not ticket:
+                return None
+            try:
+                updates, _event = compute_claim_updates(
+                    ticket,
+                    claimer_id=claimer_id,
+                    assignee=assignee,
+                    ttl_seconds=ttl_seconds,
+                )
+            except TicketClaimConflict:
+                raise
+            ticket.update(updates)
+            return _public_ticket(dict(ticket))
+
+    def release_ticket(
+        self,
+        issue_key: str,
+        *,
+        caller_id: str,
+        force: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        from bigas.tickets.claims import TicketClaimError, compute_release_updates
+
+        key = (issue_key or "").strip().upper()
+        with self._lock:
+            ticket_id = self._key_index.get(key)
+            if not ticket_id:
+                return None
+            ticket = self._tickets.get(ticket_id)
+            if not ticket:
+                return None
+            try:
+                updates = compute_release_updates(ticket, caller_id=caller_id, force=force)
+            except TicketClaimError:
+                raise
+            ticket.update(updates)
+            return _public_ticket(dict(ticket))
+
+    def heartbeat_ticket(
+        self,
+        issue_key: str,
+        *,
+        caller_id: str,
+        extend_by_seconds: int,
+    ) -> Optional[Dict[str, Any]]:
+        from bigas.tickets.claims import TicketClaimError, compute_heartbeat_updates
+
+        key = (issue_key or "").strip().upper()
+        with self._lock:
+            ticket_id = self._key_index.get(key)
+            if not ticket_id:
+                return None
+            ticket = self._tickets.get(ticket_id)
+            if not ticket:
+                return None
+            try:
+                updates = compute_heartbeat_updates(
+                    ticket,
+                    caller_id=caller_id,
+                    extend_by_seconds=extend_by_seconds,
+                )
+            except TicketClaimError:
+                raise
+            ticket.update(updates)
+            return _public_ticket(dict(ticket))
 
 
 class FirestoreTicketStore:
@@ -1799,6 +1889,148 @@ class FirestoreTicketStore:
             }
         )
         self._invalidate_board_reads(board_id, user_id=user_id)
+
+    def claim_ticket(
+        self,
+        issue_key: str,
+        *,
+        claimer_id: str,
+        assignee: Optional[Dict[str, Any]],
+        ttl_seconds: int,
+    ) -> Optional[Dict[str, Any]]:
+        from google.cloud import firestore
+
+        from bigas.tickets.claims import TicketClaimConflict, compute_claim_updates
+
+        key = (issue_key or "").strip().upper()
+        existing = self.get_ticket_by_key(key)
+        if not existing:
+            return None
+        ticket_id = existing.get("ticket_id") or ""
+        ref = self._tickets.document(ticket_id)
+
+        @firestore.transactional
+        def _claim(transaction):
+            snap = ref.get(transaction=transaction)
+            if not snap.exists:
+                return None
+            ticket = snap.to_dict() or {}
+            updates, _event = compute_claim_updates(
+                ticket,
+                claimer_id=claimer_id,
+                assignee=assignee,
+                ttl_seconds=ttl_seconds,
+            )
+            transaction.update(ref, updates)
+            merged = dict(ticket)
+            merged.update(updates)
+            return merged
+
+        transaction = self._db.transaction()
+        try:
+            merged = _claim(transaction)
+        except TicketClaimConflict:
+            raise
+        if merged is None:
+            return None
+        self._invalidate_ticket_reads(
+            ticket_id,
+            key=key,
+            board_id=merged.get("board_id"),
+        )
+        return _public_ticket(merged)
+
+    def release_ticket(
+        self,
+        issue_key: str,
+        *,
+        caller_id: str,
+        force: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        from google.cloud import firestore
+
+        from bigas.tickets.claims import TicketClaimError, compute_release_updates
+
+        key = (issue_key or "").strip().upper()
+        existing = self.get_ticket_by_key(key)
+        if not existing:
+            return None
+        ticket_id = existing.get("ticket_id") or ""
+        ref = self._tickets.document(ticket_id)
+
+        @firestore.transactional
+        def _release(transaction):
+            snap = ref.get(transaction=transaction)
+            if not snap.exists:
+                return None
+            ticket = snap.to_dict() or {}
+            updates = compute_release_updates(ticket, caller_id=caller_id, force=force)
+            transaction.update(ref, updates)
+            merged = dict(ticket)
+            merged.update(updates)
+            return merged
+
+        transaction = self._db.transaction()
+        try:
+            merged = _release(transaction)
+        except TicketClaimError:
+            raise
+        if merged is None:
+            return None
+        self._invalidate_ticket_reads(
+            ticket_id,
+            key=key,
+            board_id=merged.get("board_id"),
+        )
+        return _public_ticket(merged)
+
+    def heartbeat_ticket(
+        self,
+        issue_key: str,
+        *,
+        caller_id: str,
+        extend_by_seconds: int,
+    ) -> Optional[Dict[str, Any]]:
+        from google.cloud import firestore
+
+        from bigas.tickets.claims import TicketClaimError, compute_heartbeat_updates
+
+        key = (issue_key or "").strip().upper()
+        existing = self.get_ticket_by_key(key)
+        if not existing:
+            return None
+        ticket_id = existing.get("ticket_id") or ""
+        ref = self._tickets.document(ticket_id)
+
+        @firestore.transactional
+        def _heartbeat(transaction):
+            snap = ref.get(transaction=transaction)
+            if not snap.exists:
+                return None
+            ticket = snap.to_dict() or {}
+            updates = compute_heartbeat_updates(
+                ticket,
+                caller_id=caller_id,
+                extend_by_seconds=extend_by_seconds,
+            )
+            transaction.update(ref, updates)
+            merged = dict(ticket)
+            merged.update(updates)
+            return merged
+
+        transaction = self._db.transaction()
+        try:
+            merged = _heartbeat(transaction)
+        except TicketClaimError:
+            raise
+        if merged is None:
+            return None
+        self._invalidate_ticket_reads(
+            ticket_id,
+            key=key,
+            board_id=merged.get("board_id"),
+        )
+        return _public_ticket(merged)
 
 
 _store: Optional[Any] = None

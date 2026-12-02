@@ -284,6 +284,12 @@ def create_app():
         )
 
     @app.before_request
+    def _bind_claim_gateway_agent():
+        from bigas.tickets.claims import bind_request_gateway_agent
+
+        bind_request_gateway_agent()
+
+    @app.before_request
     def _enforce_access_key():
         """
         Enforce a simple shared access key when BIGAS_ACCESS_MODE is "restricted".
@@ -746,11 +752,14 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
                     ensure_ascii=False,
                 )
 
-            with app.test_client() as client:
-                if tool_method == "GET":
-                    tool_resp = client.open(tool_path, method="GET", headers=headers, query_string=arguments)
-                else:
-                    tool_resp = client.open(tool_path, method=tool_method, headers=headers, json=arguments)
+            from bigas.tickets.claims import bound_gateway_agent
+
+            with bound_gateway_agent(owner_agent):
+                with app.test_client() as client:
+                    if tool_method == "GET":
+                        tool_resp = client.open(tool_path, method="GET", headers=headers, query_string=arguments)
+                    else:
+                        tool_resp = client.open(tool_path, method=tool_method, headers=headers, json=arguments)
 
             response_text = tool_resp.get_data(as_text=True)
             response_json = None

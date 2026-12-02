@@ -32,7 +32,7 @@ Turn on the agent gateway (`BIGAS_AGENT_GATEWAY=on` with `BIGAS_ACCESS_MODE=rest
 | Level | The agent can | Needs you for |
 |---|---|---|
 | **Look** | Read reports, analytics, tickets, deploy status | nothing |
-| **Propose** | Look, plus create tickets, PRs, drafts, PR reviews | nothing (all reviewable or reversible) |
+| **Propose** | Look, plus claim/release/heartbeat tickets, create tickets, PRs, drafts, PR reviews | nothing (all reviewable or reversible) |
 | **Operate** | Propose, plus ask to deploy, release, cherry-pick | each of those, one by one, in **Needs you** |
 
 Every tool has a tier; a tool that is not classified yet waits for your approval. Approvals run the exact call that was stored, expire after 24 hours (2 hours for deploys and hotfixes), and **Pause all** stops every outside agent at once. The cockpit lists **agent runs** — one receipt per execution with tools, approvals, cost (when reported), and outcome (PR opened, card moved, failed, …). Full details: [docs/agent-gateway.md](docs/agent-gateway.md).
@@ -1034,7 +1034,10 @@ Requires `GOOGLE_ADS_DEVELOPER_TOKEN` plus ADC (Cloud Run SA or local ADC). Gran
 |---|---|
 | `POST create_ticket` | Create a Task, Feature, Bug, or Improvement on the internal board (or Jira); returns issue key + URL. Shared by every chat agent and MCP client. Use Feature for new user-facing product work; Improvement for polish, UX, copy, and upgrades to existing behavior. Set `marketing=true` for marketing-related tickets (adds label `marketing`). Optional `parent_epic_key` links to a known Epic; omit it for a standalone ticket. Optional `status` sets the column. Optional `assignee` (human name or agent id such as `grok`). **Reporter** is stamped automatically from the signed-in user or gateway agent token. Alias: `create_jira_issue` |
 | `POST lookup_ticket` | Look up one or more tickets (including parent Epic) and/or list open Epics. Accepts a range such as `BIG-15 to BIG-18`. Shared by every chat agent. Does not decide whether a new ticket should use that parent. Alias: `lookup_jira` |
-| `POST search_tickets` | Search the board (or Jira) with JQL. Optional `assignee` / `reporter` filters (e.g. `assignee=grok`). Internal-board rows include `reporter` and `assignee` actors. Alias: `search_jira` |
+| `POST search_tickets` | Search the board (or Jira) with JQL. Optional `assignee` / `reporter` filters (e.g. `assignee=grok`). Pass `unclaimed_only: true` to skip cards another agent is working. Internal-board rows include `reporter`, `assignee`, and active claim fields. Alias: `search_jira` |
+| `POST claim_ticket` | Atomically claim a card before work (`claimed_by`, lease, assignee). Returns **409** if another agent holds an active claim. Propose tier. |
+| `POST release_ticket` | Release your claim (or `force: true` for the owner to break a stale lock). Propose tier. |
+| `POST heartbeat_ticket` | Extend your active claim lease. Propose tier. |
 | `POST update_ticket` | Update an existing ticket: board column (`status`), description (`description`), and/or `assignee` (pass `""` to unassign). At least one field with `issue_key`. The response includes current `status`, `description`, `reporter`, and `assignee`. |
 | `POST jira_status_automation` | Jira Automation webhook: AI handlers when issues move into AI columns — see [walkthrough](#walkthrough-from-jira-card-to-merged-pr) |
 | `POST jira_status_automation_job` | Poll a background `jira_status_automation` job by `job_id` |

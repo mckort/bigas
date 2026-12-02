@@ -1,0 +1,429 @@
+"""Atomic ticket checkout (claim locks) for board cards."""
+from __future__ import annotations
+
+import os
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Iterator, Optional, Tuple
+
+from bigas.tickets.actors import (
+    ACTOR_HEADER,
+    actor_from_header,
+    agent_actor_from_gateway,
+    normalize_actor,
+    parse_assignee_input,
+)
+
+CLAIM_AUDIT_MAX = 100
+INTERNAL_AUTOMATION_AGENT = "bigas-internal-worker"
+DEFAULT_TTL_SECONDS = 7200
+
+# Gateway dispatch runs the tool in a nested request. The agent dict is kept
+# here so that request can copy it onto flask.g.gateway_agent.
+_GATEWAY_AGENT: ContextVar[Optional[Dict[str, Any]]] = ContextVar(
+    "bigas_claim_gateway_agent",
+    default=None,
+)
+
+
+class TicketClaimConflict(RuntimeError):
+    """Another agent holds an active claim on the card."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        claimed_by: str = "",
+        claim_expires_at: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.claimed_by = claimed_by
+        self.claim_expires_at = claim_expires_at
+
+
+class TicketClaimError(ValueError):
+    """Invalid claim request."""
+
+
+def default_claim_ttl_seconds() -> int:
+    raw = (os.environ.get("BIGAS_TICKET_CLAIM_TTL_SECONDS") or "").strip()
+    try:
+        value = int(raw) if raw else DEFAULT_TTL_SECONDS
+    except ValueError:
+        value = DEFAULT_TTL_SECONDS
+    return max(60, min(value, 24 * 3600))
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _utcnow_iso() -> str:
+    return _utcnow().isoformat()
+
+
+def parse_claim_time(value: Any) -> Optional[datetime]:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def claim_is_active(ticket: Optional[Dict[str, Any]], *, now: Optional[datetime] = None) -> bool:
+    if not ticket:
+        return False
+    claimed_by = str(ticket.get("claimed_by") or "").strip()
+    if not claimed_by:
+        return False
+    expires = parse_claim_time(ticket.get("claim_expires_at"))
+    if expires is None:
+        return False
+    moment = now or _utcnow()
+    return moment < expires
+
+
+def ticket_is_unclaimed(ticket: Dict[str, Any], *, now: Optional[datetime] = None) -> bool:
+    return not claim_is_active(ticket, now=now)
+
+
+def _append_claim_audit(
+    ticket: Dict[str, Any],
+    event: str,
+    actor_id: str,
+    detail: str = "",
+) -> list:
+    rows = list(ticket.get("claim_audit") or [])
+    rows.append(
+        {
+            "at": _utcnow_iso(),
+            "event": event,
+            "by": (actor_id or "").strip(),
+            "detail": (detail or "").strip(),
+        }
+    )
+    if len(rows) > CLAIM_AUDIT_MAX:
+        rows = rows[-CLAIM_AUDIT_MAX:]
+    return rows
+
+
+def _conflict_message(claimed_by: str, expires_at: str) -> str:
+    raw = (expires_at or "").strip()
+    expiry = ""
+    if raw:
+        dt = parse_claim_time(raw)
+        if dt:
+            expiry = dt.strftime("%H:%M UTC")
+    holder = claimed_by or "another agent"
+    return f"Card already claimed by {holder}{f' until {expiry}' if expiry else ''}"
+
+
+def _claim_assignee(claimer_id: str, explicit: Any = None) -> Dict[str, str]:
+    if explicit is not None and explicit != "":
+        parsed = normalize_actor(explicit, required=False)
+        if parsed:
+            return parsed
+    parsed = parse_assignee_input(claimer_id)
+    if parsed:
+        return parsed
+    return {
+        "type": "agent",
+        "id": (claimer_id or "agent").strip().lower() or "agent",
+        "display_name": (claimer_id or "Agent").strip() or "Agent",
+    }
+
+
+def compute_claim_updates(
+    ticket: Dict[str, Any],
+    *,
+    claimer_id: str,
+    assignee: Optional[Dict[str, str]],
+    ttl_seconds: int,
+    now: Optional[datetime] = None,
+) -> Tuple[Dict[str, Any], str]:
+    moment = now or _utcnow()
+    holder = str(ticket.get("claimed_by") or "").strip()
+    expires = parse_claim_time(ticket.get("claim_expires_at"))
+    active = bool(holder and expires and moment < expires)
+    claimer = (claimer_id or "").strip().lower()
+    if not claimer:
+        raise TicketClaimError("claimer_id is required")
+
+    if active and holder.lower() != claimer:
+        raise TicketClaimConflict(
+            _conflict_message(holder, ticket.get("claim_expires_at") or ""),
+            claimed_by=holder,
+            claim_expires_at=str(ticket.get("claim_expires_at") or ""),
+        )
+
+    prev_holder = ""
+    if active and holder.lower() == claimer:
+        event = "claim_refresh"
+    elif holder and expires and moment >= expires:
+        prev_holder = holder
+        event = "expired_claim_overtake"
+        detail = f"previous={prev_holder}"
+    else:
+        event = "claim"
+        detail = ""
+
+    new_expires = moment + timedelta(seconds=max(1, int(ttl_seconds)))
+    version = int(ticket.get("claim_lock_version") or 0) + 1
+    audit = _append_claim_audit(
+        ticket,
+        event,
+        claimer,
+        detail=detail or (f"ttl={ttl_seconds}s" if event == "claim" else ""),
+    )
+    updates = {
+        "claimed_by": claimer,
+        "claimed_at": moment.isoformat(),
+        "claim_expires_at": new_expires.isoformat(),
+        "claim_lock_version": version,
+        "claim_audit": audit,
+        "updated_at": _utcnow_iso(),
+    }
+    if assignee is not None:
+        updates["assignee"] = assignee
+    return updates, event
+
+
+def compute_release_updates(
+    ticket: Dict[str, Any],
+    *,
+    caller_id: str,
+    force: bool = False,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    moment = now or _utcnow()
+    holder = str(ticket.get("claimed_by") or "").strip()
+    caller = (caller_id or "").strip().lower()
+    if not holder:
+        return {
+            "claimed_by": "",
+            "claimed_at": "",
+            "claim_expires_at": "",
+            "updated_at": _utcnow_iso(),
+        }
+    expires = parse_claim_time(ticket.get("claim_expires_at"))
+    active = bool(expires and moment < expires)
+    if active and not force and holder.lower() != caller:
+        raise TicketClaimError(
+            f"Only {holder} can release this claim (active until {ticket.get('claim_expires_at')})"
+        )
+    event = "force_release" if force and active and holder.lower() != caller else "release"
+    audit = _append_claim_audit(ticket, event, caller or holder, detail=holder)
+    return {
+        "claimed_by": "",
+        "claimed_at": "",
+        "claim_expires_at": "",
+        "claim_audit": audit,
+        "updated_at": _utcnow_iso(),
+    }
+
+
+def compute_heartbeat_updates(
+    ticket: Dict[str, Any],
+    *,
+    caller_id: str,
+    extend_by_seconds: int,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    moment = now or _utcnow()
+    holder = str(ticket.get("claimed_by") or "").strip()
+    caller = (caller_id or "").strip().lower()
+    if not holder or not claim_is_active(ticket, now=moment):
+        raise TicketClaimError("No active claim on this card")
+    if holder.lower() != caller:
+        raise TicketClaimError(f"Only {holder} can heartbeat this claim")
+    new_expires = moment + timedelta(seconds=max(1, int(extend_by_seconds)))
+    audit = _append_claim_audit(
+        ticket,
+        "heartbeat",
+        caller,
+        detail=f"extend={extend_by_seconds}s",
+    )
+    return {
+        "claim_expires_at": new_expires.isoformat(),
+        "claim_audit": audit,
+        "updated_at": _utcnow_iso(),
+    }
+
+
+def clear_claim_field_updates(ticket: Dict[str, Any], *, reason: str = "status_change") -> Dict[str, Any]:
+    if not str(ticket.get("claimed_by") or "").strip():
+        return {}
+    audit = _append_claim_audit(ticket, "auto_release", str(ticket.get("claimed_by") or ""), detail=reason)
+    return {
+        "claimed_by": "",
+        "claimed_at": "",
+        "claim_expires_at": "",
+        "claim_audit": audit,
+        "updated_at": _utcnow_iso(),
+    }
+
+
+def actor_from_gateway_agent(agent: Dict[str, Any]) -> Dict[str, str]:
+    return agent_actor_from_gateway(agent)
+
+
+@contextmanager
+def bound_gateway_agent(agent: Optional[Dict[str, Any]]) -> Iterator[None]:
+    """Remember the gateway agent across the nested tool request."""
+    if not isinstance(agent, dict) or not (agent.get("id") or agent.get("name")):
+        yield
+        return
+    token = _GATEWAY_AGENT.set(agent)
+    try:
+        yield
+    finally:
+        _GATEWAY_AGENT.reset(token)
+
+
+def bind_request_gateway_agent() -> None:
+    """Copy the dispatching gateway agent onto flask.g for this request."""
+    agent = _GATEWAY_AGENT.get()
+    if not isinstance(agent, dict):
+        return
+    try:
+        from flask import g, has_request_context
+
+        if has_request_context():
+            g.gateway_agent = agent
+    except Exception:
+        return
+
+
+def resolve_claim_actor(
+    *,
+    explicit: Any = None,
+    fallback_id: str = "",
+) -> Tuple[str, Dict[str, str]]:
+    if explicit is not None and str(explicit).strip():
+        assignee = _claim_assignee(str(explicit).strip(), explicit)
+        claimer_id = str(assignee.get("id") or "").strip().lower()
+        return claimer_id, assignee
+    try:
+        from flask import g, has_request_context, request
+
+        if has_request_context():
+            header = actor_from_header(request.headers.get(ACTOR_HEADER))
+            if header:
+                claimer_id = str(header.get("id") or "").strip().lower()
+                return claimer_id, header
+            agent = getattr(g, "gateway_agent", None)
+            if isinstance(agent, dict) and (agent.get("id") or agent.get("name")):
+                gateway_actor = actor_from_gateway_agent(agent)
+                claimer_id = str(gateway_actor.get("id") or "").strip().lower()
+                if claimer_id:
+                    return claimer_id, gateway_actor
+    except Exception:
+        pass
+    fallback = (fallback_id or "").strip().lower()
+    if fallback:
+        assignee = _claim_assignee(fallback)
+        return fallback, assignee
+    raise TicketClaimError("Could not resolve claiming agent (set X-Bigas-Actor or claimer_id)")
+
+
+class TicketClaimService:
+    """High-level claim/release API backed by the ticket store."""
+
+    def __init__(self) -> None:
+        from bigas.tickets.store import get_ticket_store
+
+        self._store = get_ticket_store()
+
+    def claim(
+        self,
+        issue_key: str,
+        *,
+        claimer_id: str,
+        assignee: Optional[Dict[str, str]] = None,
+        ttl_seconds: Optional[int] = None,
+        keep_assignee: bool = False,
+    ) -> Dict[str, Any]:
+        key = (issue_key or "").strip().upper()
+        if not key:
+            raise TicketClaimError("issue_key is required")
+        ttl = ttl_seconds if ttl_seconds is not None else default_claim_ttl_seconds()
+        # keep_assignee leaves the card's assignee alone (internal automation).
+        actor = None if keep_assignee else (assignee or _claim_assignee(claimer_id))
+        ticket = self._store.claim_ticket(
+            key,
+            claimer_id=claimer_id,
+            assignee=actor,
+            ttl_seconds=ttl,
+        )
+        if ticket is None:
+            raise TicketClaimError(f"Ticket {key} not found")
+        return ticket
+
+    def release(
+        self,
+        issue_key: str,
+        *,
+        caller_id: str,
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        key = (issue_key or "").strip().upper()
+        if not key:
+            raise TicketClaimError("issue_key is required")
+        ticket = self._store.release_ticket(key, caller_id=caller_id, force=force)
+        if ticket is None:
+            raise TicketClaimError(f"Ticket {key} not found")
+        return ticket
+
+    def heartbeat(
+        self,
+        issue_key: str,
+        *,
+        caller_id: str,
+        extend_by_seconds: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        key = (issue_key or "").strip().upper()
+        if not key:
+            raise TicketClaimError("issue_key is required")
+        extend = extend_by_seconds if extend_by_seconds is not None else default_claim_ttl_seconds()
+        ticket = self._store.heartbeat_ticket(
+            key,
+            caller_id=caller_id,
+            extend_by_seconds=extend,
+        )
+        if ticket is None:
+            raise TicketClaimError(f"Ticket {key} not found")
+        return ticket
+
+
+def try_automation_claim(
+    issue_key: str,
+    *,
+    agent_id: str = INTERNAL_AUTOMATION_AGENT,
+) -> Tuple[bool, str]:
+    """Claim a card for an internal AI pipeline step. Returns (ok, reason)."""
+    try:
+        TicketClaimService().claim(
+            issue_key,
+            claimer_id=agent_id,
+            assignee=None,
+            keep_assignee=True,
+        )
+        return True, ""
+    except TicketClaimConflict as exc:
+        return False, str(exc)
+    except TicketClaimError as exc:
+        return False, str(exc)
+
+
+def finish_automation_claim(
+    issue_key: str,
+    *,
+    agent_id: str = INTERNAL_AUTOMATION_AGENT,
+) -> None:
+    try:
+        TicketClaimService().release(issue_key, caller_id=agent_id, force=False)
+    except Exception:
+        pass

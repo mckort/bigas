@@ -119,6 +119,7 @@ class SearchJiraService:
         max_results: Any = DEFAULT_MAX_RESULTS,
         assignee: Optional[str] = None,
         reporter: Optional[str] = None,
+        unclaimed_only: bool = False,
     ) -> Dict[str, Any]:
         from bigas.tickets.config import use_internal_board
 
@@ -128,6 +129,7 @@ class SearchJiraService:
             return search_internal_board(
                 jql=jql,
                 allowed_keys=allowed_project_keys(),
+                unclaimed_only=unclaimed_only,
                 max_results=_clamp_max_results(max_results),
                 assignee=assignee,
                 reporter=reporter,

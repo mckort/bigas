@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 from bigas.tickets.actors import actor_matches_filter
+from bigas.tickets.claims import ticket_is_unclaimed
 from bigas.tickets.labels import resolve_ticket_labels
 from bigas.tickets.service import ticket_url
 from bigas.tickets.store import get_ticket_store
@@ -226,6 +227,8 @@ def ticket_matches_filters(ticket: Dict[str, Any], filters: Dict[str, Any]) -> b
     reporter = filters.get("reporter")
     if reporter and not actor_matches_filter(ticket.get("reporter"), reporter):
         return False
+    if filters.get("unclaimed_only") and not ticket_is_unclaimed(ticket):
+        return False
     return True
 
 
@@ -246,6 +249,8 @@ def compact_internal_ticket(ticket: Dict[str, Any], *, project_key: str = "") ->
         "done_at": _serialize_datetime(ticket.get("done_at")),
         "reporter": ticket.get("reporter"),
         "assignee": ticket.get("assignee"),
+        "claimed_by": str(ticket.get("claimed_by") or "").strip() or None,
+        "claim_expires_at": str(ticket.get("claim_expires_at") or "").strip() or None,
     }
 
 
@@ -256,12 +261,15 @@ def search_internal_board(
     max_results: int,
     assignee: Optional[str] = None,
     reporter: Optional[str] = None,
+    unclaimed_only: bool = False,
 ) -> Dict[str, Any]:
     filters = parse_internal_filters(jql)
     if assignee:
         filters["assignee"] = assignee.strip()
     if reporter:
         filters["reporter"] = reporter.strip()
+    if unclaimed_only:
+        filters["unclaimed_only"] = True
     mentioned = filters.get("project_keys") or []
     allowed = [k.strip().upper() for k in allowed_keys if str(k).strip()]
     if mentioned:
