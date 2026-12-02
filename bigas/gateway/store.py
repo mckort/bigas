@@ -78,6 +78,41 @@ def _normalize_receipt_row(row: Optional[dict]) -> Optional[dict]:
     return out
 
 
+_RECEIPT_PAGE_SIZE = 500
+
+
+def _parse_receipt_cursor(cursor: Optional[str]) -> Optional[tuple]:
+    """Return ``(started_at, id)`` for a ``{epoch}:{id}`` cursor, or None."""
+    if not cursor:
+        return None
+    parts = str(cursor).split(":", 1)
+    try:
+        after_ts = float(parts[0])
+    except (TypeError, ValueError):
+        after_ts = 0.0
+    after_id = parts[1] if len(parts) > 1 else ""
+    return after_ts, after_id
+
+
+def _receipt_after_cursor(row: dict, cursor: Optional[tuple]) -> bool:
+    if cursor is None:
+        return True
+    after_ts, after_id = cursor
+    ts = as_epoch(row.get("started_at"))
+    rid = row.get("id") or ""
+    return ts < after_ts or (ts == after_ts and rid < after_id)
+
+
+def _sort_receipts(items: List[dict]) -> List[dict]:
+    items.sort(key=lambda r: (as_epoch(r.get("started_at")), r.get("id") or ""), reverse=True)
+    return items
+
+
+def _receipt_doc_key(doc) -> str:
+    data = doc.to_dict() or {}
+    return str(data.get("id") or getattr(doc, "id", "") or "")
+
+
 def window_key(name: str, agent_id: str, window_seconds: int, now: Optional[float] = None) -> str:
     start = int((now if now is not None else _now()) // window_seconds) * window_seconds
     return f"{agent_id}:{name}:{start}"
@@ -437,7 +472,7 @@ class FirestoreGatewayStore:
         started = as_epoch(row.get("started_at"), default=_now())
         row["started_at"] = started
         row.setdefault("expires_at", started + RECEIPT_RETENTION_SECONDS)
-        row["expire_at"] = _ts(float(row["expires_at"]))
+        row["expire_at"] = _ts(as_epoch(row["expires_at"]))
         self._receipts.document(row["id"]).set(row)
         fc.invalidate_firestore_cache("gateway_receipt", row["id"])
 
@@ -455,20 +490,62 @@ class FirestoreGatewayStore:
             return None
         return _normalize_receipt_row(snap.to_dict() or {})
 
-    def _stream_receipts(self, query, *, ordered: bool) -> List[dict]:
-        try:
-            stream = query.limit(500).stream()
-            items = [_normalize_receipt_row(d.to_dict() or {}) for d in stream]
-            return [row for row in items if row]
-        except Exception as exc:
-            if ordered:
-                logger.warning(
-                    "gateway_agent_runs ordered query failed (%s); falling back without order_by",
-                    exc,
-                )
+    def _iter_receipt_batches(self, query, *, ordered: bool, page_size: int = _RECEIPT_PAGE_SIZE):
+        """Yield Firestore pages, following ``start_after`` past the first page."""
+        last = None
+        last_key = None
+        while True:
+            page = query.limit(page_size)
+            if last is not None:
+                page = page.start_after(last)
+            try:
+                batch = list(page.stream())
+            except Exception as exc:
+                if last is None and ordered:
+                    logger.warning(
+                        "gateway_agent_runs ordered query failed (%s); falling back without order_by",
+                        exc,
+                    )
+                else:
+                    logger.exception("gateway_agent_runs query failed")
                 raise
-            logger.exception("gateway_agent_runs query failed")
-            raise
+            if not batch:
+                return
+            key = _receipt_doc_key(batch[-1])
+            if last is not None and key and key == last_key:
+                logger.warning("gateway_agent_runs pagination did not advance past %s", key)
+                return
+            yield batch
+            last = batch[-1]
+            last_key = key
+            if len(batch) < page_size:
+                return
+
+    def _collect_ordered_receipts(self, query, *, limit: int, cursor_point) -> List[dict]:
+        """Read an ordered query until ``limit`` rows are past the cursor.
+
+        A full page is not enough when its oldest ``started_at`` still ties the
+        last row we would return: the next page can hold another row with that
+        timestamp and a smaller id. ``start_at`` on the cursor timestamp (set by
+        the caller) keeps the scan from restarting at the newest receipt.
+        """
+        kept: List[dict] = []
+        for batch in self._iter_receipt_batches(query, ordered=True):
+            page_rows = []
+            for doc in batch:
+                row = _normalize_receipt_row(doc.to_dict() or {})
+                if not row:
+                    continue
+                page_rows.append(row)
+                if _receipt_after_cursor(row, cursor_point):
+                    kept.append(row)
+            if limit > 0 and len(kept) >= limit and page_rows:
+                ranked = _sort_receipts(kept)
+                boundary_ts = as_epoch(ranked[limit - 1].get("started_at"))
+                oldest = min(as_epoch(row.get("started_at")) for row in page_rows)
+                if oldest < boundary_ts:
+                    return ranked[:limit]
+        return _sort_receipts(kept)[:limit]
 
     def list_receipts(
         self,
@@ -492,29 +569,23 @@ class FirestoreGatewayStore:
         ordered_query = query.order_by(
             "started_at", direction=self._firestore.Query.DESCENDING
         )
+        cursor_point = _parse_receipt_cursor(cursor)
+        if cursor_point is not None:
+            # Inclusive bound: same-timestamp rows are kept and tie-broken by id.
+            ordered_query = ordered_query.start_at({"started_at": cursor_point[0]})
         try:
-            items = self._stream_receipts(ordered_query, ordered=True)
+            return self._collect_ordered_receipts(
+                ordered_query, limit=limit, cursor_point=cursor_point
+            )
         except Exception:
             # Missing composite index (or similar): equality filters only, sort here.
-            items = self._stream_receipts(query, ordered=False)
-        items.sort(key=lambda r: (as_epoch(r.get("started_at")), r.get("id") or ""), reverse=True)
-        if cursor:
-            parts = str(cursor).split(":", 1)
-            try:
-                after_ts = float(parts[0])
-            except (TypeError, ValueError):
-                after_ts = 0.0
-            after_id = parts[1] if len(parts) > 1 else ""
-            items = [
-                r
-                for r in items
-                if as_epoch(r.get("started_at")) < after_ts
-                or (
-                    as_epoch(r.get("started_at")) == after_ts
-                    and (r.get("id") or "") < after_id
-                )
-            ]
-        return items[:limit]
+            items: List[dict] = []
+            for batch in self._iter_receipt_batches(query, ordered=False):
+                for doc in batch:
+                    row = _normalize_receipt_row(doc.to_dict() or {})
+                    if row and _receipt_after_cursor(row, cursor_point):
+                        items.append(row)
+            return _sort_receipts(items)[:limit]
 
 
 _store: Optional[Any] = None

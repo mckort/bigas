@@ -301,6 +301,165 @@ def test_firestore_list_receipts_falls_back_when_ordered_query_fails():
     base.stream.assert_called()
 
 
+def test_list_receipts_clamps_limit_and_keeps_paging():
+    store = receipts.get_gateway_store()
+    # Whole seconds so the cursor's 6-decimal timestamp matches the stored value.
+    base = float(int(time.time()))
+    for i in range(105):
+        store.put_receipt(
+            {
+                "id": f"run_{i:04d}",
+                "agent_id": "pager",
+                "started_at": base + i,
+                "status": "completed",
+                "outcome": "completed",
+            }
+        )
+    page, cursor = receipts.list_receipts(agent_id="pager", limit=200)
+    assert len(page) == 100
+    assert cursor
+    rest, next_cursor = receipts.list_receipts(agent_id="pager", limit=200, cursor=cursor)
+    assert len(rest) == 5
+    assert next_cursor is None
+    assert {row["id"] for row in page}.isdisjoint({row["id"] for row in rest})
+    assert page[0]["id"] == "run_0104"
+    assert rest[-1]["id"] == "run_0000"
+
+
+def test_list_receipts_non_positive_limit_returns_a_single_row():
+    store = receipts.get_gateway_store()
+    base = float(int(time.time()))
+    for i in range(3):
+        store.put_receipt(
+            {
+                "id": f"run_{i}",
+                "agent_id": "pager",
+                "started_at": base + i,
+                "status": "completed",
+                "outcome": "completed",
+            }
+        )
+    page, cursor = receipts.list_receipts(agent_id="pager", limit=0)
+    assert [row["id"] for row in page] == ["run_2"]
+    assert cursor
+    negative, _ = receipts.list_receipts(agent_id="pager", limit=-4)
+    assert [row["id"] for row in negative] == ["run_2"]
+
+
+def _receipt_doc(index, started_at=None):
+    doc = mock.Mock()
+    doc.to_dict.return_value = {
+        "id": f"run_{index:04d}",
+        "started_at": float(20_000 - index) if started_at is None else started_at,
+    }
+    return doc
+
+
+def test_firestore_list_receipts_pages_past_the_first_batch():
+    from bigas.gateway.store import FirestoreGatewayStore, _RECEIPT_PAGE_SIZE
+
+    store = object.__new__(FirestoreGatewayStore)
+    store._firestore = mock.Mock()
+    store._firestore.Query.DESCENDING = "DESCENDING"
+    first = [_receipt_doc(i) for i in range(_RECEIPT_PAGE_SIZE)]
+    second = [_receipt_doc(i) for i in range(_RECEIPT_PAGE_SIZE, _RECEIPT_PAGE_SIZE + 15)]
+    base = mock.Mock()
+    page1 = mock.Mock()
+    page2 = mock.Mock()
+    base.order_by.return_value = base
+    base.start_at.return_value = base
+    base.limit.return_value = page1
+    page1.stream.return_value = first
+    page1.start_after.return_value = page2
+    page2.stream.return_value = second
+    store._receipts = base
+
+    cursor_row = first[-1].to_dict()
+    cursor = f"{cursor_row['started_at']:.6f}:{cursor_row['id']}"
+    rows = store.list_receipts(limit=10, cursor=cursor)
+
+    assert [row["id"] for row in rows] == [
+        f"run_{i:04d}" for i in range(_RECEIPT_PAGE_SIZE, _RECEIPT_PAGE_SIZE + 10)
+    ]
+    base.start_at.assert_called_once_with({"started_at": float(f"{cursor_row['started_at']:.6f}")})
+    page1.start_after.assert_called_once_with(first[-1])
+
+
+def test_firestore_list_receipts_keeps_same_timestamp_lower_id():
+    from bigas.gateway.store import FirestoreGatewayStore
+
+    store = object.__new__(FirestoreGatewayStore)
+    store._firestore = mock.Mock()
+    store._firestore.Query.DESCENDING = "DESCENDING"
+    high = mock.Mock()
+    high.to_dict.return_value = {"id": "run_b", "started_at": 5.0}
+    low = mock.Mock()
+    low.to_dict.return_value = {"id": "run_a", "started_at": 5.0}
+    older = mock.Mock()
+    older.to_dict.return_value = {"id": "run_old", "started_at": 4.0}
+    base = mock.Mock()
+    base.order_by.return_value = base
+    base.start_at.return_value = base
+    base.limit.return_value = base
+    base.stream.return_value = [high, low, older]
+    store._receipts = base
+
+    rows = store.list_receipts(limit=10, cursor=f"{5.0:.6f}:run_b")
+
+    assert [row["id"] for row in rows] == ["run_a", "run_old"]
+    base.start_at.assert_called_once_with({"started_at": 5.0})
+
+
+def test_firestore_list_receipts_fallback_pages_past_the_first_batch():
+    from bigas.gateway.store import FirestoreGatewayStore
+
+    store = object.__new__(FirestoreGatewayStore)
+    store._firestore = mock.Mock()
+    store._firestore.Query.DESCENDING = "DESCENDING"
+    older = [_receipt_doc(i) for i in range(500, 1000)]
+    newest = [_receipt_doc(i) for i in range(3)]
+    base = mock.Mock()
+    ordered = mock.Mock()
+    page1 = mock.Mock()
+    page2 = mock.Mock()
+    base.order_by.return_value = ordered
+    ordered.limit.return_value = ordered
+    ordered.stream.side_effect = RuntimeError("requires an index")
+    base.limit.return_value = page1
+    page1.stream.return_value = older
+    page1.start_after.return_value = page2
+    page2.stream.return_value = newest
+    store._receipts = base
+
+    rows = store.list_receipts(limit=3)
+
+    assert [row["id"] for row in rows] == ["run_0000", "run_0001", "run_0002"]
+    page1.start_after.assert_called_once_with(older[-1])
+
+
+def test_put_receipt_coerces_timestamp_expires_at():
+    from datetime import datetime, timezone
+
+    from bigas.gateway.store import FirestoreGatewayStore
+
+    class Stamp:
+        def timestamp(self):
+            return 1_800_000_000.0
+
+    store = object.__new__(FirestoreGatewayStore)
+    doc = mock.Mock()
+    store._receipts = mock.Mock()
+    store._receipts.document.return_value = doc
+    expires = datetime(2027, 6, 1, tzinfo=timezone.utc)
+    store.put_receipt({"id": "run_dt", "started_at": expires.timestamp() - 10, "expires_at": expires})
+    saved = doc.set.call_args[0][0]
+    assert saved["expire_at"] == datetime.fromtimestamp(expires.timestamp(), tz=timezone.utc)
+
+    store.put_receipt({"id": "run_stamp", "started_at": 1_700_000_000.0, "expires_at": Stamp()})
+    stamped = doc.set.call_args[0][0]
+    assert stamped["expire_at"] == datetime.fromtimestamp(1_800_000_000.0, tz=timezone.utc)
+
+
 def test_as_epoch_accepts_datetime_like():
     from datetime import datetime, timezone
 

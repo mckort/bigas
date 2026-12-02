@@ -382,17 +382,18 @@ def list_receipts(
     limit: int = 50,
     cursor: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    safe_limit = min(max(limit, 1), 100)
     _close_idle_adhoc()
     store = get_gateway_store()
     rows = store.list_receipts(
         agent_id=agent_id,
         card_id=card_id,
         outcome=outcome,
-        limit=min(max(limit, 1), 100) + 1,
+        limit=safe_limit + 1,
         cursor=cursor,
     )
-    has_more = len(rows) > limit
-    items = rows[:limit]
+    has_more = len(rows) > safe_limit
+    items = rows[:safe_limit]
     next_cursor = None
     if has_more and items:
         last = items[-1]
