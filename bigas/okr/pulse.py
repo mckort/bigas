@@ -223,7 +223,18 @@ def build_weekly_okr_pulse(
             create_tasks=True,
         )
         work_opened = _format_work_opened(work_results)
+    off_pace_alerts: List[Dict[str, Any]] = []
+    for loop_item in work_results:
+        if isinstance(loop_item, dict):
+            off_pace_alerts.extend(loop_item.get("off_pace_alerts") or [])
+    off_pace_section = ""
+    if off_pace_alerts:
+        from bigas.okr.alerts import format_off_pace_pulse_section
+
+        off_pace_section = format_off_pace_pulse_section(off_pace_alerts)
     message = numbers
+    if off_pace_section:
+        message = f"{message}\n{off_pace_section}"
     if work_opened:
         message = f"{message}\n\n{work_opened}"
     if comment:
@@ -255,6 +266,7 @@ def build_weekly_okr_pulse(
             "stale_open_cards": len(stale_cards),
             "pending_gates": len(snapshot.get("pending_gates") or []),
         },
+        "off_pace_alerts": off_pace_alerts,
     }
 
 
