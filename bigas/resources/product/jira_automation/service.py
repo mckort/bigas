@@ -291,6 +291,31 @@ class JiraAutomationService:
                 release_quota=True,
             )
 
+        from bigas.tickets.config import use_internal_board
+        from bigas.tickets.claims import finish_automation_claim, try_automation_claim
+
+        claim_active = False
+        if use_internal_board():
+            ok_claim, claim_reason = try_automation_claim(issue_key)
+            if not ok_claim:
+                self._quota.release()
+                _IDEMPOTENCY.clear(cache_key)
+                msg = (
+                    f"{BIGAS_COMMENT_MARKER} Skipped AI run: {claim_reason}"
+                )
+                try:
+                    self._jira.add_comment(issue_key, msg)
+                except JiraError:
+                    logger.warning("Failed to comment claim skip on %s", issue_key, exc_info=True)
+                return {
+                    "ok": True,
+                    "skipped": True,
+                    "reason": "claim_held",
+                    "detail": claim_reason,
+                    "issue_key": issue_key,
+                }
+            claim_active = True
+
         try:
             if handler == HANDLER_RESEARCH:
                 result = ResearchDescribeHandler(jira=self._jira).run(
@@ -363,6 +388,9 @@ class JiraAutomationService:
                 release_quota=True,
                 summary=summary,
             )
+        finally:
+            if claim_active:
+                finish_automation_claim(issue_key)
 
         # Success: keep cache_key claimed so Automation retries stay no-ops
         result["quota_used"] = used
