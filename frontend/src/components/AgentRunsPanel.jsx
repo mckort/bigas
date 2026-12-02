@@ -76,6 +76,23 @@ export default function AgentRunsPanel({
     }
   }, [loadPage])
 
+  const outcomeField = (
+    <label className={`text-xs block ${embedded ? 'mb-3' : ''}`}>
+      <span className="text-muted">Outcome</span>
+      <select
+        value={outcome}
+        onChange={(e) => setOutcome(e.target.value)}
+        className="input-field mt-1 min-h-[44px] w-full"
+      >
+        {OUTCOMES.map((o) => (
+          <option key={o || 'all'} value={o}>
+            {o || 'All outcomes'}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+
   const body = (
     <>
       {!embedded && (
@@ -117,39 +134,9 @@ export default function AgentRunsPanel({
             className="input-field mt-1 min-h-[44px] w-full"
           />
         </label>
-        {!embedded && (
-          <label className="text-xs block">
-            <span className="text-muted">Outcome</span>
-            <select
-              value={outcome}
-              onChange={(e) => setOutcome(e.target.value)}
-              className="input-field mt-1 min-h-[44px] w-full"
-            >
-              {OUTCOMES.map((o) => (
-                <option key={o || 'all'} value={o}>
-                  {o || 'All outcomes'}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        {!embedded && outcomeField}
       </div>
-      {embedded && (
-        <label className="text-xs block mb-3">
-          <span className="text-muted">Outcome</span>
-          <select
-            value={outcome}
-            onChange={(e) => setOutcome(e.target.value)}
-            className="input-field mt-1 min-h-[44px] w-full"
-          >
-            {OUTCOMES.map((o) => (
-              <option key={o || 'all'} value={o}>
-                {o || 'All outcomes'}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      {embedded && outcomeField}
       {error && <p className="text-sm text-red-600 mb-2">{error}</p>}
       {loading && <p className="text-sm text-muted">Loading runs…</p>}
       {!loading && runs.length === 0 && <p className="text-sm text-muted">No runs match these filters yet.</p>}
