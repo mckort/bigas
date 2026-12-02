@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from bigas.okr.forecast import calculate_kr_forecast, is_off_pace
+from bigas.okr.forecast import _forecast_misses_target, calculate_kr_forecast, is_off_pace
 
 
 def _kr(**overrides):
@@ -90,16 +90,50 @@ def test_decrease_metric_misses_when_projected_above_target():
     assert is_off_pace(forecast)
 
 
-def test_zero_elapsed_time_rate_zero():
+def test_unstarted_cycle_has_no_forecast():
+    """Velocity is undefined at or before cycle start, including a short cycle."""
     start = datetime(2026, 12, 1, tzinfo=timezone.utc)
-    end = datetime(2026, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 15, tzinfo=timezone.utc)
     kr = _kr(baseline=0, current=0, target=10)
-    forecast = calculate_kr_forecast(
+    at_start = calculate_kr_forecast(
         kr,
         start_date=start.isoformat(),
         end_date=end.isoformat(),
         now=start,
     )
-    assert forecast is not None
-    assert forecast.rate_per_day == 0.0
-    assert forecast.projected_value == 0.0
+    before_start = calculate_kr_forecast(
+        kr,
+        start_date=start.isoformat(),
+        end_date=end.isoformat(),
+        now=start - timedelta(days=1),
+    )
+    assert at_start is None
+    assert before_start is None
+
+
+def test_maintain_band_is_symmetric_and_has_absolute_floor():
+    assert not _forecast_misses_target(
+        projected=10.4, target=10, baseline=10, direction="maintain"
+    )
+    assert _forecast_misses_target(
+        projected=10.6, target=10, baseline=10, direction="maintain"
+    )
+    assert not _forecast_misses_target(
+        projected=-10.4, target=-10, baseline=-10, direction="maintain"
+    )
+    assert _forecast_misses_target(
+        projected=-11, target=-10, baseline=-10, direction="maintain"
+    )
+    # 5% of 0.001 is 5e-5, under the absolute floor, so this is not a miss.
+    assert not _forecast_misses_target(
+        projected=0.00105, target=0.001, baseline=0.001, direction="maintain"
+    )
+    assert _forecast_misses_target(
+        projected=0.01, target=0.001, baseline=0.001, direction="maintain"
+    )
+    assert not _forecast_misses_target(
+        projected=0.0, target=0, baseline=0, direction="maintain"
+    )
+    assert _forecast_misses_target(
+        projected=1.0, target=0, baseline=0, direction="maintain"
+    )

@@ -10,6 +10,11 @@ from bigas.okr.model import parse_iso
 
 _OFF_PACE_MAX_REMAINING_DAYS = 30
 _OFF_PACE_MAX_REMAINING_FRACTION = 0.25
+# 5% maintenance band, but never tighter than this absolute delta.
+# A target near zero (0, 0.001, a small negative margin) would otherwise
+# turn float noise into a miss via division.
+_MAINTAIN_RELATIVE_BAND = 0.05
+_MAINTAIN_MIN_ABS_DELTA = 1e-4
 
 
 @dataclass(frozen=True)
@@ -50,10 +55,11 @@ def _forecast_misses_target(
     if direction == "decrease":
         return projected > target + 1e-9
     if direction == "maintain":
-        if target == 0:
-            return abs(projected) > 1e-9
-        # >5% off maintenance band
-        return abs(projected - target) / abs(target) > 0.05
+        # Symmetric band, including negative targets. The absolute floor
+        # stops a tiny target from flagging a negligible delta.
+        delta = abs(projected - target)
+        band = max(abs(target) * _MAINTAIN_RELATIVE_BAND, _MAINTAIN_MIN_ABS_DELTA)
+        return delta > band
     # increase (default)
     return projected + 1e-9 < target
 
@@ -75,7 +81,11 @@ def calculate_kr_forecast(
     end_date: Any,
     now: Optional[datetime] = None,
 ) -> Optional[ForecastResult]:
-    """Linear run-rate projection to cycle end. None when the KR cannot be scored."""
+    """Linear run-rate projection to cycle end.
+
+    None when the KR cannot be scored, or when the cycle has not started
+    (elapsed time is zero) so a run-rate cannot be determined yet.
+    """
     if not kr.get("measurable"):
         return None
     start = parse_iso(start_date)
@@ -101,9 +111,11 @@ def calculate_kr_forecast(
     total_days = total_s / 86400.0
 
     if elapsed_s <= 0:
-        rate_per_day = 0.0
-    else:
-        rate_per_day = (current_val - baseline) / elapsed_days
+        # start >= current: dividing by elapsed time is undefined, and a
+        # zero rate would project "no progress" into a short cycle's alert
+        # window before any work can happen.
+        return None
+    rate_per_day = (current_val - baseline) / elapsed_days
     projected = current_val + rate_per_day * remaining_days
 
     misses = _forecast_misses_target(
