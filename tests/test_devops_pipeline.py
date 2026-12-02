@@ -156,18 +156,22 @@ def test_pipeline_asks_confirmation_on_high_risk(monkeypatch):
     store = get_chat_store()
     thread = store.create_thread("user-1", "devops")
     triggered = {"called": False}
+    risk_calls = {"n": 0}
+    risk_payload = {
+        "status": "ok",
+        "summary": "Compared prod → main. 2 file(s) changed. Warnings: 1 database migration file(s) changed.",
+        "risk_level": "high",
+        "findings": {"database_migration": ["db/migrations/002.sql"]},
+        "repo": "mckort/vcfieldassistant",
+        "head_ref": "main",
+        "site_urls": [],
+    }
 
-    monkeypatch.setattr(
-        "bigas.resources.devops.pipeline.check_deployment_risk",
-        lambda **kwargs: {
-            "status": "ok",
-            "summary": "Compared prod → main. 2 file(s) changed. Warnings: 1 database migration file(s) changed.",
-            "risk_level": "high",
-            "findings": {"database_migration": ["db/migrations/002.sql"]},
-            "repo": "mckort/vcfieldassistant",
-            "site_urls": [],
-        },
-    )
+    def _risk(**kwargs):
+        risk_calls["n"] += 1
+        return dict(risk_payload)
+
+    monkeypatch.setattr("bigas.resources.devops.pipeline.check_deployment_risk", _risk)
     monkeypatch.setattr(
         "bigas.resources.devops.pipeline.trigger_deployment",
         lambda **kwargs: triggered.update(called=True) or {},
@@ -179,8 +183,11 @@ def test_pipeline_asks_confirmation_on_high_risk(monkeypatch):
     )
     assert triggered["called"] is False
     assert result["status"] == "complete"
+    assert risk_calls["n"] == 1
     pending = store.get_thread(thread["thread_id"]).get("pending_deploy")
     assert pending and pending["risk_level"] == "high"
+    assert isinstance(pending.get("risk"), dict)
+    assert pending["risk"]["risk_level"] == "high"
     contents = "\n".join(m["content"] for m in store.list_messages(thread["thread_id"]))
     assert "yes" in contents.lower()
     assert "Database changes: `db/migrations/002.sql`" in contents
@@ -213,8 +220,59 @@ def test_pipeline_asks_confirmation_on_high_risk(monkeypatch):
     assert should_run_deploy_pipeline("ja", thread["thread_id"]) is True
     confirmed = run_chat_deploy_pipeline(thread_id=thread["thread_id"], user_message="ja")
     assert confirmed["status"] == "in_progress"
+    assert risk_calls["n"] == 1  # confirm reuses stored risk; no second pre-check
     assert store.get_thread(thread["thread_id"]).get("pending_deploy") is None
+    confirm_blob = "\n".join(m["content"] for m in store.list_messages(thread["thread_id"]))
+    assert confirm_blob.count("🔎 **Pre-check:**") == 1
+    assert "Deploy VFA" in confirm_blob
     poll_deploy_postcheck(thread["thread_id"])
+
+
+def test_pipeline_confirm_without_stored_risk_reruns_precheck(monkeypatch):
+    """Legacy pending_deploy without risk still checks once, without chatting pre-check."""
+    store = get_chat_store()
+    thread = store.create_thread("user-1", "devops")
+    store.patch_thread(
+        thread["thread_id"],
+        pending_deploy={
+            "project_key": "VFA",
+            "risk_level": "high",
+            "repo": "mckort/vcfieldassistant",
+        },
+    )
+    risk_calls = {"n": 0}
+
+    def _risk(**kwargs):
+        risk_calls["n"] += 1
+        return {
+            "status": "ok",
+            "summary": "ok",
+            "risk_level": "high",
+            "findings": {},
+            "repo": "mckort/vcfieldassistant",
+            "head_ref": "main",
+            "site_urls": [],
+        }
+
+    monkeypatch.setattr("bigas.resources.devops.pipeline.check_deployment_risk", _risk)
+    monkeypatch.setattr(
+        "bigas.resources.devops.pipeline.trigger_deployment",
+        lambda **kwargs: {
+            "status": "ok",
+            "summary": "Triggered 1 workflow(s).",
+            "repo": "mckort/vcfieldassistant",
+            "triggered": [{"workflow": "deploy-backend.yml", "run_id": 42, "html_url": "https://x"}],
+            "errors": [],
+            "site_urls": [],
+        },
+    )
+
+    result = run_chat_deploy_pipeline(thread_id=thread["thread_id"], user_message="yes")
+    assert result["status"] == "in_progress"
+    assert risk_calls["n"] == 1
+    blob = "\n".join(m["content"] for m in store.list_messages(thread["thread_id"]))
+    assert "🔎 **Pre-check:**" not in blob
+    assert "Deploy VFA" in blob
 
 
 def test_pipeline_requires_project_key(monkeypatch):

@@ -1965,6 +1965,8 @@ def continue_after_main_ready(
         "version": ver,
         "risk_level": risk_level,
         "repo": risk.get("repo"),
+        "head_ref": risk.get("head_ref") or ship_ref,
+        "risk": risk,
         "open_ticket_keys": [t.get("key") for t in open_tickets if t.get("key")],
         "missing_from_git": [t.get("key") for t in missing if t.get("key")],
         "extra_commit_count": len(extra),
