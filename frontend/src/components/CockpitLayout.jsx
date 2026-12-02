@@ -1091,7 +1091,7 @@ function CompanyBreakdown({ company }) {
   )
 }
 
-function OutsideAgentBudgetStrip({ agents }) {
+function OutsideAgentBudgetStrip({ agents, selectedId = '', onSelectAgent }) {
   const rows = (agents || []).filter((a) => a && a.id)
   if (!rows.length) return null
   return (
@@ -1123,7 +1123,19 @@ function OutsideAgentBudgetStrip({ agents }) {
               return (
                 <tr key={agent.id} className="border-t border-border">
                   <td className="py-1 pr-2 font-medium">
-                    {agent.name || agent.id}
+                    {onSelectAgent ? (
+                      <button
+                        type="button"
+                        className={`text-left ${selectedId === agent.id ? 'underline' : ''}`}
+                        aria-pressed={selectedId === agent.id}
+                        title="Filter agent runs to this agent"
+                        onClick={() => onSelectAgent(agent.id)}
+                      >
+                        {agent.name || agent.id}
+                      </button>
+                    ) : (
+                      agent.name || agent.id
+                    )}
                     {agent.paused_by_budget ? (
                       <span className="ml-1 text-[10px] text-amber-600 dark:text-amber-400">paused</span>
                     ) : null}
@@ -1136,7 +1148,7 @@ function OutsideAgentBudgetStrip({ agents }) {
                     ${bigasUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
                   <td className="py-1 tabular-nums text-muted">
-                    {spendMax == null ? '—' : `${spendUsed} / ${spendMax} ${currency}`}
+                    {spendMax == null ? `${spendUsed} ${currency}` : `${spendUsed} / ${spendMax} ${currency}`}
                   </td>
                 </tr>
               )
@@ -1149,6 +1161,7 @@ function OutsideAgentBudgetStrip({ agents }) {
 }
 
 function AgentStatusBreakdown({ week, money, gatewayAgents }) {
+  const [runsAgent, setRunsAgent] = useState('')
   const rows = mergeAgentStatus(week, money)
   return (
     <div>
@@ -1193,10 +1206,19 @@ function AgentStatusBreakdown({ week, money, gatewayAgents }) {
           </tbody>
         </table>
       </div>
-      <OutsideAgentBudgetStrip agents={gatewayAgents} />
+      <OutsideAgentBudgetStrip
+        agents={gatewayAgents}
+        selectedId={runsAgent}
+        onSelectAgent={(id) => setRunsAgent((current) => (current === id ? '' : id))}
+      />
       <div className="mt-1">
         <h4 className="text-[11px] uppercase tracking-wider text-muted font-semibold mb-1">Agent runs</h4>
-        <AgentRunsPanel embedded agents={gatewayAgents || []} />
+        <AgentRunsPanel
+          embedded
+          agents={gatewayAgents || []}
+          initialAgent={runsAgent}
+          onAgentChange={setRunsAgent}
+        />
       </div>
     </div>
   )

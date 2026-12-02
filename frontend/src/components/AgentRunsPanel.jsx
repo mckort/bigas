@@ -10,6 +10,7 @@ export default function AgentRunsPanel({
   agents = [],
   embedded = false,
   initialAgent = '',
+  onAgentChange,
 }) {
   const [runs, setRuns] = useState([])
   const [loading, setLoading] = useState(true)
@@ -92,7 +93,11 @@ export default function AgentRunsPanel({
           <span className="text-muted">Agent</span>
           <select
             value={agent}
-            onChange={(e) => setAgent(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value
+              setAgent(next)
+              onAgentChange?.(next)
+            }}
             className="input-field mt-1 min-h-[44px] w-full"
           >
             <option value="">All agents</option>
