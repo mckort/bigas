@@ -49,11 +49,13 @@ def get_monthly_usage(actor_id: str, month: Optional[str] = None) -> Dict[str, A
     calls_total = store.get_counter(_metric_key(actor_id, "calls_total", month))
     calls_operate = store.get_counter(_metric_key(actor_id, "calls_operate", month))
     spend_micros = store.get_counter(_metric_key(actor_id, "spend_micros", month))
+    bigas_usd_micros = store.get_counter(_metric_key(actor_id, "bigas_usd_micros", month))
     return {
         "month": month,
         "calls_total": calls_total,
         "calls_operate": calls_operate,
         "spend_total": round(spend_micros / 1_000_000, 6),
+        "bigas_cost_usd": round(bigas_usd_micros / 1_000_000, 6),
     }
 
 
@@ -171,6 +173,7 @@ def budget_view(agent: Dict[str, Any]) -> Dict[str, Any]:
             "calls": usage["calls_total"],
             "operate": usage["calls_operate"],
             "spend": usage["spend_total"],
+            "bigas_usd": usage.get("bigas_cost_usd") or 0.0,
         },
         "remaining": remaining,
         "paused_by_budget": bool(agent.get("paused_by_budget")),
@@ -223,6 +226,7 @@ def record_call(
     tool_name: str,
     *,
     spend: float = 0.0,
+    bigas_usd: float = 0.0,
     save_agent: Optional[Any] = None,
 ) -> None:
     """Count one gateway call for monthly budgets. Owner calls are tracked but never blocked."""
@@ -233,6 +237,14 @@ def record_call(
     store.incr_counter(_metric_key(actor_id, "calls_total", month))
     if tier == ACT:
         store.incr_counter(_metric_key(actor_id, "calls_operate", month))
+    try:
+        usd = float(bigas_usd or 0.0)
+    except (TypeError, ValueError):
+        usd = 0.0
+    if usd > 0:
+        usd_micros = int(round(usd * 1_000_000))
+        if usd_micros > 0:
+            store.incr_counter(_metric_key(actor_id, "bigas_usd_micros", month), usd_micros)
     if spend > 0:
         micros = int(round(float(spend) * 1_000_000))
         if micros > 0:
@@ -384,6 +396,7 @@ def gateway_usage_summary() -> List[Dict[str, Any]]:
                 "calls": owner_usage["calls_total"],
                 "operate": owner_usage["calls_operate"],
                 "spend": owner_usage["spend_total"],
+                "bigas_usd": owner_usage.get("bigas_cost_usd") or 0.0,
             },
             "limits": {"calls": None, "operate": None, "spend": None, "currency": "SEK"},
             "remaining": {},

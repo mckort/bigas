@@ -274,6 +274,48 @@ def test_firestore_list_receipts_orders_by_started_at_before_limit():
     assert "expire_at" not in rows[0]
 
 
+def test_firestore_list_receipts_falls_back_when_ordered_query_fails():
+    from bigas.gateway.store import FirestoreGatewayStore
+
+    store = object.__new__(FirestoreGatewayStore)
+    base = mock.Mock()
+    ordered = mock.Mock()
+    base.where.return_value = base
+    base.order_by.return_value = ordered
+    base.limit.return_value = base
+    ordered.limit.return_value = ordered
+    ordered.stream.side_effect = RuntimeError("requires an index")
+    older = mock.Mock()
+    older.to_dict.return_value = {"id": "run_old", "started_at": 1.0}
+    newer = mock.Mock()
+    newer.to_dict.return_value = {"id": "run_new", "started_at": 9.0}
+    base.stream.return_value = [older, newer]
+    store._receipts = base
+    store._firestore = mock.Mock()
+    store._firestore.Query.DESCENDING = "DESCENDING"
+
+    rows = store.list_receipts(agent_id="grok-growth", limit=10)
+
+    assert [row["id"] for row in rows] == ["run_new", "run_old"]
+    ordered.stream.assert_called()
+    base.stream.assert_called()
+
+
+def test_as_epoch_accepts_datetime_like():
+    from datetime import datetime, timezone
+
+    from bigas.gateway.store import as_epoch
+
+    dt = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    assert as_epoch(dt) == dt.timestamp()
+    assert as_epoch(12.5) == 12.5
+    assert as_epoch("12.5") == 12.5
+    assert as_epoch(None) == 0.0
+    assert as_epoch("nope") == 0.0
+    assert as_epoch("2025-01-01T00:00:00Z") == datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp()
+    assert as_epoch("2026-12-01T12:00:00+00:00") == dt.timestamp()
+
+
 def test_gateway_run_indexes_cover_outcome_and_combined_filters():
     data = json.loads((Path(__file__).resolve().parents[1] / "firestore.indexes.json").read_text())
     groups = [

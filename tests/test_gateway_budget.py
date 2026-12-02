@@ -157,6 +157,33 @@ def test_monthly_usage_resets_by_month_key():
     assert budget.get_monthly_usage("grok", "2025-12")["calls_total"] == 0
 
 
+def test_record_call_tracks_bigas_usd_and_converted_spend(monkeypatch):
+    monkeypatch.setenv("BIGAS_BUDGET_USD_SEK", "10")
+    agent = {"id": "grok-growth", "kind": "agent", "budget_currency": "SEK"}
+    budget.record_call(agent, "get_latest_report", spend=12.5, bigas_usd=1.25)
+    usage = budget.get_monthly_usage("grok-growth")
+    assert usage["calls_total"] == 1
+    assert usage["bigas_cost_usd"] == 1.25
+    assert usage["spend_total"] == 12.5
+    view = budget.budget_view({**agent, "monthly_spend_limit": 100})
+    assert view["used"]["bigas_usd"] == 1.25
+    assert view["used"]["spend"] == 12.5
+
+
+def test_request_cost_context_accumulates_usd():
+    from bigas.gateway import request_cost
+
+    with request_cost.track_gateway_agent_cost("grok-growth"):
+        assert request_cost.current_gateway_agent_id() == "grok-growth"
+        request_cost.add_bigas_cost_usd(0.4)
+        request_cost.add_bigas_cost_usd(0.15)
+        assert request_cost.take_bigas_cost_usd() == 0.55
+        assert request_cost.usd_to_budget_units(0.55, "SEK") == 5.5
+        assert request_cost.usd_to_budget_units(0.55, "USD") == 0.55
+    assert request_cost.current_gateway_agent_id() is None
+    assert request_cost.take_bigas_cost_usd() == 0.0
+
+
 def test_whoami_includes_budget(_env):
     _, token = gw.connect_agent("grok", "look")
     gw.update_agent("grok", monthly_call_limit=100)
@@ -174,6 +201,49 @@ def test_owner_ids_share_one_usage_total(_env):
     assert usage["calls_operate"] == 1
     assert budget.get_monthly_usage("owner-key")["calls_total"] == 0
     assert budget.get_monthly_usage("owner-oauth:a@b.c")["calls_total"] == 0
+
+
+def test_owner_record_call_keeps_bigas_usd(monkeypatch):
+    monkeypatch.setenv("BIGAS_BUDGET_USD_SEK", "10")
+    budget.record_call(
+        {"id": "owner-key", "kind": "owner", "budget_currency": "SEK"},
+        "get_latest_report",
+        spend=10.0,
+        bigas_usd=1.0,
+    )
+    usage = budget.get_monthly_usage(budget.OWNER_STATS_ID)
+    assert usage["calls_total"] == 1
+    assert usage["bigas_cost_usd"] == 1.0
+    assert usage["spend_total"] == 10.0
+    summary = budget.gateway_usage_summary()
+    owner = next(row for row in summary if row["id"] == budget.OWNER_STATS_ID)
+    assert owner["used"]["bigas_usd"] == 1.0
+    assert owner["used"]["spend"] == 10.0
+
+
+def test_owner_without_id_attributes_bigas_usd(_env, monkeypatch):
+    from app import _gateway_call
+    from bigas.gateway import request_cost
+
+    def dispatch(path, method, args):
+        request_cost.add_bigas_cost_usd(1.25)
+        return 200, {"ok": True}, "ok"
+
+    monkeypatch.setattr(
+        "bigas.gateway.service.dispatch_with_owner_key",
+        lambda app, agent=None: dispatch,
+    )
+    result = _gateway_call(
+        _app(),
+        {"id": "", "kind": "owner", "name": "You", "budget_currency": "SEK"},
+        {"name": "get_latest_report", "path": "/mcp/tools/get_latest_report", "method": "POST"},
+        {},
+    )
+    assert result["isError"] is False
+    usage = budget.get_monthly_usage(budget.OWNER_STATS_ID)
+    assert usage["bigas_cost_usd"] == 1.25
+    assert usage["spend_total"] == 12.5
+    assert usage["calls_total"] == 1
 
 
 def test_approved_operate_call_counts_once(_env):

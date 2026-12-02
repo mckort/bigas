@@ -1,12 +1,16 @@
 """HTTP API for agent run receipts."""
 from __future__ import annotations
 
+import logging
+
 from flask import Blueprint, jsonify, request
 
 from bigas.chat.auth import require_chat_auth
 from bigas.gateway import receipts
 from bigas.gateway import service as gw
 from bigas.gateway.endpoints import _owner_error
+
+logger = logging.getLogger(__name__)
 
 agent_runs_bp = Blueprint("agent_runs_bp", __name__, url_prefix="/api/agent-runs")
 
@@ -27,13 +31,17 @@ def list_agent_runs():
     except (TypeError, ValueError):
         limit = 50
     cursor = (request.args.get("cursor") or "").strip() or None
-    items, next_cursor = receipts.list_receipts(
-        agent_id=agent,
-        card_id=card_id,
-        outcome=outcome,
-        limit=limit,
-        cursor=cursor,
-    )
+    try:
+        items, next_cursor = receipts.list_receipts(
+            agent_id=agent,
+            card_id=card_id,
+            outcome=outcome,
+            limit=limit,
+            cursor=cursor,
+        )
+    except Exception:
+        logger.exception("list_agent_runs failed agent=%s card=%s outcome=%s", agent, card_id, outcome)
+        return jsonify({"error": "Could not load agent runs. Try again or clear filters."}), 500
     return jsonify({"runs": items, "next_cursor": next_cursor})
 
 

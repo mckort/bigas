@@ -9,7 +9,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from bigas.gateway.store import get_gateway_store
+from bigas.gateway.store import as_epoch, get_gateway_store
 from bigas.tickets.cycle_time import is_in_progress_status
 
 logger = logging.getLogger(__name__)
@@ -127,7 +127,7 @@ def _close_idle_adhoc() -> None:
     for row in store.list_receipts(status=STATUS_IN_PROGRESS, limit=200):
         if not row.get("ad_hoc"):
             continue
-        last = float(row.get("last_activity_at") or row.get("started_at") or 0)
+        last = as_epoch(row.get("last_activity_at") or row.get("started_at"))
         if now - last >= IDLE_SECONDS:
             _finalize(row, STATUS_TIMED_OUT, "timed out", outcome="timed out")
 
@@ -163,7 +163,7 @@ def _finalize(
     if receipt.get("status") != STATUS_IN_PROGRESS:
         return receipt
     now = _now()
-    started = float(receipt.get("started_at") or now)
+    started = as_epoch(receipt.get("started_at"), default=now)
     receipt["status"] = status
     receipt["ended_at"] = now
     receipt["duration_seconds"] = max(0, int(round(now - started)))
@@ -396,13 +396,20 @@ def list_receipts(
     next_cursor = None
     if has_more and items:
         last = items[-1]
-        next_cursor = f"{float(last.get('started_at') or 0):.6f}:{last.get('id')}"
+        next_cursor = f"{as_epoch(last.get('started_at')):.6f}:{last.get('id')}"
     return [receipt_view(r) for r in items], next_cursor
 
 
 def receipt_view(receipt: Dict[str, Any]) -> Dict[str, Any]:
-    spend_micros = int(receipt.get("spend_micros") or 0)
+    try:
+        spend_micros = int(receipt.get("spend_micros") or 0)
+    except (TypeError, ValueError):
+        spend_micros = 0
     cost_known = bool(receipt.get("spend_recorded")) and spend_micros > 0
+    try:
+        tool_calls = int(receipt.get("tool_calls_count") or 0)
+    except (TypeError, ValueError):
+        tool_calls = 0
     out = {
         "id": receipt.get("id"),
         "agent_id": receipt.get("agent_id"),
@@ -410,12 +417,12 @@ def receipt_view(receipt: Dict[str, Any]) -> Dict[str, Any]:
         "agent_level": receipt.get("agent_level"),
         "card_id": receipt.get("card_id") or "",
         "card_title": receipt.get("card_title") or "",
-        "started_at": receipt.get("started_at"),
-        "ended_at": receipt.get("ended_at"),
+        "started_at": as_epoch(receipt.get("started_at")) or None,
+        "ended_at": as_epoch(receipt.get("ended_at")) or None,
         "duration_seconds": receipt.get("duration_seconds"),
         "status": receipt.get("status"),
         "outcome": receipt.get("outcome") or "",
-        "tool_calls_count": int(receipt.get("tool_calls_count") or 0),
+        "tool_calls_count": tool_calls,
         "tools_used": _tools_used_list(receipt),
         "approvals": dict(receipt.get("approvals") or {}),
         "spend_micros": spend_micros,

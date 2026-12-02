@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import AgentRunsPanel from './AgentRunsPanel'
 import {
   approveGatewayRequest,
   connectGatewayAgent,
@@ -316,8 +315,27 @@ function pct(used, max) {
   return Math.min(100, Math.round((Number(used) / Number(max)) * 100))
 }
 
-function BudgetBar({ label, used, max, currency }) {
-  if (max == null) return null
+function formatUsd(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return '$0.00'
+  return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+function BudgetBar({ label, used, max, currency, alwaysShow = false }) {
+  if (max == null && !alwaysShow) return null
+  if (max == null) {
+    return (
+      <li className="space-y-1">
+        <div className="flex justify-between gap-2 text-xs">
+          <span className="text-muted">{label}</span>
+          <span className="tabular-nums text-muted">
+            {used}
+            {currency ? ` ${currency}` : ''} this month
+          </span>
+        </div>
+      </li>
+    )
+  }
   const p = pct(used, max)
   const hot = p >= 80
   return (
@@ -390,8 +408,9 @@ function AgentMonthlyBudget({ agent, busy, onSave }) {
     <div>
       <h4 className="text-sm font-medium mb-1">Monthly budget</h4>
       <p className="text-xs text-muted mb-2">
-        Off by default. Warns in Discord at 80% and auto-pauses at 100%. Bigas cannot see model spend inside your
-        Cursor or Claude IDE — only gateway calls are counted here.
+        Off by default. Warns in Discord at 80% and auto-pauses at 100%. Call counts are always shown. Spend includes
+        Bigas list-price LLM cost from tools this agent runs (converted to the budget currency). It does not include
+        the agent’s own Grok/Cursor/Claude bill, or async Cursor cloud runs started later.
       </p>
       {agent.paused_by_budget ? (
         <p className="text-xs rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 mb-2">
@@ -399,8 +418,19 @@ function AgentMonthlyBudget({ agent, busy, onSave }) {
         </p>
       ) : null}
       <ul className="space-y-2 mb-3">
-        <BudgetBar label="Tool calls" used={used.calls ?? 0} max={limits.calls} />
-        <BudgetBar label="Operate-tier calls" used={used.operate ?? 0} max={limits.operate} />
+        <BudgetBar label="Tool calls" used={used.calls ?? 0} max={limits.calls} alwaysShow />
+        <BudgetBar
+          label="Operate-tier calls"
+          used={used.operate ?? 0}
+          max={limits.operate}
+          alwaysShow={(used.operate ?? 0) > 0 || limits.operate != null}
+        />
+        <BudgetBar
+          label="Bigas list-price"
+          used={formatUsd(used.bigas_usd ?? 0)}
+          max={null}
+          alwaysShow
+        />
         <BudgetBar label="Spend cap" used={used.spend ?? 0} max={limits.spend} currency={limits.currency} />
       </ul>
       <div className="grid gap-2 sm:grid-cols-2">
@@ -960,8 +990,6 @@ export default function OutsideAgents({ gateway, Section, Drawer, mobileTab, sho
           />
         )}
       </Drawer>
-
-      <AgentRunsPanel Section={Section} mobileTab={mobileTab} agents={agents} />
     </>
   )
 }

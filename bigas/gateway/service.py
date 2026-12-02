@@ -439,8 +439,16 @@ def check(agent: Dict[str, Any], tool: str) -> Decision:
     return policy.decide(agent, tool, paused=is_paused(), used=_used(agent))
 
 
-def record_monthly_call(agent: Dict[str, Any], tool: str, *, spend: float = 0.0) -> None:
-    budget.record_call(agent, tool, spend=spend, save_agent=_save_agent)
+def record_monthly_call(
+    agent: Dict[str, Any],
+    tool: str,
+    *,
+    spend: float = 0.0,
+    bigas_usd: float = 0.0,
+) -> None:
+    budget.record_call(
+        agent, tool, spend=spend, bigas_usd=bigas_usd, save_agent=_save_agent
+    )
 
 
 # ---------------------------------------------------------------- audit
@@ -741,27 +749,35 @@ def approve_approval(
     get_gateway_store().put_approval(approval)
     started = time.time()
     dispatched = False
-    try:
-        status_code, _json, text = dispatch(
-            approval["tool_path"], approval["tool_method"], approval.get("arguments") or {}
-        )
-        dispatched = True
-        ok = status_code < 400
-        approval.update(
-            {
-                "status": "succeeded" if ok else "failed",
-                "result_status": status_code,
-                "result": (text or "")[:MAX_RESULT_CHARS],
-            }
-        )
-    except Exception as exc:  # the tool blew up; keep the request honest
-        logger.exception("Approved gateway call %s failed", approval_id)
-        approval.update({"status": "failed", "result_status": 500, "result": f"Error: {exc}"[:2000]})
+    bigas_usd = 0.0
+    from bigas.gateway import request_cost
+
+    with request_cost.track_gateway_agent_cost(agent["id"]):
+        try:
+            status_code, _json, text = dispatch(
+                approval["tool_path"], approval["tool_method"], approval.get("arguments") or {}
+            )
+            dispatched = True
+            ok = status_code < 400
+            approval.update(
+                {
+                    "status": "succeeded" if ok else "failed",
+                    "result_status": status_code,
+                    "result": (text or "")[:MAX_RESULT_CHARS],
+                }
+            )
+        except Exception as exc:  # the tool blew up; keep the request honest
+            logger.exception("Approved gateway call %s failed", approval_id)
+            approval.update({"status": "failed", "result_status": 500, "result": f"Error: {exc}"[:2000]})
+        bigas_usd = request_cost.take_bigas_cost_usd()
     get_gateway_store().put_approval(approval)
     if dispatched:
         # Count the run, not the earlier hold. Operate tools always wait for approval,
         # so this is what monthly call and operate caps see.
-        record_monthly_call(agent, approval["tool"])
+        spend = request_cost.usd_to_budget_units(
+            bigas_usd, agent.get("budget_currency") or "SEK"
+        )
+        record_monthly_call(agent, approval["tool"], spend=spend, bigas_usd=bigas_usd)
     ok = (approval.get("result_status") or 500) < 400
     audit(
         agent,

@@ -99,9 +99,11 @@ Off by default. In the cockpit (**Outside agents** → open an agent) set option
 
 At **80%** of any active cap, Bigas posts once per month to **bigas-pm** (`DISCORD_WEBHOOK_URL_PRODUCT`, or the gateway webhook). At **100%**, that agent auto-pauses (same as pause one agent); the next call gets `budget_exhausted`. The pause lifts when that month ends and usage is back under the cap. You can also **Resume** from the cockpit or raise the cap.
 
-Your own Cursor and Claude (owner credentials) are counted together for stats but **never** blocked.
+Your own Cursor and Claude (owner credentials) are counted together for stats, including Bigas list-price USD from tools they run, but **never** blocked.
 
-**Limitation:** Bigas cannot see model spend inside your local Cursor or Claude IDE sessions billed to those vendors — only gateway call counts (and spend Bigas or the agent reports).
+**Bigas-side cost:** When a gateway caller (an outside agent, or you on an owner credential) runs a Bigas MCP tool that calls an LLM in-process, list-price USD is attributed to that caller (`bigas_usd` / spend cap). Owner calls share one stats row and are never paused. USD is converted into the agent’s budget currency with `BIGAS_BUDGET_USD_SEK` (default `10`) when the currency is SEK. This is **not** the agent’s own Grok/Cursor/Claude bill, and it does **not** include async Cursor cloud Implement/Autofix runs started after the tool returns.
+
+Call counts and spend are always visible in Cockpit, with or without a cap. When no spend cap is set, the spend column shows the amount used. Cockpit **Agents, 7 days** shows outside-agent budgets and run receipts. Choosing an agent in that budget table filters the receipts below it.
 
 Optional **Cursor implementation cap:** `POST /api/gateway/settings/cursor-cap` with `monthly_cursor_runs_limit` limits **In Progress (AI)** card runs per month (off when unset).
 
