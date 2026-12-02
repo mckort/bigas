@@ -910,12 +910,14 @@ def search_tickets():
     max_results = data.get("max_results", data.get("maxResults", 25))
     assignee = data.get("assignee")
     reporter = data.get("reporter")
+    unclaimed_only = request_flag(data, "unclaimed_only", False)
     try:
         result = SearchJiraService().search(
             jql=jql,
             max_results=max_results,
             assignee=str(assignee).strip() if assignee is not None else None,
             reporter=str(reporter).strip() if reporter is not None else None,
+            unclaimed_only=unclaimed_only,
         )
         return jsonify(result)
     except SearchJiraError as e:
@@ -933,6 +935,95 @@ def search_tickets():
     except Exception as e:
         logger.error("Error in search_tickets", exc_info=True)
         return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 500
+
+
+def _claim_ticket_response(data: dict, *, action: str = "claim"):
+    from bigas.tickets.claims import (
+        TicketClaimConflict,
+        TicketClaimError,
+        TicketClaimService,
+        default_claim_ttl_seconds,
+        resolve_claim_actor,
+    )
+    from bigas.tickets.service import ticket_to_api
+
+    issue_key = str(data.get("issue_key") or data.get("key") or "").strip()
+    if not issue_key:
+        return jsonify({"ok": False, "error": "issue_key is required"}), 400
+    claimer_id = str(data.get("claimer_id") or "").strip()
+    if claimer_id:
+        assignee = None
+        actor_id = claimer_id.lower()
+    else:
+        actor_id, assignee = resolve_claim_actor(
+            explicit=data.get("assignee"),
+            fallback_id=str(data.get("agent_id") or ""),
+        )
+    ttl_raw = data.get("ttl_seconds") if action == "claim" else data.get("extend_by_seconds")
+    try:
+        ttl = int(ttl_raw) if ttl_raw is not None else default_claim_ttl_seconds()
+    except (TypeError, ValueError):
+        ttl = default_claim_ttl_seconds()
+    service = TicketClaimService()
+    try:
+        if action == "release":
+            ticket = service.release(
+                issue_key,
+                caller_id=actor_id,
+                force=bool(data.get("force")),
+            )
+        elif action == "heartbeat":
+            ticket = service.heartbeat(
+                issue_key,
+                caller_id=actor_id,
+                extend_by_seconds=ttl,
+            )
+        else:
+            ticket = service.claim(
+                issue_key,
+                claimer_id=actor_id,
+                assignee=assignee,
+                ttl_seconds=ttl,
+            )
+        return jsonify({"ok": True, "ticket": ticket_to_api(ticket)})
+    except TicketClaimConflict as exc:
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "error": sanitize_error_message(str(exc)),
+                    "claimed_by": exc.claimed_by,
+                    "claim_expires_at": exc.claim_expires_at,
+                }
+            ),
+            409,
+        )
+    except TicketClaimError as exc:
+        msg = str(exc)
+        status = 404 if "not found" in msg.lower() else 400
+        return jsonify({"ok": False, "error": sanitize_error_message(msg)}), status
+
+
+@product_bp.route("/claim_ticket", methods=["POST"])
+@require_bigas_access_key
+def claim_ticket():
+    """Atomically claim a board card for exclusive agent work."""
+    data = request.json if isinstance(request.json, dict) else {}
+    return _claim_ticket_response(data)
+
+
+@product_bp.route("/release_ticket", methods=["POST"])
+@require_bigas_access_key
+def release_ticket_mcp():
+    data = request.json if isinstance(request.json, dict) else {}
+    return _claim_ticket_response(data, action="release")
+
+
+@product_bp.route("/heartbeat_ticket", methods=["POST"])
+@require_bigas_access_key
+def heartbeat_ticket():
+    data = request.json if isinstance(request.json, dict) else {}
+    return _claim_ticket_response(data, action="heartbeat")
 
 
 def _run_jira_automation_job(job_id: str, parsed: dict) -> None:
@@ -1482,6 +1573,65 @@ def get_manifest():
                 },
             },
             {
+                "name": "claim_ticket",
+                "description": (
+                    "Atomically claim a board card before working on it. "
+                    "Sets claimed_by, claim_expires_at, and assignee to your agent id. "
+                    "Fails with 409 if another agent holds an active claim. "
+                    "Call release_ticket when you finish or heartbeat_ticket to extend the lease."
+                ),
+                "path": "/mcp/tools/claim_ticket",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "issue_key": {"type": "string", "description": "Ticket key, e.g. BIG-234"},
+                        "ttl_seconds": {
+                            "type": "integer",
+                            "description": "Claim lease in seconds (default from BIGAS_TICKET_CLAIM_TTL_SECONDS or 7200).",
+                            "default": 7200,
+                        },
+                    },
+                    "required": ["issue_key"],
+                },
+            },
+            {
+                "name": "release_ticket",
+                "description": "Release your claim on a board card so other agents can pick it up.",
+                "path": "/mcp/tools/release_ticket",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "issue_key": {"type": "string", "description": "Ticket key, e.g. BIG-234"},
+                        "force": {
+                            "type": "boolean",
+                            "description": "Owner-only: break another agent's active claim.",
+                            "default": False,
+                        },
+                    },
+                    "required": ["issue_key"],
+                },
+            },
+            {
+                "name": "heartbeat_ticket",
+                "description": "Extend your active claim lease on a card you are still working.",
+                "path": "/mcp/tools/heartbeat_ticket",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "issue_key": {"type": "string", "description": "Ticket key, e.g. BIG-234"},
+                        "extend_by_seconds": {
+                            "type": "integer",
+                            "description": "Seconds to extend from now (default 7200).",
+                            "default": 7200,
+                        },
+                    },
+                    "required": ["issue_key"],
+                },
+            },
+            {
                 "name": "lookup_ticket",
                 "description": (
                     "Look up tickets (summary, type, status, parent Epic) and/or list "
@@ -1654,6 +1804,14 @@ def get_manifest():
                         "reporter": {
                             "type": "string",
                             "description": "Optional reporter filter.",
+                        },
+                        "unclaimed_only": {
+                            "type": "boolean",
+                            "description": (
+                                "When true, return only cards with no active claim "
+                                "(or an expired claim)."
+                            ),
+                            "default": False,
                         },
                     },
                     "required": ["jql"],

@@ -70,14 +70,17 @@ TOOL_TIERS: Dict[str, str] = {
     "autofix_followup": PROPOSE,
     "autofix_pr": PROPOSE,
     "create_github_pr": PROPOSE,
+    "claim_ticket": PROPOSE,
     "create_ticket": PROPOSE,
     "draft_marketing_email": PROPOSE,
     "fix_failed_deployment": PROPOSE,
+    "heartbeat_ticket": PROPOSE,
     "generate_weekly_x_post": PROPOSE,  # drafts; publishing needs the owner's signed link
     "notify_pr_merged": PROPOSE,
     "preview_marketing_email": PROPOSE,
     "progress_updates": PROPOSE,
     "publish_passorfund_case_blog": PROPOSE,  # opens reviewable VFA + PoF content PRs; Discord notify
+    "release_ticket": PROPOSE,
     "review_and_comment_pr": PROPOSE,
     "run_qa": PROPOSE,
     "run_up_next": PROPOSE,

@@ -195,6 +195,38 @@ def board_sync_jira_worker(board_id: str):
     return jsonify(result)
 
 
+@tickets_bp.route("/api/tickets/by-key/<key>/release-claim", methods=["POST"])
+@require_chat_auth
+def ticket_release_claim(key: str):
+    """Force-release an active claim on a card (board owner)."""
+    from bigas.tickets.actors import human_actor_from_user
+    from bigas.tickets.claims import TicketClaimError, TicketClaimService
+
+    user_id = g.chat_user["uid"]
+    service = TicketService()
+    ticket = service.lookup_ticket(key)
+    if not ticket:
+        return jsonify({"error": "Ticket not found"}), 404
+    from bigas.tickets.store import get_ticket_store
+
+    board = get_ticket_store().get_board(ticket.get("board_id") or "")
+    if board and board.get("user_id") != user_id:
+        return jsonify({"error": "Forbidden"}), 403
+    body = request.get_json(silent=True) or {}
+    force = str(body.get("force", "true")).strip().lower() not in {"0", "false", "no"}
+    actor = human_actor_from_user(g.chat_user)
+    caller_id = str(actor.get("id") or "owner").strip().lower()
+    try:
+        updated = TicketClaimService().release(
+            ticket.get("key") or key,
+            caller_id=caller_id,
+            force=force,
+        )
+        return jsonify({"ok": True, "ticket": ticket_to_api(updated)})
+    except TicketClaimError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
 @tickets_bp.route("/api/tickets/by-key/<key>", methods=["GET"])
 @require_chat_auth
 def ticket_by_key(key: str):
