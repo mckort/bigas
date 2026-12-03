@@ -11,7 +11,14 @@ from bigas.okr.model import normalize_key_results, promote_objective_type
 from bigas.portfolio import ISSUE_KEY_RE as _ISSUE_KEY_RE
 from bigas.portfolio import issue_number_from_key, project_key_from_issue_key
 from bigas.tickets.constants import ISSUE_TYPES, columns_for_board, is_valid_status, normalize_issue_type
-from bigas.tickets.cycle_time import is_final_approval_status, is_in_progress_status
+from bigas.tickets.cycle_time import (
+    DESIGN_AI_STATUS,
+    DESIGN_APPROVAL_STATUS,
+    DESCRIPTION_APPROVAL_STATUS,
+    RESEARCH_AI_STATUS,
+    is_final_approval_status,
+    is_in_progress_status,
+)
 from bigas import firestore_cache as fc
 from bigas.tickets.actors import (
     normalize_actor,
@@ -166,9 +173,9 @@ def _compose_ticket(
         "in_progress_at": now if is_in_progress_status(status) else "",
         "pr_created_at": "",
         "pr_merged_at": "",
-        "research_started_at": now if status == "Research and describe (AI)" else "",
+        "research_started_at": now if status == RESEARCH_AI_STATUS else "",
         "research_finished_at": "",
-        "design_started_at": now if status == "Design and plan (AI)" else "",
+        "design_started_at": now if status == DESIGN_AI_STATUS else "",
         "design_finished_at": "",
     }
 
@@ -326,29 +333,29 @@ def _apply_ticket_field_updates(
                 updates["pr_merged_at"] = _utcnow_iso()
             # Research / Design stage wall clocks (first enter / first leave).
             if (
-                st == "Research and describe (AI)"
-                and old_status != "Research and describe (AI)"
+                st == RESEARCH_AI_STATUS
+                and old_status != RESEARCH_AI_STATUS
                 and not str(ticket.get("research_started_at") or "").strip()
                 and "research_started_at" not in fields
             ):
                 updates["research_started_at"] = _utcnow_iso()
             if (
-                st == "Description approval (manual)"
-                and old_status == "Research and describe (AI)"
+                st == DESCRIPTION_APPROVAL_STATUS
+                and old_status == RESEARCH_AI_STATUS
                 and not str(ticket.get("research_finished_at") or "").strip()
                 and "research_finished_at" not in fields
             ):
                 updates["research_finished_at"] = _utcnow_iso()
             if (
-                st == "Design and plan (AI)"
-                and old_status != "Design and plan (AI)"
+                st == DESIGN_AI_STATUS
+                and old_status != DESIGN_AI_STATUS
                 and not str(ticket.get("design_started_at") or "").strip()
                 and "design_started_at" not in fields
             ):
                 updates["design_started_at"] = _utcnow_iso()
             if (
-                st == "Design approval (manual)"
-                and old_status == "Design and plan (AI)"
+                st == DESIGN_APPROVAL_STATUS
+                and old_status == DESIGN_AI_STATUS
                 and not str(ticket.get("design_finished_at") or "").strip()
                 and "design_finished_at" not in fields
             ):
