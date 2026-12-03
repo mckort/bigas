@@ -1972,7 +1972,11 @@ def continue_after_main_ready(
         "extra_commit_count": len(extra),
         "site_urls": risk.get("site_urls") or [],
     }
-    from bigas.resources.devops.pipeline import _all_pendings, _set_pending, plain_risk_clause
+    from bigas.resources.devops.pipeline import (
+        _all_pendings,
+        _set_pending,
+        risk_confirm_clause,
+    )
 
     _set_pending(thread_id, pending)
     other = [k for k in _all_pendings(thread_id) if k != key]
@@ -1980,7 +1984,7 @@ def continue_after_main_ready(
     no_hint = f"**no {key}**" if other else "**no**"
     reasons = []
     if risk_level in ("high", "medium"):
-        reasons.append(f"risk level is **{risk_level}**{plain_risk_clause(risk)}")
+        reasons.append(f"risk level is **{risk_level}**{risk_confirm_clause(risk)}")
     if open_tickets:
         reasons.append(f"**{len(open_tickets)} open ticket(s)** would be left out")
     if missing:

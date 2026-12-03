@@ -53,23 +53,167 @@ def _github_client(token: Optional[str] = None) -> GitHubActionsClient:
     return GitHubActionsClient(key)
 
 
-def _classify_file(path: str) -> Optional[str]:
+_OTHER_RISKY_TOKENS: tuple[str, ...] = (
+    "secret",
+    "credential",
+    "production",
+    "prod",
+)
+
+_FINDING_CATEGORY_LABELS: Dict[str, str] = {
+    "database_migration": "database migration",
+    "dependency_change": "dependency / lockfile",
+    "infrastructure_config": "deploy / infrastructure config",
+    "other_risky": "secrets-or-production path heuristic",
+}
+
+_RISK_RATIONALE_INSTRUCTIONS = (
+    "You explain elevated deployment risk to a human who must say yes or no. "
+    "Use the flagged files and match reasons. Say what specifically raised the "
+    "risk, what could go wrong in production if those changes are wrong, and "
+    "when a path heuristic looks like a false positive (for example 'prod' or "
+    "'production' inside a UI or test path) say that clearly. Do not change or "
+    "contradict the stated risk level. No preamble, no bullet list, no "
+    "\"as an AI\". Under 120 words. Speak directly."
+)
+
+
+def _matched_risky_pattern(path: str) -> Optional[str]:
     lower = (path or "").lower()
     for pattern in RISKY_PATH_PATTERNS:
         if pattern.lower() in lower:
-            if (
-                "migration" in pattern
-                or "alembic" in pattern
-                or "prisma" in pattern
-                or "db/migrate" in pattern
-                or "schema" in pattern
-            ):
-                return "database_migration"
-            if "lock" in pattern or pattern in ("requirements.txt",):
-                return "dependency_change"
-            if "deploy" in pattern or "docker-compose" in pattern or ".env" in pattern:
-                return "infrastructure_config"
+            return pattern
     return None
+
+
+def _other_risky_token(path: str) -> Optional[str]:
+    lower = (path or "").lower()
+    for token in _OTHER_RISKY_TOKENS:
+        if token in lower:
+            return token
+    return None
+
+
+def _classify_file(path: str) -> Optional[str]:
+    pattern = _matched_risky_pattern(path)
+    if not pattern:
+        return None
+    if (
+        "migration" in pattern
+        or "alembic" in pattern
+        or "prisma" in pattern
+        or "db/migrate" in pattern
+        or "schema" in pattern
+    ):
+        return "database_migration"
+    if "lock" in pattern or pattern in ("requirements.txt",):
+        return "dependency_change"
+    if "deploy" in pattern or "docker-compose" in pattern or ".env" in pattern:
+        return "infrastructure_config"
+    return None
+
+
+def _finding_flag_reason(filename: str, category: str) -> str:
+    if category == "other_risky":
+        token = _other_risky_token(filename)
+        if token:
+            return f"path contains '{token}'"
+        return "heuristic path match"
+    pattern = _matched_risky_pattern(filename)
+    if pattern:
+        return f"path matches '{pattern}'"
+    return f"classified as {category}"
+
+
+def build_risk_rationale_prompt(risk: Dict[str, Any]) -> str:
+    """User prompt for an LLM rationale of medium/high deploy risk."""
+    level = (risk.get("risk_level") or "unknown").strip() or "unknown"
+    lines = [
+        f"Risk level: {level}",
+        f"Repo: {(risk.get('repo') or 'unknown').strip() or 'unknown'}",
+        f"Head: {(risk.get('head_ref') or 'unknown').strip() or 'unknown'}",
+    ]
+    base_ref = (risk.get("base_ref") or "").strip()
+    if base_ref:
+        lines.append(f"Compared from: {base_ref}")
+    if risk.get("compare_failed"):
+        lines.append(
+            "Git compare against production failed; the full change set is unknown."
+        )
+    if risk.get("no_prod_version"):
+        lines.append("No production deploy version is recorded yet.")
+    details = risk.get("finding_details") or []
+    if isinstance(details, list) and details:
+        lines.append("Flagged files:")
+        for item in details[:40]:
+            if not isinstance(item, dict):
+                continue
+            path = (item.get("path") or "").strip()
+            if not path:
+                continue
+            category = (item.get("category") or "").strip()
+            label = _FINDING_CATEGORY_LABELS.get(category, category or "risky")
+            reason = (item.get("reason") or "").strip()
+            change = (item.get("change") or "").strip()
+            bit = f"- `{path}` ({label}"
+            if change:
+                bit += f", {change}"
+            if reason:
+                bit += f"; {reason}"
+            bit += ")"
+            lines.append(bit)
+    else:
+        findings = risk.get("findings") or {}
+        if isinstance(findings, dict):
+            any_files = False
+            for key, label in _FINDING_CATEGORY_LABELS.items():
+                paths = [
+                    str(p).strip()
+                    for p in (findings.get(key) or [])
+                    if str(p).strip()
+                ]
+                if not paths:
+                    continue
+                any_files = True
+                lines.append(f"{label}: {', '.join(f'`{p}`' for p in paths[:12])}")
+            if not any_files:
+                lines.append("No specific risky files were listed.")
+    warnings = [
+        str(w).strip() for w in (risk.get("warnings") or []) if str(w).strip()
+    ]
+    if warnings:
+        lines.append("Warnings: " + "; ".join(warnings[:12]))
+    summary = (risk.get("summary") or "").strip()
+    if summary:
+        lines.append(f"Summary: {summary}")
+    lines.append("Explain why this deploy risk is elevated.")
+    return "\n".join(lines)
+
+
+def explain_deployment_risk(risk: Dict[str, Any]) -> Optional[str]:
+    """Best-effort LLM explanation of medium/high deploy risk. None on skip/fail."""
+    level = (risk.get("risk_level") or "").strip().lower()
+    if level not in ("high", "medium"):
+        return None
+    try:
+        from bigas.llm.factory import get_llm_client
+
+        llm, _model = get_llm_client(feature="chat")
+        text = (
+            llm.complete(
+                [
+                    {"role": "system", "content": _RISK_RATIONALE_INSTRUCTIONS},
+                    {"role": "user", "content": build_risk_rationale_prompt(risk)},
+                ],
+                max_tokens=220,
+                temperature=0.2,
+            )
+            or ""
+        ).strip()
+        return text or None
+    except Exception:
+        logger.warning("Deploy risk rationale failed", exc_info=True)
+        return None
 
 
 def path_deploy_components(path: str) -> FrozenSet[str]:
@@ -563,6 +707,8 @@ def check_deployment_risk(
         "infrastructure_config": [],
         "other_risky": [],
     }
+    finding_details: List[Dict[str, str]] = []
+    seen_finding_paths: set[str] = set()
     for item in files:
         if not isinstance(item, dict):
             continue
@@ -570,14 +716,25 @@ def check_deployment_risk(
         if not filename:
             continue
         category = _classify_file(filename)
-        if category:
-            if category not in findings:
-                findings[category] = []
-            if filename not in findings[category]:
-                findings[category].append(filename)
-        elif any(p in filename.lower() for p in ("secret", "credential", "prod", "production")):
-            if filename not in findings["other_risky"]:
-                findings["other_risky"].append(filename)
+        if not category and _other_risky_token(filename):
+            category = "other_risky"
+        if not category:
+            continue
+        if category not in findings:
+            findings[category] = []
+        if filename not in findings[category]:
+            findings[category].append(filename)
+        if filename in seen_finding_paths:
+            continue
+        seen_finding_paths.add(filename)
+        finding_details.append(
+            {
+                "path": filename,
+                "category": category,
+                "reason": _finding_flag_reason(filename, category),
+                "change": (item.get("status") or "modified").strip() or "modified",
+            }
+        )
 
     migration_count = len(findings["database_migration"])
     warnings: List[str] = []
@@ -666,7 +823,7 @@ def check_deployment_risk(
         or (bases[0][1] if bases else None)
     )
 
-    return {
+    result: Dict[str, Any] = {
         "status": "ok",
         "summary": " ".join(summary_parts),
         "repo": target.repo,
@@ -683,12 +840,17 @@ def check_deployment_risk(
         "risk_level": risk_level,
         "warnings": warnings,
         "findings": findings,
+        "finding_details": finding_details,
         "no_prod_version": no_prod_version,
         "compare_failed": compare_failed,
         "workflows_configured": target.workflows,
         "site_urls": target.site_urls,
         "deploy_repo": target.dispatch_repo,
     }
+    rationale = explain_deployment_risk(result)
+    if rationale:
+        result["risk_rationale"] = rationale
+    return result
 
 
 def trigger_deployment(

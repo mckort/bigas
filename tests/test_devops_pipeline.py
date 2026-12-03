@@ -22,6 +22,7 @@ os.environ.setdefault(
 
 from bigas.chat.db import get_chat_store
 from bigas.resources.devops.pipeline import (
+    _format_risk_for_chat,
     clear_stale_pending_deploy,
     expire_stale_deploy_poll,
     is_confirm,
@@ -29,6 +30,7 @@ from bigas.resources.devops.pipeline import (
     plain_risk_clause,
     poll_deploy_postcheck,
     resume_deploy_postcheck_from_workflow,
+    risk_confirm_clause,
     run_chat_deploy_pipeline,
     should_run_deploy_pipeline,
 )
@@ -147,9 +149,45 @@ def test_plain_risk_clause_names_files_and_truncates():
     assert plain_risk_clause(
         {"findings": {"other_risky": ["prod.env"]}}
     ) == (
-        " because this deploy touches files that look like secrets or production settings "
+        " because this deploy touches paths matching secret/credential/prod heuristics "
         "(`prod.env`)"
     )
+    assert plain_risk_clause({"findings": {}, "compare_failed": True}) == (
+        " because git could not diff this deploy against production"
+    )
+
+
+def test_risk_confirm_clause_prefers_ai_rationale():
+    risk = {
+        "findings": {"other_risky": ["web/src/pages/ProductionMetrics.tsx"]},
+        "risk_rationale": (
+            "Flagged because the path contains 'production'; this looks like a UI "
+            "page, not a secrets change — still confirm before shipping."
+        ),
+    }
+    assert risk_confirm_clause(risk) == f". {risk['risk_rationale']}"
+    assert "touches paths matching" in risk_confirm_clause(
+        {"findings": {"other_risky": ["prod.env"]}}
+    )
+
+
+def test_format_risk_for_chat_includes_rationale_and_match_reasons():
+    text = _format_risk_for_chat(
+        {
+            "summary": "Compared prod → main. 1 file(s) changed.",
+            "risk_rationale": "Path heuristic hit on a production-named UI file.",
+            "finding_details": [
+                {
+                    "path": "web/src/pages/ProductionMetrics.tsx",
+                    "category": "other_risky",
+                    "reason": "path contains 'production'",
+                    "change": "modified",
+                }
+            ],
+        }
+    )
+    assert "**Why risk is elevated:** Path heuristic hit on a production-named UI file." in text
+    assert "`web/src/pages/ProductionMetrics.tsx` (modified; path contains 'production')" in text
 
 
 def test_pipeline_asks_confirmation_on_high_risk(monkeypatch):

@@ -367,8 +367,8 @@ _RISK_FINDINGS = (
     ("infrastructure_config", "Deploy configuration", "changes deploy configuration"),
     (
         "other_risky",
-        "Secrets or production settings",
-        "touches files that look like secrets or production settings",
+        "Secrets or production path match",
+        "touches paths matching secret/credential/prod heuristics",
     ),
 )
 
@@ -408,21 +408,58 @@ def plain_risk_clause(risk: Dict[str, Any]) -> str:
         if paths:
             parts.append(f"{verb} ({_quoted_paths(paths, 5)})")
     if not parts:
+        if risk.get("compare_failed"):
+            return " because git could not diff this deploy against production"
         return ""
     return " because this deploy " + _join_clauses(parts)
 
 
+def risk_confirm_clause(risk: Dict[str, Any]) -> str:
+    """Suffix after 'risk level is **X**' — prefer AI rationale, else mechanical."""
+    rationale = (risk.get("risk_rationale") or "").strip()
+    if rationale:
+        return f". {rationale}"
+    return plain_risk_clause(risk)
+
+
+def _format_finding_details(risk: Dict[str, Any]) -> List[str]:
+    details = risk.get("finding_details") or []
+    if not isinstance(details, list) or not details:
+        return []
+    lines: List[str] = []
+    for item in details[:20]:
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("path") or "").strip()
+        if not path:
+            continue
+        reason = str(item.get("reason") or "").strip()
+        change = str(item.get("change") or "").strip()
+        suffix_bits = [bit for bit in (change, reason) if bit]
+        suffix = f" ({'; '.join(suffix_bits)})" if suffix_bits else ""
+        lines.append(f"- `{path}`{suffix}")
+    return lines
+
+
 def _format_risk_for_chat(risk: Dict[str, Any]) -> str:
     lines = ["**Pre-check complete.**", risk.get("summary") or ""]
-    findings = risk.get("findings") or {}
-    risky = []
-    for key, label, _verb in _RISK_FINDINGS:
-        paths = _finding_paths(findings, key)
-        if paths:
-            risky.append(f"- {label}: {_quoted_paths(paths, 8)}")
-    if risky:
+    rationale = (risk.get("risk_rationale") or "").strip()
+    if rationale:
+        lines.append(f"**Why risk is elevated:** {rationale}")
+    detail_lines = _format_finding_details(risk)
+    if detail_lines:
         lines.append("Changed risk files:")
-        lines.extend(risky)
+        lines.extend(detail_lines)
+    else:
+        findings = risk.get("findings") or {}
+        risky = []
+        for key, label, _verb in _RISK_FINDINGS:
+            paths = _finding_paths(findings, key)
+            if paths:
+                risky.append(f"- {label}: {_quoted_paths(paths, 8)}")
+        if risky:
+            lines.append("Changed risk files:")
+            lines.extend(risky)
     return "\n".join(line for line in lines if line).strip()
 
 
@@ -1315,7 +1352,7 @@ def run_chat_deploy_pipeline(
             no_hint = f"**no {key}**" if other else "**no**"
             _post(
                 thread_id,
-                f"Risk level is **{risk_level}**{plain_risk_clause(risk)}. "
+                f"Risk level is **{risk_level}**{risk_confirm_clause(risk)}. "
                 f"Reply {yes_hint} to deploy anyway, or {no_hint} to cancel.",
                 project_key=key,
             )
