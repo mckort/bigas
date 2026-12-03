@@ -1,0 +1,29 @@
+---
+description: When shipping user-facing Bigas features, check Landing.jsx and README marketing copy
+alwaysApply: true
+---
+
+# Update bigas.me landing with product changes
+
+When you add or materially change a **user-facing feature or improvement** in Bigas, check whether the public marketing surface still matches before you finish.
+
+## Surfaces to review
+
+- `frontend/src/components/Landing.jsx` (live site after deploy: [bigas.me](https://bigas.me))
+- Root `README.md` — badges, intro blurb, and the “Let your agent in” section when gateway/board behavior changes
+
+## What counts
+
+- New capabilities visitors would care about (Up next, outside-agent policies, new surfaces, deploy modes)
+- Changes that make existing landing/README claims false or incomplete
+
+Skip for pure internals: refactors, CI, tests, bugfixes with no visitor-visible story, deploy/infra-only work.
+
+## Checklist
+
+1. Does the landing or README already claim something this change makes false? Fix it in the same PR when practical.
+2. Is this a headline capability visitors will miss unless marketing mentions it? Add a short section, surface blurb, or FAQ — same PR or a linked `marketing=true` ticket.
+3. Demo video / screenshots: only when the user supplies a new asset or asks; do not invent URLs.
+4. If you defer the marketing edit, create or update a board ticket — do not silently skip the check.
+
+Same PR preferred for small copy. A follow-up marketing ticket is fine when the product PR should stay focused.

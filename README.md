@@ -7,13 +7,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/mckort/bigas" alt="License: AGPL-3.0"/></a>
   <a href="https://github.com/mckort/bigas/stargazers"><img src="https://img.shields.io/github/stars/mckort/bigas?style=social" alt="GitHub stars"/></a>
   <img src="https://img.shields.io/github/last-commit/mckort/bigas" alt="Last commit"/>
-  <a href="https://youtu.be/vlT4wrpa11M"><img src="https://img.shields.io/badge/demo-watch%20the%20walkthrough-73cdfb?logo=youtube" alt="Demo video"/></a>
+  <a href="https://youtu.be/8PfE5r0wRM8"><img src="https://img.shields.io/badge/demo-watch%20the%20walkthrough-73cdfb?logo=youtube" alt="Demo video"/></a>
   <a href="https://x.com/bigasmyaiteam"><img src="https://img.shields.io/badge/follow-@bigasmyaiteam-black?logo=x" alt="Follow on X"/></a>
   <br/><br/>
   <a href="https://github.com/mckort/bigas/fork"><img src="https://img.shields.io/badge/Fork%20%26%20Run%20Locally-Start%20building-73cdfb?style=for-the-badge&logo=github&logoColor=black" alt="Fork & Run Locally"/></a>
 </div>
 
-**Bigas** (Latin for *team*) gives a solo founder one place to run several products: drop a card on the built-in board, the AI researches, plans and opens a reviewed pull request, and you approve each step and ship — straight from `main` while you build, as versioned releases once you have users. Live instance: **[bigas.me](https://bigas.me)** · [Product walkthrough video](https://youtu.be/vlT4wrpa11M)
+**Bigas** (Latin for *team*) gives a solo founder one place to run several products: drop a card on the built-in board (or mark it **Up next** so the queue starts research), the AI researches, plans and opens a reviewed pull request, and you approve each step and ship — straight from `main` while you build, as versioned releases once you have users. Live instance: **[bigas.me](https://bigas.me)** · [Product walkthrough video](https://youtu.be/8PfE5r0wRM8)
 
 ## Try it in 5 minutes (only an LLM key)
 
@@ -34,6 +34,8 @@ Turn on the agent gateway (`BIGAS_AGENT_GATEWAY=on` with `BIGAS_ACCESS_MODE=rest
 | **Look** | Read reports, analytics, tickets, deploy status | nothing |
 | **Propose** | Look, plus claim/release/heartbeat tickets, create tickets, PRs, drafts, PR reviews | nothing (all reviewable or reversible) |
 | **Operate** | Propose, plus ask to deploy, release, cherry-pick | each of those, one by one, in **Needs you** |
+
+Then cap **projects** (Off / Look / Propose / Operate) and **services** (Off / Read / Write) in the cockpit — for example Operate on one product and Off on another, or GA4 Read with ads Off. A call that names several projects is limited to the strictest of them.
 
 Every tool has a tier; a tool that is not classified yet waits for your approval. Approvals run the exact call that was stored, expire after 24 hours (2 hours for deploys and hotfixes), and **Pause all** stops every outside agent at once. The cockpit lists **agent runs** — one receipt per execution with tools, approvals, cost (when reported), and outcome (PR opened, card moved, failed, …). Full details: [docs/agent-gateway.md](docs/agent-gateway.md).
 

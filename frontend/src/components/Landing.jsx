@@ -6,7 +6,7 @@ const GITHUB_FORK_URL = 'https://github.com/mckort/bigas/fork'
 const TUTORIAL_URL =
   'https://github.com/mckort/bigas/blob/main/docs/tutorial-set-up-a-virtual-ai-team.md'
 const X_URL = 'https://x.com/bigasmyaiteam'
-const DEMO_VIDEO_ID = 'vlT4wrpa11M'
+const DEMO_VIDEO_ID = '8PfE5r0wRM8'
 const DEMO_VIDEO_EMBED_URL = `https://www.youtube.com/embed/${DEMO_VIDEO_ID}`
 const DEMO_VIDEO_WATCH_URL = `https://youtu.be/${DEMO_VIDEO_ID}`
 
@@ -94,7 +94,7 @@ const SURFACES = [
     title: 'Board',
     path: '/board',
     summary: 'Where work ships.',
-    body: 'Jira-like and built in: tickets, AI columns, releases. Connect real Jira only if you already run a board you want to keep.',
+    body: 'Jira-like and built in: tickets, AI columns, releases. Mark cards Up next so the orchestrator starts research and keeps the queue moving while you approve the gates that still need you. Connect real Jira only if you already run a board you want to keep.',
   },
   {
     id: 'chat',
@@ -161,11 +161,15 @@ const FAQ = [
   },
   {
     q: 'Do agents auto-start work?',
-    a: 'No. You drag cards and approve each step. Nothing reaches production without your yes.',
+    a: 'Only what you put in front of them. Drag a card, or mark it Up next so the queue starts research. You still approve the gates that need a human, and nothing reaches production without your yes.',
   },
   {
     q: 'What are outside agents?',
-    a: 'Grok, Claude Code, Cursor, or any other MCP client you connect with a limited token. Policies (Look, Propose, Operate), rate limits and tool allowlists are set in the cockpit and enforced on every MCP call. Your own Cursor and Claude keep full access; pause or remove an outside agent without touching them.',
+    a: 'Grok, Claude Code, Cursor, or any other MCP client you connect with a limited token. Policies (Look, Propose, Operate), plus per-project and per-service caps, rate limits and tool allowlists are set in the cockpit and enforced on every MCP call. Your own Cursor and Claude keep full access; pause or remove an outside agent without touching them.',
+  },
+  {
+    q: 'What is Up next?',
+    a: 'A queue on the board. Mark the cards you want to move; Bigas (or a schedule) kicks To Do into Research, and safe Description/Design gates can auto-approve while deploy asks and final approval still wait for you.',
   },
 ]
 
@@ -496,7 +500,7 @@ export default function Landing({ onSignIn }) {
               headingId="outside-agents-heading"
               eyebrow="Outside agents"
               title="Hand work to agents, not the keys"
-              lead="Connect Grok, Claude Code, Cursor, or any MCP client with a limited token. Policies are set in the cockpit and enforced on every tool call — so an outside agent never gets your full access by accident."
+              lead="Connect Grok, Claude Code, Cursor, or any MCP client with a limited token. Levels, projects and services are set in the cockpit and enforced on every tool call — so an outside agent never gets your full access by accident."
             />
             <div className="mt-10 grid lg:grid-cols-2 gap-8 lg:gap-12 items-start">
               <div className="space-y-6">
@@ -522,6 +526,17 @@ export default function Landing({ onSignIn }) {
                       </li>
                     ))}
                   </ul>
+                  <div className="card p-4 sm:p-5 mt-3">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-accent">
+                      Per project and per service
+                    </p>
+                    <p className="mt-2 text-sm text-muted leading-relaxed">
+                      Cap each portfolio project below the agent level (Operate on one product, Off on
+                      another) and set services to Off, Read or Write — for example GA4 Read with ads Off,
+                      or Deploy Write only where you want deploy asks. A call that names several projects
+                      is limited to the strictest of them.
+                    </p>
+                  </div>
                   <p className="mt-4 text-sm text-muted leading-relaxed">
                     Raise daily proposal caps, pause one agent or all of them, and revoke a leaked token —
                     without touching your own sessions. Operate asks land in Needs you until you approve.
@@ -531,7 +546,7 @@ export default function Landing({ onSignIn }) {
               <figure>
                 <img
                   src="/marketing/outside-agents.png"
-                  alt="Outside agents policy panel: Look, Propose and Operate levels, daily limits, and which MCP tools run without asking"
+                  alt="Outside agents policy panel: Look, Propose and Operate levels, per-project caps, daily limits, and which MCP tools run without asking"
                   className="w-full h-auto rounded-xl border border-border shadow-soft"
                   width={1024}
                   height={728}
@@ -539,7 +554,8 @@ export default function Landing({ onSignIn }) {
                   decoding="async"
                 />
                 <figcaption className="mt-3 text-xs text-muted">
-                  Per-agent level, limits and an audit of every MCP call — allowed or refused.
+                  Per-agent level, projects, services, limits and an audit of every MCP call — allowed or
+                  refused.
                 </figcaption>
               </figure>
             </div>
