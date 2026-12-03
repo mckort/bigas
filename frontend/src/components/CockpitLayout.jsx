@@ -1184,10 +1184,13 @@ function AgentStatusBreakdown({ week, money, gatewayAgents }) {
           <tbody>
             {rows.map((row) => {
               const time = agentTimeLabel(row)
+              const weekPending = week?.shipped == null
               const timeLoading =
                 row.id === 'implement'
-                  ? week?.cycle_sample_count == null && week?.shipped == null
-                  : money == null
+                  ? week?.cycle_sample_count == null && weekPending
+                  : row.id === 'research' || row.id === 'design'
+                    ? row.avg_hours == null && (money == null || weekPending)
+                    : money == null
               return (
                 <tr key={row.id} className="border-t border-border">
                   <td className="py-1 pr-2 font-medium">{row.label}</td>
