@@ -1,11 +1,17 @@
-"""Cockpit agent-type status: average implement time + cost (and budget slot).
+"""Cockpit agent-type status: average time + cost (and budget slot).
 
 Agent *types* here are the board AI stages and CTO helpers — Research, Design,
 Implement, Autofix, PR review — not individual gateway keys. Per-card cost is
 noisy; averages over the last 7 days are the signal.
 
-Time for Implement comes from BIG-239 cycle stamps. Cost comes from usage
-features. ``budget_usd`` stays null until BIG-233 per-agent budgets land.
+Time:
+- Implement uses BIG-239 cycle stamps (hours to PR / merge).
+- Research / Design use stage stamps when present, else usage run duration.
+- Autofix / PR review use average usage-event duration (Cursor ``durationMs``
+  or LLM wall clock).
+
+Cost comes from usage features. ``budget_usd`` stays null until BIG-233
+per-agent budgets land.
 """
 from __future__ import annotations
 
@@ -74,10 +80,25 @@ def _count(value: Any) -> Optional[int]:
         return None
 
 
+def _avg_hours_for_features(
+    features: Sequence[str],
+    feature_avg_hours: Mapping[str, Any],
+) -> Optional[float]:
+    values: List[float] = []
+    for feature in features:
+        hours = _num(feature_avg_hours.get(feature))
+        if hours is not None and hours >= 0:
+            values.append(hours)
+    if not values:
+        return None
+    return round(sum(values) / len(values), 4)
+
+
 def build_agent_status(
     *,
     feature_costs: Optional[Mapping[str, Any]] = None,
     feature_calls: Optional[Mapping[str, Any]] = None,
+    feature_avg_hours: Optional[Mapping[str, Any]] = None,
     avg_hours_to_pr: Optional[float] = None,
     avg_hours_to_merge: Optional[float] = None,
     cycle_sample_count: Optional[int] = None,
@@ -87,9 +108,11 @@ def build_agent_status(
     """One row per agent type for Cockpit.
 
     ``budgets`` is optional ``{agent_id: usd}`` from BIG-233 when available.
+    ``feature_avg_hours`` maps usage feature → average run hours.
     """
     costs = feature_costs if isinstance(feature_costs, Mapping) else {}
     calls = feature_calls if isinstance(feature_calls, Mapping) else {}
+    avg_hours_map = feature_avg_hours if isinstance(feature_avg_hours, Mapping) else {}
     budget_map = budgets if isinstance(budgets, Mapping) else {}
     rows: List[Dict[str, Any]] = []
     for spec in AGENT_TYPES:
@@ -117,6 +140,7 @@ def build_agent_status(
             "calls": calls_n,
             "cost_per_call": per_call,
             "budget_usd": budget,
+            "avg_hours": None,
             "avg_hours_to_pr": None,
             "avg_hours_to_merge": None,
             "cycle_sample_count": None,
@@ -127,5 +151,7 @@ def build_agent_status(
             row["avg_hours_to_merge"] = _num(avg_hours_to_merge)
             row["cycle_sample_count"] = _count(cycle_sample_count)
             row["cycle_pr_sample_count"] = _count(cycle_pr_sample_count)
+        else:
+            row["avg_hours"] = _avg_hours_for_features(spec["features"], avg_hours_map)
         rows.append(row)
     return rows

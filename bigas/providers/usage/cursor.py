@@ -93,6 +93,16 @@ def _usage_from_payload(
     )
 
 
+def _duration_ms_from_mapping(value: Any) -> Optional[int]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        ms = int(value)
+    except (TypeError, ValueError):
+        return None
+    return ms if ms > 0 else None
+
+
 def _model_for_feature(feature: str) -> str:
     if feature == "cto_implement":
         return default_implement_model()
@@ -304,6 +314,22 @@ class CursorCloudAgentUsageProvider(UsageProvider):
                 time.sleep(_USAGE_RETRY_DELAY_SECONDS)
         return usage
 
+    def _run_duration_ms(self, *, agent_id: str, run_id: str) -> Optional[int]:
+        """Terminal Cursor runs expose wall-clock durationMs on GET /runs/{id}."""
+        rid = (run_id or "").strip()
+        if not rid:
+            return None
+        try:
+            run = self._client.get_run(agent_id, rid)
+        except CursorCloudAgentError as e:
+            logger.warning("Cursor get_run failed for %s/%s: %s", agent_id, rid, e)
+            return None
+        if not isinstance(run, Mapping):
+            return None
+        return _duration_ms_from_mapping(
+            run.get("durationMs") if "durationMs" in run else run.get("duration_ms")
+        )
+
     def _event_for_agent(
         self,
         *,
@@ -316,6 +342,7 @@ class CursorCloudAgentUsageProvider(UsageProvider):
     ) -> Optional[UsageEvent]:
         run_id = (latest_run_id or "").strip()
         usage = self._fetch_usage_with_retry(agent_id=agent_id, run_id=run_id)
+        duration_ms = self._run_duration_ms(agent_id=agent_id, run_id=run_id)
         feature_key = feature or "cto_autofix"
         model = _model_for_feature(feature_key)
         m = _PR_IN_NAME_RE.search(name or "")
@@ -337,6 +364,7 @@ class CursorCloudAgentUsageProvider(UsageProvider):
             total_tokens=usage.total_tokens,
             est_cost_usd=est,
             cost_estimate=est is not None,
+            duration_ms=duration_ms,
             meta={
                 "agent_name": name,
                 "agent_url": agent_url or f"https://cursor.com/agents/{agent_id}",

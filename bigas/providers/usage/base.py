@@ -39,6 +39,7 @@ class UsageEvent:
     total_tokens: Optional[int] = None
     est_cost_usd: Optional[float] = None
     cost_estimate: bool = True
+    duration_ms: Optional[int] = None
     meta: Dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> Dict[str, Any]:

@@ -166,6 +166,10 @@ def _compose_ticket(
         "in_progress_at": now if is_in_progress_status(status) else "",
         "pr_created_at": "",
         "pr_merged_at": "",
+        "research_started_at": now if status == "Research and describe (AI)" else "",
+        "research_finished_at": "",
+        "design_started_at": now if status == "Design and plan (AI)" else "",
+        "design_finished_at": "",
     }
 
 
@@ -277,6 +281,10 @@ def _apply_ticket_field_updates(
         "in_progress_at",
         "pr_created_at",
         "pr_merged_at",
+        "research_started_at",
+        "research_finished_at",
+        "design_started_at",
+        "design_finished_at",
     }
     for key, value in fields.items():
         if key not in allowed:
@@ -316,6 +324,35 @@ def _apply_ticket_field_updates(
                 and "pr_merged_at" not in fields
             ):
                 updates["pr_merged_at"] = _utcnow_iso()
+            # Research / Design stage wall clocks (first enter / first leave).
+            if (
+                st == "Research and describe (AI)"
+                and old_status != "Research and describe (AI)"
+                and not str(ticket.get("research_started_at") or "").strip()
+                and "research_started_at" not in fields
+            ):
+                updates["research_started_at"] = _utcnow_iso()
+            if (
+                st == "Description approval (manual)"
+                and old_status == "Research and describe (AI)"
+                and not str(ticket.get("research_finished_at") or "").strip()
+                and "research_finished_at" not in fields
+            ):
+                updates["research_finished_at"] = _utcnow_iso()
+            if (
+                st == "Design and plan (AI)"
+                and old_status != "Design and plan (AI)"
+                and not str(ticket.get("design_started_at") or "").strip()
+                and "design_started_at" not in fields
+            ):
+                updates["design_started_at"] = _utcnow_iso()
+            if (
+                st == "Design approval (manual)"
+                and old_status == "Design and plan (AI)"
+                and not str(ticket.get("design_finished_at") or "").strip()
+                and "design_finished_at" not in fields
+            ):
+                updates["design_finished_at"] = _utcnow_iso()
             # Up next queue ends once the card reaches Final approval or Done.
             if (is_final_approval_status(st) or st == "Done") and ticket.get("up_next"):
                 updates["up_next"] = False
@@ -412,7 +449,15 @@ def _apply_ticket_field_updates(
         elif key == "done_at":
             stamp = str(value or "").strip()
             updates["done_at"] = stamp
-        elif key in {"in_progress_at", "pr_created_at", "pr_merged_at"}:
+        elif key in {
+            "in_progress_at",
+            "pr_created_at",
+            "pr_merged_at",
+            "research_started_at",
+            "research_finished_at",
+            "design_started_at",
+            "design_finished_at",
+        }:
             # Explicit writes win (tests / rare backfills). Empty clears.
             updates[key] = str(value or "").strip()
         elif key == "issue_type":

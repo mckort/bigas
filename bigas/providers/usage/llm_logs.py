@@ -296,6 +296,15 @@ class CloudRunLlmUsageProvider(UsageProvider):
                 )
                 billed_out = billed_output_tokens(usage)
 
+                duration_ms = None
+                raw_duration = data.get("duration_ms")
+                if raw_duration is not None:
+                    try:
+                        duration_ms = int(raw_duration)
+                    except (TypeError, ValueError):
+                        duration_ms = None
+                    if duration_ms is not None and duration_ms <= 0:
+                        duration_ms = None
                 events.append(
                     UsageEvent(
                         provider=self.name,
@@ -308,6 +317,7 @@ class CloudRunLlmUsageProvider(UsageProvider):
                         total_tokens=total,
                         est_cost_usd=est_f,
                         cost_estimate=bool(data.get("cost_estimate")) or est_f is not None,
+                        duration_ms=duration_ms,
                         meta={
                             "phase": data.get("phase"),
                             "attempts": data.get("attempts"),

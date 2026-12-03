@@ -240,6 +240,7 @@ def fetch_ai_usage(
     by_model_tier: Dict[str, float] = defaultdict(float)
     activity_by_feature: Dict[str, int] = defaultdict(int)
     activity_by_project: Dict[str, int] = defaultdict(int)
+    duration_ms_by_feature: Dict[str, List[float]] = defaultdict(list)
     list_price_total = 0.0
     invoice_total = 0.0
     cost_known = 0
@@ -256,6 +257,15 @@ def fetch_ai_usage(
             empty_fallback_events += 1
         if meta.get("empty_response") in (True, "true", 1):
             empty_response_events += 1
+        duration_ms = getattr(ev, "duration_ms", None)
+        if duration_ms is None and isinstance(meta, dict):
+            raw_ms = meta.get("duration_ms")
+            try:
+                duration_ms = int(raw_ms) if raw_ms is not None else None
+            except (TypeError, ValueError):
+                duration_ms = None
+        if duration_ms is not None and duration_ms > 0:
+            duration_ms_by_feature[ev.feature or "unknown"].append(float(duration_ms))
         if ev.est_cost_usd is None:
             continue
         usd = float(ev.est_cost_usd)
@@ -306,6 +316,14 @@ def fetch_ai_usage(
             "by_model_tier": {k: round(v, 6) for k, v in sorted(by_model_tier.items())},
             "activity_by_feature": dict(sorted(activity_by_feature.items())),
             "activity_by_project": dict(sorted(activity_by_project.items())),
+            "avg_duration_hours_by_feature": {
+                k: round((sum(vals) / len(vals)) / 3_600_000.0, 4)
+                for k, vals in sorted(duration_ms_by_feature.items())
+                if vals
+            },
+            "duration_sample_count_by_feature": {
+                k: len(vals) for k, vals in sorted(duration_ms_by_feature.items()) if vals
+            },
             "empty_fallback_events": empty_fallback_events,
             "empty_response_events": empty_response_events,
         },

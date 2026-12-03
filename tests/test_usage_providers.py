@@ -915,6 +915,11 @@ class CursorProviderTests(unittest.TestCase):
                 "totalTokens": 1700,
             }
         }
+        client.get_run.side_effect = lambda agent_id, run_id: {
+            "id": run_id,
+            "status": "FINISHED",
+            "durationMs": 1_800_000 if run_id == "run-1" else 3_600_000,
+        }
 
         provider = CursorCloudAgentUsageProvider(api_key="test-key")
         provider._client = client
@@ -929,6 +934,8 @@ class CursorProviderTests(unittest.TestCase):
         self.assertEqual(by_id["bc-impl"].model, "claude-4.6-sonnet-thinking")
         self.assertEqual(by_id["bc-new"].model, "composer-2.5")
         self.assertIsNotNone(by_id["bc-new"].est_cost_usd)
+        self.assertEqual(by_id["bc-new"].duration_ms, 1_800_000)
+        self.assertEqual(by_id["bc-impl"].duration_ms, 3_600_000)
         called_with_run = False
         for call in client.get_usage.call_args_list:
             args, kwargs = call
@@ -937,6 +944,7 @@ class CursorProviderTests(unittest.TestCase):
             elif len(args) >= 2 and args[1] in {"run-1", "run-2"}:
                 called_with_run = True
         self.assertTrue(called_with_run, msg=str(client.get_usage.call_args_list))
+        self.assertGreaterEqual(client.get_run.call_count, 2)
 
     @patch.dict("os.environ", {"CURSOR_API_KEY": "test-key", "BIGAS_CTO_AUTOFIX_MODEL": "composer-2.5"})
     def test_fetch_retries_empty_metering_then_prices(self):
