@@ -115,7 +115,7 @@ def aggregate_cycle_stats(
                 started_key="research_started_at",
                 finished_key="research_finished_at",
             )
-            if hours is not None:
+            if hours is not None and hours >= 0:
                 research.append(float(hours))
         design_done = parse_iso(ticket.get("design_finished_at"))
         if design_done is not None and design_done >= since:
@@ -124,7 +124,7 @@ def aggregate_cycle_stats(
                 started_key="design_started_at",
                 finished_key="design_finished_at",
             )
-            if hours is not None:
+            if hours is not None and hours >= 0:
                 design.append(float(hours))
     return {
         "avg_hours_to_pr": _stat(to_pr),
