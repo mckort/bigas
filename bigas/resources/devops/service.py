@@ -78,14 +78,6 @@ _RISK_RATIONALE_INSTRUCTIONS = (
 )
 
 
-def _matched_risky_pattern(path: str) -> Optional[str]:
-    lower = (path or "").lower()
-    for pattern in RISKY_PATH_PATTERNS:
-        if pattern.lower() in lower:
-            return pattern
-    return None
-
-
 def _other_risky_token(path: str) -> Optional[str]:
     lower = (path or "").lower()
     for token in _OTHER_RISKY_TOKENS:
@@ -94,32 +86,41 @@ def _other_risky_token(path: str) -> Optional[str]:
     return None
 
 
-def _classify_file(path: str) -> Optional[str]:
-    pattern = _matched_risky_pattern(path)
-    if not pattern:
-        return None
-    if (
-        "migration" in pattern
-        or "alembic" in pattern
-        or "prisma" in pattern
-        or "db/migrate" in pattern
-        or "schema" in pattern
-    ):
-        return "database_migration"
-    if "lock" in pattern or pattern in ("requirements.txt",):
-        return "dependency_change"
-    if "deploy" in pattern or "docker-compose" in pattern or ".env" in pattern:
-        return "infrastructure_config"
-    return None
+def _classify_file(path: str) -> Tuple[Optional[str], Optional[str]]:
+    """Return (category, pattern) for the first pattern that maps to a category.
+
+    A path can match several entries in ``RISKY_PATH_PATTERNS``. An earlier
+    match that does not map to a category must not hide a later one that does.
+    """
+    lower = (path or "").lower()
+    for pattern in RISKY_PATH_PATTERNS:
+        if pattern.lower() not in lower:
+            continue
+        if (
+            "migration" in pattern
+            or "alembic" in pattern
+            or "prisma" in pattern
+            or "db/migrate" in pattern
+            or "schema" in pattern
+        ):
+            return "database_migration", pattern
+        if "lock" in pattern or pattern in ("requirements.txt",):
+            return "dependency_change", pattern
+        if "deploy" in pattern or "docker-compose" in pattern or ".env" in pattern:
+            return "infrastructure_config", pattern
+    return None, None
 
 
-def _finding_flag_reason(filename: str, category: str) -> str:
+def _finding_flag_reason(
+    filename: str,
+    category: str,
+    pattern: Optional[str],
+) -> str:
     if category == "other_risky":
         token = _other_risky_token(filename)
         if token:
             return f"path contains '{token}'"
         return "heuristic path match"
-    pattern = _matched_risky_pattern(filename)
     if pattern:
         return f"path matches '{pattern}'"
     return f"classified as {category}"
@@ -715,7 +716,7 @@ def check_deployment_risk(
         filename = (item.get("filename") or "").strip()
         if not filename:
             continue
-        category = _classify_file(filename)
+        category, pattern = _classify_file(filename)
         if not category and _other_risky_token(filename):
             category = "other_risky"
         if not category:
@@ -731,7 +732,7 @@ def check_deployment_risk(
             {
                 "path": filename,
                 "category": category,
-                "reason": _finding_flag_reason(filename, category),
+                "reason": _finding_flag_reason(filename, category, pattern),
                 "change": (item.get("status") or "modified").strip() or "modified",
             }
         )

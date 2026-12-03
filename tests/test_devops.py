@@ -26,6 +26,7 @@ from app import create_app
 from bigas.resources.devops.config import resolve_deploy_target
 from bigas.resources.devops.service import (
     _classify_file,
+    _finding_flag_reason,
     build_risk_rationale_prompt,
     check_deployment_risk,
     check_website_health,
@@ -534,15 +535,29 @@ def test_list_agents_includes_devops(client):
 
 
 @pytest.mark.parametrize(
-    ("path", "category"),
+    ("path", "category", "pattern"),
     [
-        ("db/schema.sql", "database_migration"),
-        ("package-lock.json", "dependency_change"),
-        ("pnpm-lock.yaml", "dependency_change"),
+        ("db/schema.sql", "database_migration", "schema.sql"),
+        ("package-lock.json", "dependency_change", "package-lock.json"),
+        ("pnpm-lock.yaml", "dependency_change", "pnpm-lock.yaml"),
     ],
 )
-def test_classify_file_matches_risky_patterns(path, category):
-    assert _classify_file(path) == category
+def test_classify_file_matches_risky_patterns(path, category, pattern):
+    assert _classify_file(path) == (category, pattern)
+
+
+def test_classify_file_skips_unclassified_pattern(monkeypatch):
+    """An earlier risky token that has no category must not hide a later match."""
+    monkeypatch.setattr(
+        "bigas.resources.devops.service.RISKY_PATH_PATTERNS",
+        ("notes/", "migrations/", "deploy.sh"),
+    )
+    path = "notes/db/migrations/001.sql"
+    category, pattern = _classify_file(path)
+    assert category == "database_migration"
+    assert pattern == "migrations/"
+    assert _finding_flag_reason(path, category, pattern) == "path matches 'migrations/'"
+    assert _classify_file("notes/readme.md") == (None, None)
 
 
 def test_get_deployment_status_invalid_run_id(client):
