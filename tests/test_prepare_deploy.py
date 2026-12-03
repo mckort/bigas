@@ -686,6 +686,56 @@ def test_prepare_asks_on_medium_risk(monkeypatch):
     )
 
 
+def test_prepare_keeps_rationale_sentence_out_of_reason_join(monkeypatch):
+    store = get_ticket_store()
+    board = store.create_board("dev-user", name="VFA Board", project_key="VFA")
+    store.create_ticket(
+        board["board_id"],
+        title="Open work",
+        user_id="dev-user",
+        key="VFA-9",
+        fix_version="0.1.0",
+        status="To Do",
+    )
+    create_release("VFA", name="0.1.0")
+    chat = get_chat_store()
+    thread = chat.create_thread("user-1", "devops")
+
+    def _rationale_risk(**kwargs):
+        return {
+            **_high_risk(),
+            "risk_rationale": "UI path heuristic.",
+        }
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.ensure_release_on_main",
+        lambda **kwargs: {"status": "already_on_main", "repo": "mckort/vcfieldassistant"},
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.check_deployment_risk",
+        _rationale_risk,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.pipeline.trigger_deployment",
+        lambda **kwargs: {},
+    )
+
+    result = run_prepare_deploy(
+        thread_id=thread["thread_id"],
+        user_message="prepare deploy VFA 0.1.0",
+    )
+    assert result["status"] == "complete"
+    blob = "\n".join(m["content"] for m in chat.list_messages(thread["thread_id"]))
+    assert (
+        "Prepare is ready, but risk level is **high**. UI path heuristic. "
+        "**1 open ticket(s)** would be left out. Reply **yes** to deploy `main`, "
+        "or **no** to cancel."
+        in blob
+    )
+    assert "heuristic. and" not in blob
+    assert "heuristic.." not in blob
+
+
 def test_prepare_asks_when_final_approval_matches_git(monkeypatch):
     store = get_ticket_store()
     board = store.create_board("dev-user", name="VFA Board", project_key="VFA")

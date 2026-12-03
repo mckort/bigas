@@ -26,6 +26,8 @@ from app import create_app
 from bigas.resources.devops.config import resolve_deploy_target
 from bigas.resources.devops.service import (
     _classify_file,
+    _finding_flag_reason,
+    build_risk_rationale_prompt,
     check_deployment_risk,
     check_website_health,
     filter_unchanged_workflows,
@@ -33,6 +35,14 @@ from bigas.resources.devops.service import (
     path_deploy_components,
     trigger_deployment,
 )
+
+
+@pytest.fixture(autouse=True)
+def _skip_deploy_risk_llm(monkeypatch):
+    monkeypatch.setattr(
+        "bigas.resources.devops.service.explain_deployment_risk",
+        lambda risk: None,
+    )
 
 
 @pytest.fixture
@@ -278,6 +288,80 @@ def test_check_deployment_risk_flags_migrations(monkeypatch):
     assert "migration" in result["summary"].lower()
     assert "deploy-backend-" in result["summary"]
     assert "main → main" not in result["summary"]
+    details = {row["path"]: row for row in result["finding_details"]}
+    assert details["db/migrations/001_add_users.sql"]["category"] == "database_migration"
+    assert "migrations/" in details["db/migrations/001_add_users.sql"]["reason"]
+    assert details["requirements.txt"]["category"] == "dependency_change"
+
+
+def test_check_deployment_risk_attaches_ai_rationale(monkeypatch):
+    monkeypatch.setattr(
+        "bigas.resources.devops.service._github_client",
+        lambda token=None: _FakeGitHubClient(),
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.service.explain_deployment_risk",
+        lambda risk: (
+            "This ships a SQL migration and a lockfile change, so schema and "
+            "dependency drift are the concrete elevators."
+        ),
+    )
+    result = check_deployment_risk(project_key="VFA")
+    assert result["risk_level"] == "high"
+    assert "SQL migration" in result["risk_rationale"]
+
+
+def test_build_risk_rationale_prompt_names_match_reasons():
+    prompt = build_risk_rationale_prompt(
+        {
+            "risk_level": "medium",
+            "repo": "mckort/vcfieldassistant",
+            "head_ref": "main",
+            "base_ref": "deploy-web-1",
+            "finding_details": [
+                {
+                    "path": "web/src/pages/ProductionMetrics.tsx",
+                    "category": "other_risky",
+                    "reason": "path contains 'production'",
+                    "change": "modified",
+                }
+            ],
+            "warnings": ["1 other potentially risky file(s)"],
+            "summary": "Compared deploy-web-1 → main.",
+        }
+    )
+    assert "Risk level: medium" in prompt
+    assert "ProductionMetrics.tsx" in prompt
+    assert "path contains 'production'" in prompt
+    assert "secrets-or-production path heuristic" in prompt
+
+
+class _OtherRiskyGitHubClient(_FakeGitHubClient):
+    def compare_refs(self, owner, repo, base, head):
+        self.compared.append((base, head))
+        return {
+            "files": [
+                {
+                    "filename": "web/src/pages/ProductionMetrics.tsx",
+                    "status": "modified",
+                }
+            ]
+        }
+
+
+def test_check_deployment_risk_other_risky_includes_match_reason(monkeypatch):
+    monkeypatch.setattr(
+        "bigas.resources.devops.service._github_client",
+        lambda token=None: _OtherRiskyGitHubClient(),
+    )
+    result = check_deployment_risk(project_key="VFA")
+    assert result["risk_level"] == "medium"
+    assert result["findings"]["other_risky"] == [
+        "web/src/pages/ProductionMetrics.tsx"
+    ]
+    detail = result["finding_details"][0]
+    assert detail["reason"] == "path contains 'production'"
+    assert detail["change"] == "modified"
 
 
 def test_trigger_deployment(monkeypatch):
@@ -451,15 +535,29 @@ def test_list_agents_includes_devops(client):
 
 
 @pytest.mark.parametrize(
-    ("path", "category"),
+    ("path", "category", "pattern"),
     [
-        ("db/schema.sql", "database_migration"),
-        ("package-lock.json", "dependency_change"),
-        ("pnpm-lock.yaml", "dependency_change"),
+        ("db/schema.sql", "database_migration", "schema.sql"),
+        ("package-lock.json", "dependency_change", "package-lock.json"),
+        ("pnpm-lock.yaml", "dependency_change", "pnpm-lock.yaml"),
     ],
 )
-def test_classify_file_matches_risky_patterns(path, category):
-    assert _classify_file(path) == category
+def test_classify_file_matches_risky_patterns(path, category, pattern):
+    assert _classify_file(path) == (category, pattern)
+
+
+def test_classify_file_skips_unclassified_pattern(monkeypatch):
+    """An earlier risky token that has no category must not hide a later match."""
+    monkeypatch.setattr(
+        "bigas.resources.devops.service.RISKY_PATH_PATTERNS",
+        ("notes/", "migrations/", "deploy.sh"),
+    )
+    path = "notes/db/migrations/001.sql"
+    category, pattern = _classify_file(path)
+    assert category == "database_migration"
+    assert pattern == "migrations/"
+    assert _finding_flag_reason(path, category, pattern) == "path matches 'migrations/'"
+    assert _classify_file("notes/readme.md") == (None, None)
 
 
 def test_get_deployment_status_invalid_run_id(client):

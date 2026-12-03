@@ -1972,15 +1972,26 @@ def continue_after_main_ready(
         "extra_commit_count": len(extra),
         "site_urls": risk.get("site_urls") or [],
     }
-    from bigas.resources.devops.pipeline import _all_pendings, _set_pending, plain_risk_clause
+    from bigas.resources.devops.pipeline import (
+        _all_pendings,
+        _set_pending,
+        risk_confirm_clause,
+    )
 
     _set_pending(thread_id, pending)
     other = [k for k in _all_pendings(thread_id) if k != key]
     yes_hint = f"**yes {key}**" if other else "**yes**"
     no_hint = f"**no {key}**" if other else "**no**"
     reasons = []
+    # An AI rationale is a full sentence. Keep it out of the "and" join so the
+    # next reason does not continue that sentence.
+    risk_sentence = ""
     if risk_level in ("high", "medium"):
-        reasons.append(f"risk level is **{risk_level}**{plain_risk_clause(risk)}")
+        clause = risk_confirm_clause(risk)
+        if (risk.get("risk_rationale") or "").strip().rstrip("."):
+            risk_sentence = f"risk level is **{risk_level}**{clause}"
+        else:
+            reasons.append(f"risk level is **{risk_level}**{clause}")
     if open_tickets:
         reasons.append(f"**{len(open_tickets)} open ticket(s)** would be left out")
     if missing:
@@ -1989,11 +2000,16 @@ def continue_after_main_ready(
         reasons.append(
             f"**{len(extra)} commit(s)** would ship without a ticket on {ver}"
         )
-    if reasons:
+    if risk_sentence or reasons:
+        body = []
+        if risk_sentence:
+            body.append(risk_sentence + ".")
+        if reasons:
+            body.append(" and ".join(reasons) + ".")
         prompt = (
             "Prepare is ready, but "
-            + " and ".join(reasons)
-            + f". Reply {yes_hint} to deploy `main`, or {no_hint} to cancel."
+            + " ".join(body)
+            + f" Reply {yes_hint} to deploy `main`, or {no_hint} to cancel."
         )
     else:
         prompt = (
