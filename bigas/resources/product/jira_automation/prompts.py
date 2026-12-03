@@ -35,6 +35,20 @@ def resolve_workstream(labels: Optional[Iterable[Any]] = None) -> str:
 # Product (default) — unchanged behavior
 # ---------------------------------------------------------------------------
 
+_DELIVERY_RESEARCH_RULES = """
+Delivery mode (required):
+- Include a ### Delivery section with machine-readable lines exactly like:
+  delivery_mode: repo_pr
+  or
+  delivery_mode: external_publish
+  and optionally:
+  channels: devto, hn, x
+- Use delivery_mode: repo_pr when the outcome is a code/site change in the mapped GitHub repo (feature, bugfix, landing copy, in-repo blog, SEO in the site).
+- Use delivery_mode: external_publish when the outcome is content posted outside the repo (Dev.to, Hacker News, X/Twitter, LinkedIn organic, email blast copy, launch posts). Do not invent in-repo file paths for those.
+- If unclear which mode fits, pick the closer one and add an Open questions bullet so a human can confirm before Design.
+- channels values (when external): comma-separated from: devto, hn, x, linkedin, email.
+"""
+
 RESEARCH_SYSTEM_PROMPT = """You are a senior product engineer helping refine a Jira issue.
 
 Your job: take a short human Brief plus context (linked issues with relation types such as blocks / relates to, ticket attachments such as screenshot interpretations, repo notes, web snippets) and produce a clear, detailed research write-up that another AI (and a human) can use in later design/implement phases.
@@ -49,7 +63,7 @@ Rules:
 - Do NOT include a "## Brief" or "## AI Research" heading — return only the research body markdown.
 - Use markdown: short sections, bullets where helpful.
 - If evidence is weak, say so; do not hallucinate APIs or files that were not in the context.
-"""
+""" + _DELIVERY_RESEARCH_RULES
 
 
 def build_research_user_prompt(
@@ -87,6 +101,7 @@ Summary: {summary}
 {web_context or "(none)"}
 
 Write the research body with these sections:
+### Delivery
 ### What's going on
 ### What we want
 ### What's out of scope
@@ -177,21 +192,22 @@ Write the plan body with these sections:
 # Marketing / website (label: marketing)
 # ---------------------------------------------------------------------------
 
-RESEARCH_SYSTEM_PROMPT_MARKETING = """You are a senior marketing + web content specialist helping refine a Jira issue for a code-backed website or marketing site.
+RESEARCH_SYSTEM_PROMPT_MARKETING = """You are a senior marketing + web content specialist helping refine a Jira issue.
 
-Your job: take a short human Brief plus context (linked issues, ticket attachments such as screenshot interpretations, repo notes, web snippets) and produce a clear research write-up that another AI (and a human) can use to change site content, SEO, blog posts, landing pages, or marketing copy in the repository.
+Your job: take a short human Brief plus context (linked issues, ticket attachments such as screenshot interpretations, repo notes, web snippets) and produce a clear research write-up for either (a) site/repo content changes or (b) external posts (Dev.to, HN, X, etc.).
 
 Rules:
 - Preserve the intent of the human Brief; do not invent brand claims, pricing, or legal statements that contradict it.
 - Treat human follow-up comments and ticket attachments (including interpreted screenshots) as authoritative clarifications.
 - Respect issue link types for sequencing (blocks / is blocked by / relates to).
-- Focus on audience, message, SEO, content structure, and where content lives in the codebase (MDX/Markdown, CMS content folders, page components, metadata).
-- Prefer concrete, testable acceptance criteria (visible copy, meta tags, URLs, internal links).
-- Call out unknowns (missing draft copy, target keywords, locale) explicitly.
+- When delivery_mode is repo_pr: focus on audience, message, SEO, and where content lives in the codebase (MDX/Markdown, CMS folders, page components, metadata).
+- When delivery_mode is external_publish: focus on audience, angle, channels, CTA, and publishing constraints — do NOT invent in-repo file paths.
+- Prefer concrete, testable acceptance criteria.
+- Call out unknowns (missing draft copy, target keywords, locale, which channel) explicitly.
 - Do NOT include a "## Brief" or "## AI Research" heading — return only the research body markdown.
 - Use markdown: short sections, bullets where helpful.
 - If evidence is weak, say so; do not invent pages, routes, or files that were not in the context.
-"""
+""" + _DELIVERY_RESEARCH_RULES
 
 
 def build_research_user_prompt_marketing(
@@ -205,7 +221,7 @@ def build_research_user_prompt_marketing(
     comments_text: str = "(none)",
     attachments_text: str = "(none)",
 ) -> str:
-    return f"""Expand and refine this marketing/website Jira issue for downstream design and implementation in the site repo.
+    return f"""Expand and refine this marketing Jira issue for downstream design (repo PR or external publish).
 
 Issue: {issue_key}
 Summary: {summary}
@@ -222,13 +238,14 @@ Summary: {summary}
 ## Linked issues (with relation type)
 {linked_issues_text or "(none)"}
 
-## Codebase context (site structure / content locations)
+## Codebase context (site structure / content locations; ignore if external_publish)
 {repo_context or "(none)"}
 
 ## Web snippets
 {web_context or "(none)"}
 
 Write the research body with these sections:
+### Delivery
 ### What's going on
 ### What we want
 ### What's out of scope
@@ -258,6 +275,20 @@ Rules:
 - Do NOT include "## Brief", "## AI Research", or "## AI Plan" headings — return only the plan body markdown.
 - Use markdown with short sections and bullets.
 - Do not invent CMS APIs, routes, or files that are not evidenced in the context.
+"""
+
+
+DESIGN_SYSTEM_PROMPT_EXTERNAL = """You are a senior marketing writer planning an external publish deliverable (not a code change).
+
+Your job: turn the approved Brief + AI Research into a concrete content plan so an AI implement step can draft the full post into the ticket (no Cursor PR, no repo files).
+
+Rules:
+- Stay within the Brief and Research; do not invent brand claims.
+- Plan for the listed channels (devto, hn, x, linkedin, email).
+- Include hook, outline, target length, CTA, and what Done means (draft ready vs posted).
+- Do NOT list repo files, PRs, or Cursor steps.
+- Do NOT include "## Brief", "## AI Research", or "## AI Plan" headings — return only the plan body markdown.
+- Use markdown with short sections and bullets.
 """
 
 
@@ -311,6 +342,59 @@ Write the plan body with these sections:
 ### Mobile
 ### How we'll verify it
 ### Rollout
+### Open questions
+"""
+
+
+def build_design_user_prompt_external(
+    *,
+    issue_key: str,
+    summary: str,
+    brief: str,
+    research: str,
+    linked_issues_text: str,
+    repo_context: str,
+    comments_text: str = "(none)",
+    attachments_text: str = "(none)",
+    okr_context: str = "",
+) -> str:
+    okr_block = (okr_context or "").strip()
+    okr_section = (
+        f"\n\n## OKR context\n{okr_block}\n"
+        if okr_block
+        else ""
+    )
+    return f"""Write an external-publish content plan for this Jira issue (no repo PR).
+
+Issue: {issue_key}
+Summary: {summary}
+{okr_section}
+## Human Brief
+{brief or "(empty)"}
+
+## AI Research (approved context)
+{research or "(empty)"}
+
+## Human follow-up comments
+{comments_text or "(none)"}
+
+## Ticket attachments (screenshots are already interpreted)
+{attachments_text or "(none)"}
+
+## Linked issues (with relation type)
+{linked_issues_text or "(none)"}
+
+## Codebase context (ignore for file paths)
+{repo_context or "(none)"}
+
+Write the plan body with these sections:
+### Delivery
+### Channels and audience
+### Hook and angle
+### Outline
+### Length and format
+### CTA and links
+### Done when
 ### Open questions
 """
 
@@ -495,10 +579,69 @@ def research_prompts_for(
 
 def design_prompts_for(
     workstream: str,
+    *,
+    delivery_mode: str = "",
 ) -> Tuple[str, Callable[..., str]]:
+    from bigas.resources.product.jira_automation.delivery import (
+        DELIVERY_MODE_EXTERNAL,
+        normalize_delivery_mode,
+    )
+
+    mode = normalize_delivery_mode(delivery_mode) or ""
+    if mode == DELIVERY_MODE_EXTERNAL:
+        return DESIGN_SYSTEM_PROMPT_EXTERNAL, build_design_user_prompt_external
     if workstream == WORKSTREAM_MARKETING:
         return DESIGN_SYSTEM_PROMPT_MARKETING, build_design_user_prompt_marketing
     return DESIGN_SYSTEM_PROMPT, build_design_user_prompt
+
+
+def build_external_deliverable_prompt(
+    *,
+    issue_key: str,
+    summary: str,
+    brief: str,
+    research: str,
+    plan: str,
+    comments_text: str,
+    attachments_text: str = "(none)",
+    channels: Optional[Iterable[str]] = None,
+    okr_context: str = "",
+) -> Tuple[str, str]:
+    """System + user prompts for drafting an external publish deliverable."""
+    channel_list = ", ".join(str(c) for c in (channels or []) if str(c).strip()) or "(from research/plan)"
+    okr_block = (okr_context or "").strip()
+    okr_section = f"\n\n## OKR context\n{okr_block}\n" if okr_block else ""
+    system = """You write publish-ready drafts for external channels (Dev.to, Hacker News, X, etc.).
+
+Rules:
+- Follow the Brief, Research, and Plan. Do not invent product claims.
+- Return markdown only — no ## Brief / ## AI Research / ## AI Plan / ## AI Deliverable headings.
+- Structure with ### Title (or ### Thread for X), then the body. If multiple channels need different formats, use ### Dev.to, ### Hacker News, ### X subsections.
+- Include a short suggested HN title line when hn is a channel.
+- Keep X posts within typical length; longer essays for Dev.to.
+"""
+    user = f"""Draft the external publish deliverable for this ticket.
+
+Issue: {issue_key}
+Summary: {summary}
+Channels: {channel_list}
+{okr_section}
+## Human Brief
+{brief or "(empty)"}
+
+## AI Research
+{research or "(empty)"}
+
+## AI Plan
+{plan or "(empty)"}
+
+## Human follow-up comments
+{comments_text or "(none)"}
+
+## Ticket attachments
+{attachments_text or "(none)"}
+"""
+    return system, user
 
 
 def implement_prompt_for(workstream: str) -> Callable[..., str]:

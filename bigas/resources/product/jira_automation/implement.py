@@ -6,7 +6,7 @@ import logging
 import os
 import re
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import requests
 
@@ -28,12 +28,20 @@ from bigas.resources.product.jira_automation.comments import (
 )
 from bigas.tickets.attachments import attachments_text_for_issue
 from bigas.resources.product.fix_version import ensure_active_fix_version
-from bigas.resources.product.jira_automation.config import BIGAS_COMMENT_MARKER
+from bigas.resources.product.jira_automation.config import (
+    BIGAS_COMMENT_MARKER,
+    JiraAutomationConfig,
+)
+from bigas.resources.product.jira_automation.delivery import (
+    DELIVERY_MODE_EXTERNAL,
+    parse_delivery_mode,
+)
 from bigas.resources.product.jira_automation.description import (
     PLAN_HEADING,
     RESEARCH_HEADING,
     extract_brief,
     extract_section,
+    upsert_deliverable_section,
 )
 from bigas.resources.product.jira_automation.prompts import (
     build_implement_prompt_product,
@@ -541,6 +549,26 @@ class ImplementHandler:
         research = extract_section(description_plain, RESEARCH_HEADING)
         plan = extract_section(description_plain, PLAN_HEADING)
         workstream = resolve_workstream(labels)
+        delivery = parse_delivery_mode(
+            description_plain,
+            labels,
+            research_text=research,
+            plan_text=plan,
+        )
+        if delivery.get("mode") == DELIVERY_MODE_EXTERNAL:
+            return self._run_external_publish(
+                issue_key=issue_key,
+                summary=summary,
+                brief=brief,
+                research=research,
+                plan=plan,
+                description_plain=description_plain,
+                labels=labels,
+                delivery=delivery,
+                workstream=workstream,
+                repo=repo,
+            )
+
         build_prompt = implement_prompt_for(workstream)
 
         fix_version = ensure_active_fix_version(
@@ -750,6 +778,162 @@ class ImplementHandler:
             "had_research_section": _has_text(research),
             "human_comments_included": _has_text(comments_text),
             "outcome": outcome,
+        }
+
+    def _run_external_publish(
+        self,
+        *,
+        issue_key: str,
+        summary: str,
+        brief: str,
+        research: str,
+        plan: str,
+        description_plain: str,
+        labels: Any,
+        delivery: Dict[str, Any],
+        workstream: str,
+        repo: str,
+    ) -> Dict[str, Any]:
+        """Write AI Deliverable, optional Discord publish gate, move to Final approval."""
+        from bigas.okr.kr_context import okr_context_for_issue_key
+        from bigas.resources.product.external_publish.service import (
+            ExternalPublishError,
+            ExternalPublishService,
+        )
+
+        try:
+            raw_comments = self._jira.list_comments(issue_key, max_results=50)
+        except JiraError:
+            logger.warning("Failed to load comments for %s", issue_key, exc_info=True)
+            raw_comments = []
+        comments_text = format_human_comments(raw_comments)
+        attachments_text = attachments_text_for_issue(self._jira, issue_key)
+        okr_context = okr_context_for_issue_key(issue_key)
+        channels = list(delivery.get("channels") or [])
+
+        if not (
+            _has_text(summary)
+            or _has_text(brief)
+            or _has_text(research)
+            or _has_text(plan)
+            or _has_text(comments_text)
+            or _has_text(attachments_text)
+        ):
+            raise ImplementHandlerError(
+                "Nothing to draft — add a brief, research, or plan first."
+            )
+
+        service = ExternalPublishService()
+        try:
+            deliverable = service.draft_deliverable(
+                issue_key=issue_key,
+                summary=summary,
+                brief=brief,
+                research=research,
+                plan=plan,
+                comments_text=comments_text,
+                attachments_text=attachments_text,
+                channels=channels,
+                okr_context=okr_context,
+            )
+        except ExternalPublishError as e:
+            raise ImplementHandlerError(str(e)) from e
+
+        new_description = upsert_deliverable_section(
+            description_plain,
+            deliverable_markdown=deliverable,
+            brief_fallback=brief,
+        )
+        cfg = JiraAutomationConfig.from_env()
+        pending: Dict[str, Any] = {}
+        try:
+            pending = service.create_pending_publish(
+                issue_key=issue_key,
+                summary=summary,
+                deliverable=deliverable,
+                channels=channels,
+            )
+        except Exception:
+            logger.warning(
+                "Failed to create pending publish for %s", issue_key, exc_info=True
+            )
+            pending = {
+                "publishable_channels": [],
+                "manual_channels": channels or ["hn"],
+                "review_url": "",
+            }
+
+        discord_ok = service.notify_discord(
+            issue_key=issue_key,
+            summary=summary,
+            deliverable_preview=deliverable,
+            pending=pending,
+        )
+
+        publishable = list(pending.get("publishable_channels") or [])
+        review_url = str(pending.get("review_url") or "").strip()
+        if publishable and review_url:
+            # Wait on Discord Approve; stay in In Progress until approve/decline.
+            left_in = "In Progress (AI)"
+            move_to_final = False
+        else:
+            left_in = cfg.status_final_approval
+            move_to_final = True
+
+        comment = (
+            f"{BIGAS_COMMENT_MARKER} External deliverable drafted "
+            f"(workstream={workstream}; delivery_mode=external_publish).\n"
+            f"Channels: {', '.join(channels) or '(none listed)'}\n"
+        )
+        if publishable and review_url:
+            comment += (
+                f"Publishable via Discord Approve: {', '.join(publishable)}\n"
+                f"Review: {review_url}\n"
+                "Left in In Progress (AI) until Approve/Decline.\n"
+            )
+        else:
+            comment += (
+                "No auto-publish credentials for listed channels "
+                "(or missing public URL / signing secret). "
+                f"Moved to {cfg.status_final_approval} — copy from AI Deliverable.\n"
+            )
+        if discord_ok:
+            comment += "Discord notified.\n"
+
+        try:
+            self._jira.update_description(issue_key, new_description)
+            if move_to_final:
+                self._jira.transition_issue(
+                    issue_key,
+                    to_status_name=cfg.status_final_approval,
+                    comment=comment,
+                )
+            else:
+                self._jira.add_comment(issue_key, comment)
+        except JiraError as e:
+            raise ImplementHandlerError(str(e)) from e
+
+        return {
+            "ok": True,
+            "handler": "implement",
+            "implement_kind": "external_publish",
+            "issue_key": issue_key,
+            "summary": summary,
+            "repo": repo,
+            "workstream": workstream,
+            "delivery_mode": DELIVERY_MODE_EXTERNAL,
+            "channels": channels,
+            "publishable_channels": publishable,
+            "manual_channels": pending.get("manual_channels") or [],
+            "review_url": review_url,
+            "draft_id": pending.get("draft_id") or "",
+            "discord_notified": discord_ok,
+            "deliverable_chars": len(deliverable),
+            "left_in_status": left_in,
+            "moved_to": cfg.status_final_approval if move_to_final else None,
+            "agent_id": "",
+            "agent_url": "",
+            "cursor_skipped": True,
         }
 
     def _poll_until_terminal(

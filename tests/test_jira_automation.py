@@ -23,10 +23,12 @@ from bigas.resources.product.jira_automation.config import (
 )
 from bigas.resources.product.jira_automation.description import (
     BRIEF_HEADING,
+    DELIVERABLE_HEADING,
     PLAN_HEADING,
     RESEARCH_HEADING,
     extract_brief,
     extract_section,
+    upsert_deliverable_section,
     upsert_plan_section,
     upsert_research_section,
 )
@@ -1578,10 +1580,20 @@ def test_resolve_workstream_defaults_to_product():
     assert resolve_workstream(["Marketing"]) == WORKSTREAM_MARKETING
     assert resolve_workstream(["seo", "marketing"]) == WORKSTREAM_MARKETING
 
-    product_system, _ = research_prompts_for(WORKSTREAM_PRODUCT)
+    product_system, build_research = research_prompts_for(WORKSTREAM_PRODUCT)
     marketing_system, _ = research_prompts_for(WORKSTREAM_MARKETING)
     assert "product engineer" in product_system
     assert "marketing + web content" in marketing_system
+    assert "delivery_mode" in product_system
+    research_user = build_research(
+        issue_key="BIG-1",
+        summary="s",
+        brief="b",
+        linked_issues_text="(none)",
+        repo_context="(none)",
+        web_context="(none)",
+    )
+    assert "### Delivery" in research_user
 
     marketing_impl = implement_prompt_for(WORKSTREAM_MARKETING)(
         issue_key="WAYW-1",
@@ -2462,3 +2474,177 @@ def test_research_complete_mirrors_to_product_chat(monkeypatch):
     assert posted[0]["agent"] == "product"
     assert "Research complete" in posted[0]["message"]
     assert "VFA-17" in posted[0]["message"]
+
+
+def test_parse_delivery_mode_label_wins_over_research():
+    from bigas.resources.product.jira_automation.delivery import (
+        DELIVERY_MODE_EXTERNAL,
+        DELIVERY_MODE_REPO_PR,
+        EXTERNAL_PUBLISH_LABEL,
+        labels_with_delivery_mode,
+        parse_delivery_mode,
+    )
+
+    research = "### Delivery\ndelivery_mode: repo_pr\nchannels: x\n"
+    parsed = parse_delivery_mode(
+        "",
+        [EXTERNAL_PUBLISH_LABEL],
+        research_text=research,
+    )
+    assert parsed["mode"] == DELIVERY_MODE_EXTERNAL
+    assert parsed["source"] == "label"
+
+    parsed_text = parse_delivery_mode("", [], research_text=research)
+    assert parsed_text["mode"] == DELIVERY_MODE_REPO_PR
+    assert parsed_text["channels"] == ["x"]
+
+    external_research = (
+        "### Delivery\ndelivery_mode: external_publish\nchannels: devto, hn\n"
+    )
+    parsed_ext = parse_delivery_mode("", [], research_text=external_research)
+    assert parsed_ext["mode"] == DELIVERY_MODE_EXTERNAL
+    assert parsed_ext["channels"] == ["devto", "hn"]
+
+    assert EXTERNAL_PUBLISH_LABEL in labels_with_delivery_mode(
+        ["marketing"], mode=DELIVERY_MODE_EXTERNAL
+    )
+    assert EXTERNAL_PUBLISH_LABEL not in labels_with_delivery_mode(
+        ["marketing", EXTERNAL_PUBLISH_LABEL], mode=DELIVERY_MODE_REPO_PR
+    )
+
+
+def test_upsert_deliverable_preserves_other_sections():
+    original = (
+        f"{BRIEF_HEADING}\n"
+        "Launch post\n\n"
+        f"{RESEARCH_HEADING}\n"
+        "### Delivery\ndelivery_mode: external_publish\n\n"
+        f"{PLAN_HEADING}\n"
+        "Outline here\n"
+    )
+    updated = upsert_deliverable_section(
+        original, deliverable_markdown="### Title\nHello Dev.to\n"
+    )
+    assert extract_brief(updated) == "Launch post"
+    assert "delivery_mode: external_publish" in extract_section(updated, RESEARCH_HEADING)
+    assert "Outline here" in extract_section(updated, PLAN_HEADING)
+    assert "Hello Dev.to" in extract_section(updated, DELIVERABLE_HEADING)
+
+
+def test_design_prompts_external_omit_files():
+    from bigas.resources.product.jira_automation.delivery import DELIVERY_MODE_EXTERNAL
+    from bigas.resources.product.jira_automation.prompts import (
+        WORKSTREAM_MARKETING,
+        WORKSTREAM_PRODUCT,
+        design_prompts_for,
+    )
+
+    system, build = design_prompts_for(
+        WORKSTREAM_PRODUCT, delivery_mode=DELIVERY_MODE_EXTERNAL
+    )
+    assert "external publish" in system.lower() or "external publish" in system
+    plan = build(
+        issue_key="BIG-46",
+        summary="Dev.to launch",
+        brief="Post on Dev.to",
+        research="delivery_mode: external_publish",
+        linked_issues_text="(none)",
+        repo_context="(none)",
+    )
+    assert "### Files likely touched" not in plan
+    assert "### Channels and audience" in plan
+
+    marketing_ext_system, _ = design_prompts_for(
+        WORKSTREAM_MARKETING, delivery_mode=DELIVERY_MODE_EXTERNAL
+    )
+    assert "no Cursor PR" in marketing_ext_system
+
+
+def test_implement_external_skips_cursor(monkeypatch):
+    from bigas.resources.product.jira_automation import implement as impl
+    from bigas.resources.product.jira_automation.delivery import EXTERNAL_PUBLISH_LABEL
+
+    class FakeJira:
+        def __init__(self):
+            self.description = None
+            self.comments = []
+            self.transitions = []
+
+        def get_issue(self, issue_key, fields=None):
+            return {
+                "fields": {
+                    "summary": "Draft launch post",
+                    "description": (
+                        f"{BRIEF_HEADING}\nPost to Dev.to and HN\n\n"
+                        f"{RESEARCH_HEADING}\n"
+                        "### Delivery\n"
+                        "delivery_mode: external_publish\n"
+                        "channels: devto, hn\n\n"
+                        f"{PLAN_HEADING}\n"
+                        "Write a launch post\n"
+                    ),
+                    "labels": [EXTERNAL_PUBLISH_LABEL],
+                    "project": {"key": "BIG"},
+                }
+            }
+
+        def list_comments(self, issue_key, max_results=50):
+            return []
+
+        def update_description(self, issue_key, description_markdown):
+            self.description = description_markdown
+
+        def add_comment(self, issue_key, body_text):
+            self.comments.append(body_text)
+            return {}
+
+        def transition_issue(self, issue_key, *, to_status_name, comment=None):
+            self.transitions.append(to_status_name)
+            if comment:
+                self.comments.append(comment)
+
+    jira = FakeJira()
+
+    class FakePublishService:
+        def draft_deliverable(self, **_kwargs):
+            return "### Title\nBigas launch\n\nBody here."
+
+        def create_pending_publish(self, **_kwargs):
+            return {
+                "publishable_channels": [],
+                "manual_channels": ["devto", "hn"],
+                "review_url": "",
+                "draft_id": "",
+            }
+
+        def notify_discord(self, **_kwargs):
+            return False
+
+    monkeypatch.setattr(
+        "bigas.resources.product.external_publish.service.ExternalPublishService",
+        FakePublishService,
+    )
+    monkeypatch.setattr(
+        "bigas.okr.kr_context.okr_context_for_issue_key",
+        lambda *_a, **_k: "",
+    )
+
+    # Avoid Cursor client init requiring API key
+    handler = impl.ImplementHandler.__new__(impl.ImplementHandler)
+    handler._jira = jira
+    handler._cursor = None
+    handler._cursor_model = ""
+
+    result = impl.ImplementHandler.run(
+        handler,
+        issue_key="BIG-46",
+        repo="mckort/bigas",
+        base_branch="main",
+    )
+    assert result["ok"] is True
+    assert result.get("cursor_skipped") is True
+    assert result.get("implement_kind") == "external_publish"
+    assert result.get("moved_to") == "Final approval (manual)"
+    assert jira.description is not None
+    assert "Bigas launch" in jira.description
+    assert DELIVERABLE_HEADING in jira.description

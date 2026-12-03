@@ -50,7 +50,7 @@ const HOW_IT_WORKS = [
   },
   {
     title: 'The AI implements; Bigas reviews the pull request',
-    body: 'A Cursor agent opens the PR. Bigas reviews every PR and autofixes its own findings until it is ready to merge.',
+    body: 'Most cards get a Cursor PR that Bigas reviews and autofixes. External posts (Dev.to, HN, X) get a draft on the card instead — Discord Approve when keys exist, or you paste.',
   },
   {
     title: 'You ship',

@@ -115,6 +115,9 @@ def test_unknown_tools_need_approval_and_reads_are_look():
     assert tool_tier("heal_base_conflicts") == LOOK
     assert tool_tier("run_up_next") == PROPOSE
     assert tool_tier("cleanup_old_reports") == NEVER
+    assert tool_tier("draft_external_publish") == PROPOSE
+    assert tool_tier("publish_external_channel") == ACT
+    assert "publish_external_channel" in IRREVERSIBLE_TOOLS
 
 
 def test_levels_decide_in_plain_words():

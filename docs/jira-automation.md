@@ -74,6 +74,7 @@ Headers: `Content-Type: application/json`, `X-Bigas-Webhook-Secret`, and `X-Biga
 ## Brief
 ## AI Research (Bigas)
 ## AI Plan (Bigas)
+## AI Deliverable (Bigas)   # external_publish only
 ```
 
 Human comments are included in Research / Design / Implement prompts. `[bigas-jira-ai]` system comments are ignored.
@@ -86,3 +87,27 @@ Human comments are included in Research / Design / Implement prompts. `[bigas-ji
 | `marketing` (case-insensitive) | **marketing** | Website/content/SEO-oriented prompts (copy, pages, metadata, site patterns in-repo) |
 
 Add the Jira label `marketing` on SEO/blog/landing-page issues. Leave unlabeled for normal product work.
+
+## Delivery mode (repo PR vs external publish)
+
+Research always classifies intent in a `### Delivery` section:
+
+```text
+delivery_mode: repo_pr
+```
+
+or
+
+```text
+delivery_mode: external_publish
+channels: devto, hn, x
+```
+
+Research also syncs the board label `external-publish` when mode is external (removes it for `repo_pr`). **Label wins** if you flip it at Description approval.
+
+| Mode | Design | Implement |
+|---|---|---|
+| `repo_pr` (default) | Product or marketing site plan | Cursor cloud agent + PR (unchanged) |
+| `external_publish` | Content plan (channels, hook, outline) — no file list | LLM writes `## AI Deliverable (Bigas)`; **no Cursor**. Discord notify. If Dev.to / X credentials exist, Discord **Approve** links; otherwise move to Final approval for manual paste. HN is always copy/paste. |
+
+Outside agents: MCP `draft_external_publish` is Propose; `publish_external_channel` is Act (held for approval at Operate).

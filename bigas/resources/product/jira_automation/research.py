@@ -14,6 +14,11 @@ from bigas.resources.product.create_release_notes.jira_client import (
 from bigas.resources.product.jira_automation.comments import format_human_comments
 from bigas.tickets.attachments import attachments_text_for_issue
 from bigas.resources.product.jira_automation.config import BIGAS_COMMENT_MARKER
+from bigas.resources.product.jira_automation.delivery import (
+    labels_with_delivery_mode,
+    parse_delivery_mode_from_text,
+    sync_delivery_label_comment,
+)
 from bigas.resources.product.jira_automation.description import (
     extract_brief,
     upsert_research_section,
@@ -242,14 +247,35 @@ class ResearchDescribeHandler:
             brief_fallback=brief,
         )
 
+        mode_from_research, channels_from_research = parse_delivery_mode_from_text(
+            research_body
+        )
+        delivery_mode = mode_from_research or "repo_pr"
+        previous_labels = [str(item) for item in (labels or [])]
+        next_labels = labels_with_delivery_mode(
+            previous_labels, mode=delivery_mode
+        )
+        label_note = sync_delivery_label_comment(
+            mode=delivery_mode,
+            previous=previous_labels,
+            next_labels=next_labels,
+        )
+
         try:
             self._jira.update_description(issue_key, new_description)
+            if next_labels != previous_labels and hasattr(self._jira, "update_labels"):
+                try:
+                    self._jira.update_labels(issue_key, next_labels)
+                except Exception:
+                    logger.warning(
+                        "Failed to sync delivery label on %s", issue_key, exc_info=True
+                    )
             self._jira.transition_issue(
                 issue_key,
                 to_status_name=approval_status,
                 comment=(
                     f"{BIGAS_COMMENT_MARKER} Research complete "
-                    f"(workstream={workstream}). "
+                    f"(workstream={workstream}; {label_note}). "
                     f"Moved to {approval_status} for human review. "
                     f"(model={self._model})"
                 ),
@@ -265,6 +291,8 @@ class ResearchDescribeHandler:
             "model": self._model,
             "repo": repo,
             "workstream": workstream,
+            "delivery_mode": delivery_mode,
+            "channels": channels_from_research,
             "linked_issues": linked_keys,
             "moved_to": approval_status,
             "research_chars": len(research_body),
