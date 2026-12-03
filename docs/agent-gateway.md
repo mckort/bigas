@@ -71,6 +71,7 @@ When an outside agent calls a tool that needs you — an Act tool on an Operate 
 - `tools/list` shows only the tools its level allows, plus three gateway tools: `gateway_whoami`, `get_approval_status`, `list_my_approvals`. A safety-tagged tool from a higher tier is included only when `allow_tools` names it.
 - A refused call says why in one sentence (for example: "create_ticket is a Propose tool and grok-growth has Look access. The owner can raise it to Propose in the cockpit.").
 - Agent tokens work only on `POST /mcp`, in the `Authorization` header. They are refused on `/mcp/tools/*`, the cockpit API and in the URL.
+- MCP `initialize` returns **`instructions`**: a short working agreement (also repeated in `gateway_whoami` tips). Outside agents should **claim** a card, **answer open questions** they can decide (or escalate only true owner decisions), and **progress** Research → Design → Implement (Cursor) → review/autofix until ready to merge. Final approval stays manual. Prefer `run_up_next` to start a queue.
 
 ## Your own clients
 
@@ -159,6 +160,8 @@ API: `GET /api/agent-runs` (filters: `agent`, `card_id`, `outcome`), `GET /api/a
 ## Atomic task checkout and claims
 
 Before changing a card, outside agents should call **`claim_ticket`** (Propose tier). Bigas sets `claimed_by`, `claimed_at`, and `claim_expires_at` in one Firestore transaction (or in-memory lock in tests), sets **assignee** to the claiming agent, and returns **409** if another agent still holds an active lease. Call **`heartbeat_ticket`** on long runs and **`release_ticket`** when you finish. Use **`search_tickets`** with `unclaimed_only: true` to find free work.
+
+When Up next pauses at Description/Design approval on open questions, that is not “wait forever for a human”: the agent should answer what it can (comment + clear/resolve the questions), escalate only product/spend/irreversible owner decisions via Needs you / `_intent`, then advance so the card continues toward Implement and a ready-to-merge PR.
 
 Internal AI column triggers (Research, Design, Implement) claim as `bigas-internal-worker` without changing the card's assignee, and skip when an external agent already holds the lock. The board shows a lock badge; the ticket detail modal includes **Force release** for the board owner.
 

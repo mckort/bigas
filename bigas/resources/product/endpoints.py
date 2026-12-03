@@ -1751,7 +1751,10 @@ def get_manifest():
                     "replace the description text (markdown), and/or set up_next. "
                     "Pass at least one of status, description, assignee, or up_next. "
                     "Returns the ticket's current status and description, "
-                    "including fields this call left unchanged."
+                    "including fields this call left unchanged. "
+                    "Outside agents at Description/Design approval: resolve open questions you can "
+                    "answer (edit description + comment), escalate only true owner decisions, then "
+                    "advance the card — do not leave solvable questions waiting for a human."
                 ),
                 "path": "/mcp/tools/update_ticket",
                 "method": "POST",
@@ -1800,7 +1803,9 @@ def get_manifest():
                     "Atomically claim a board card before working on it. "
                     "Sets claimed_by, claim_expires_at, and assignee to your agent id. "
                     "Fails with 409 if another agent holds an active claim. "
-                    "Call release_ticket when you finish or heartbeat_ticket to extend the lease."
+                    "Call release_ticket when you finish or heartbeat_ticket to extend the lease. "
+                    "Outside agents: claim first, then progress the card through the pipeline "
+                    "(resolve open questions or escalate owner-only decisions) until ready to merge."
                 ),
                 "path": "/mcp/tools/claim_ticket",
                 "method": "POST",
@@ -1961,6 +1966,9 @@ def get_manifest():
                     "Loads tickets marked Up next, plans parallel vs sequential work, moves "
                     "eligible To Do cards to Research and describe (AI), and auto-advances "
                     "Description/Design approval when there are no important open questions. "
+                    "When paused on open questions, outside agents should answer what they can "
+                    "(or escalate owner-only decisions), clear the blockers, and re-run so the "
+                    "card continues toward Implement → PR review → ready to merge. "
                     "Implement uses In Progress (AI) / Cursor cloud — do not implement those "
                     "tickets yourself in local chat. Final approval stays manual. "
                     "Returns a short summary for the chat reply."

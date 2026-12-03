@@ -96,7 +96,7 @@ def heuristic_gate_judgment(artifact_text: str) -> GateJudgment:
         return GateJudgment(
             advance=False,
             questions=section_qs,
-            reason="Open questions need a human.",
+            reason="Open questions need an agent answer or owner decision.",
         )
     # No dedicated section: only treat decision-like question lines as blocking.
     candidates = [
@@ -116,7 +116,7 @@ def heuristic_gate_judgment(artifact_text: str) -> GateJudgment:
         return GateJudgment(
             advance=False,
             questions=blocking,
-            reason="Open questions need a human.",
+            reason="Open questions need an agent answer or owner decision.",
         )
     return GateJudgment(
         advance=True,
@@ -214,7 +214,9 @@ def maybe_auto_advance_gate(
         if not _most_recent_comment_body(ticket).startswith(prefix):
             lines = "\n".join(f"- {q}" for q in judgment.questions) or "- (unspecified)"
             _comment(
-                f"{prefix}: {judgment.reason or 'needs human review'}.\n{lines}"
+                f"{prefix}: {judgment.reason or 'needs an agent answer or owner decision'}.\n"
+                f"Outside agents: answer what you can (comment + resolve), escalate only "
+                f"true owner decisions, then advance the card.\n{lines}"
             )
         return {
             "ok": True,

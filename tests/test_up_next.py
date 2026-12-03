@@ -132,6 +132,7 @@ def test_heuristic_gate_blocks_open_questions_section():
     judgment = heuristic_gate_judgment(text)
     assert judgment.advance is False
     assert "pricing" in judgment.questions[0].lower()
+    assert "agent answer or owner decision" in judgment.reason
 
 
 def test_heuristic_gate_advances_without_blocking_questions():
@@ -273,6 +274,8 @@ def test_pause_comment_is_not_repeated_until_a_newer_comment():
     assert comments[0].startswith(
         "[bigas-jira-ai] Up next paused at **Design approval (manual)**"
     )
+    assert "Outside agents:" in comments[0]
+    assert "agent answer or owner decision" in comments[0]
 
     store.add_comment(ticket["ticket_id"], "Still unclear.", author_name="Ada")
     third = maybe_auto_advance_gate(**kwargs)
