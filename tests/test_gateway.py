@@ -637,6 +637,39 @@ def test_whoami_explains_level_and_limits():
     assert data["safety_tags"]["trigger_deployment"]["irreversible"] is True
     assert "get_latest_report" in data["runs_directly"]
     assert "calls per hour" in data["limits"]
+    tips = " ".join(data.get("tips") or [])
+    assert "open questions" in tips.lower()
+    assert "ready to merge" in tips.lower()
+    assert "claim_ticket" in tips
+    assert "Irreversible and financial" in tips
+
+
+def test_initialize_returns_working_agreement_for_outside_agents():
+    from bigas.gateway.working_agreement import MCP_SERVER_INSTRUCTIONS
+
+    app = _app()
+    client = app.test_client()
+    _, token = _connect("grok", "propose")
+    resp = _rpc(
+        client,
+        token,
+        "initialize",
+        {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test"}},
+    )
+    assert resp.status_code == 200
+    result = resp.get_json()["result"]
+    assert result["instructions"] == MCP_SERVER_INSTRUCTIONS
+    assert "open questions" in result["instructions"].lower()
+    assert "ready to merge" in result["instructions"].lower()
+
+    owner_resp = _rpc(
+        client,
+        OWNER_KEY,
+        "initialize",
+        {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "owner"}},
+    )
+    assert owner_resp.status_code == 200
+    assert "instructions" not in owner_resp.get_json()["result"]
 
 
 def test_look_project_cannot_ask_to_deploy():

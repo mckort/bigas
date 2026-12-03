@@ -655,16 +655,18 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
         if method == "initialize":
             mcp_analytics.record_initialize(request, agent, provided_key, params)
             protocol_version = params.get("protocolVersion") or "2025-03-26"
-            return jsonify(
-                _jsonrpc_result(
-                    request_id,
-                    {
-                        "protocolVersion": protocol_version,
-                        "capabilities": {"tools": {"listChanged": False}},
-                        "serverInfo": {"name": "bigas-mcp", "version": "1.1"},
-                    },
-                )
-            )
+            init_result = {
+                "protocolVersion": protocol_version,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "bigas-mcp", "version": "1.1"},
+            }
+            # Outside agents get a working agreement; owner credentials already
+            # follow chat/Cursor rules and do not need the board playbook here.
+            if agent is not None and agent.get("kind") != "owner":
+                from bigas.gateway.working_agreement import MCP_SERVER_INSTRUCTIONS
+
+                init_result["instructions"] = MCP_SERVER_INSTRUCTIONS
+            return jsonify(_jsonrpc_result(request_id, init_result))
 
         if method == "notifications/initialized":
             if request_id is not None:

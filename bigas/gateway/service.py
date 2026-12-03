@@ -982,10 +982,9 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
         for a in get_gateway_store().list_approvals(agent_id=agent["id"], status="pending", limit=20)
     ]
     budget_info = budget.budget_view(agent)
-    tips = [
-        f"Add an '{INTENT_ARG}' argument (one sentence) to any call to tell the owner why.",
-        "Tools that need approval return an approval_id at once; poll get_approval_status.",
-    ]
+    from bigas.gateway.working_agreement import working_agreement_tips
+
+    tips = working_agreement_tips(intent_arg=INTENT_ARG)
     if irreversible or financial:
         tips.append(
             "Irreversible and financial tools always need owner approval, even at Operate level."
