@@ -55,6 +55,7 @@ from bigas.resources.product.external_publish.channels import (
     channel_status as external_channel_status,
     publish_channel as external_publish_channel,
 )
+from bigas.resources.product.x_posts.signing import verify_draft_token
 
 
 def _project_keys_from_request(data: dict):
@@ -625,6 +626,7 @@ def generate_weekly_x_post():
 
 
 @product_bp.route("/draft_external_publish", methods=["POST"])
+@require_bigas_access_key
 def draft_external_publish():
     """
     Draft external-channel copy (Dev.to / HN / X). Does not publish.
@@ -735,6 +737,7 @@ def draft_external_publish():
 
 
 @product_bp.route("/publish_external_channel", methods=["POST"])
+@require_bigas_access_key
 def publish_external_channel_tool():
     """
     Publish to an external channel. Requires credentials.
@@ -742,8 +745,8 @@ def publish_external_channel_tool():
     Prefer Discord Approve links from draft_external_publish. Direct publish:
       { "channel": "devto", "title": "...", "body_markdown": "..." }
       { "channel": "x", "tweets": ["..."] }
-    Or approve a pending draft:
-      { "draft_id": "...", "channel": "devto" }
+    Or approve a pending draft (HMAC token from the review URL):
+      { "draft_id": "...", "channel": "devto", "token": "..." }
     """
     data = request.json or {}
     draft_id = str(data.get("draft_id") or "").strip()
@@ -753,6 +756,9 @@ def publish_external_channel_tool():
 
     try:
         if draft_id:
+            token = str(data.get("token") or request.args.get("token") or "").strip()
+            if not verify_draft_token(draft_id, token):
+                return jsonify({"error": "Invalid or missing approval token"}), 403
             result = ExternalPublishService().approve(draft_id, channel=channel)
             return jsonify(result)
         if not external_can_publish(channel):
@@ -767,6 +773,7 @@ def publish_external_channel_tool():
         payload = dict(data)
         payload.pop("draft_id", None)
         payload.pop("channel", None)
+        payload.pop("token", None)
         posted = external_publish_channel(channel, payload)
         return jsonify({"ok": True, "channel": channel, "posted": posted})
     except ExternalPublishError as e:
@@ -1637,8 +1644,9 @@ def get_manifest():
                 "name": "publish_external_channel",
                 "description": (
                     "Publish to Dev.to or X when credentials exist. Prefer Discord Approve from "
-                    "draft_external_publish. Pass draft_id+channel to approve a pending draft, or "
-                    "channel plus payload (title/body_markdown for devto, tweets for x). HN is not supported."
+                    "draft_external_publish. Pass draft_id, channel, and token (the token query "
+                    "on review_url) to approve a pending draft, or channel plus payload "
+                    "(title/body_markdown for devto, tweets for x). HN is not supported."
                 ),
                 "path": "/mcp/tools/publish_external_channel",
                 "method": "POST",
@@ -1646,6 +1654,10 @@ def get_manifest():
                     "type": "object",
                     "properties": {
                         "draft_id": {"type": "string"},
+                        "token": {
+                            "type": "string",
+                            "description": "HMAC token from the draft review_url. Required with draft_id.",
+                        },
                         "channel": {"type": "string", "description": "devto or x"},
                         "title": {"type": "string"},
                         "body_markdown": {"type": "string"},

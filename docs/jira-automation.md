@@ -110,4 +110,4 @@ Research also syncs the board label `external-publish` when mode is external (re
 | `repo_pr` (default) | Product or marketing site plan | Cursor cloud agent + PR (unchanged) |
 | `external_publish` | Content plan (channels, hook, outline) — no file list | LLM writes `## AI Deliverable (Bigas)`; **no Cursor**. Discord notify. If Dev.to / X credentials exist, Discord **Approve** links; otherwise move to Final approval for manual paste. HN is always copy/paste. |
 
-Outside agents: MCP `draft_external_publish` is Propose; `publish_external_channel` is Act (held for approval at Operate).
+Outside agents: MCP `draft_external_publish` is Propose; `publish_external_channel` is Act (held for approval at Operate). Both require the Bigas access key. Approving a pending draft also requires the HMAC `token` from that draft's review URL. Discord Approve links stay on `/api/external-publish/<draft_id>?token=...` and do not use the access key. When the last channel is published (or the draft is declined), the ticket moves to Final approval on the internal board, or on Jira Cloud when that issue is not on the board and Jira credentials are set.

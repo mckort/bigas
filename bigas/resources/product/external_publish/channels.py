@@ -119,16 +119,44 @@ def extract_channel_payloads(deliverable: str) -> Dict[str, Any]:
                 "url_hint": "",
             }
         if x_body:
-            tweets = [
-                line.strip().lstrip("-•").strip()
-                for line in x_body.splitlines()
-                if line.strip() and not line.strip().startswith("#")
-            ]
+            tweets = _tweets_from_x_body(x_body)
             if not tweets:
                 tweets = [x_body.strip()]
             payloads["x"] = {"tweets": tweets}
 
     return payloads
+
+
+_NUMBERED_TWEET_RE = re.compile(r"(?m)^\s*\d+\s*/\s*")
+
+
+def _clean_tweet_chunk(chunk: str) -> str:
+    lines = []
+    for line in (chunk or "").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        cleaned = stripped.lstrip("-•").strip()
+        if cleaned:
+            lines.append(cleaned)
+    return "\n".join(lines).strip()
+
+
+def _tweets_from_x_body(x_body: str) -> List[str]:
+    """Split a thread on blank lines or numbered prefixes (1/, 2/), not every line."""
+    text = (x_body or "").strip()
+    if not text:
+        return []
+    if _NUMBERED_TWEET_RE.search(text):
+        chunks = _NUMBERED_TWEET_RE.split(text)
+        if chunks and not _NUMBERED_TWEET_RE.match(text):
+            chunks = chunks[1:]
+        tweets = [tweet for tweet in (_clean_tweet_chunk(chunk) for chunk in chunks) if tweet]
+        if tweets:
+            return tweets
+    paragraphs = re.split(r"\n\s*\n", text)
+    tweets = [tweet for tweet in (_clean_tweet_chunk(para) for para in paragraphs) if tweet]
+    return tweets
 
 
 def publish_channel(channel: str, payload: Dict[str, Any]) -> Dict[str, Any]:

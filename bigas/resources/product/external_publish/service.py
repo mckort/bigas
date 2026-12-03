@@ -6,7 +6,7 @@ import logging
 import os
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence
 from urllib.parse import urlencode
 
 from bigas.discord_webhook import post_to_discord
@@ -195,14 +195,15 @@ class ExternalPublishService:
     def approve(self, draft_id: str, *, channel: str) -> Dict[str, Any]:
         payload = self.load_draft(draft_id)
         name = (channel or "").strip().lower()
+        raw_remaining = payload.get("remaining_channels")
+        if raw_remaining is None:
+            raw_remaining = payload.get("publishable_channels") or []
         remaining = [
             str(c).strip().lower()
-            for c in (payload.get("remaining_channels") or payload.get("publishable_channels") or [])
+            for c in raw_remaining
             if str(c).strip()
         ]
-        if name not in remaining and name not in (
-            payload.get("publishable_channels") or []
-        ):
+        if name not in remaining:
             raise ExternalPublishError(f"Channel {name} is not pending on this draft")
         if not can_publish(name):
             raise ExternalPublishError(f"Channel {name} is not configured to publish")
@@ -249,14 +250,15 @@ class ExternalPublishService:
 
     def _move_to_final_approval(self, issue_key: str, *, note: str) -> None:
         try:
-            from bigas.tickets.jira_adapter import TicketJiraAdapter
-
             cfg = JiraAutomationConfig.from_env()
-            adapter = TicketJiraAdapter()
-            adapter.transition_issue(
+            comment = (
+                f"{BIGAS_COMMENT_MARKER} {note}. Moved to {cfg.status_final_approval}."
+            )
+            client = _transition_client(issue_key)
+            client.transition_issue(
                 issue_key,
                 to_status_name=cfg.status_final_approval,
-                comment=f"{BIGAS_COMMENT_MARKER} {note}. Moved to {cfg.status_final_approval}.",
+                comment=comment,
             )
         except Exception:
             logger.warning(
@@ -302,9 +304,64 @@ class ExternalPublishService:
             lines.append("Draft saved on the ticket — no channels listed.")
         lines.append("")
         lines.append(preview)
+        message = _clamp_discord_message("\n".join(lines))
         try:
-            post_to_discord(url, "\n".join(lines))
+            post_to_discord(url, message)
             return True
         except Exception:
             logger.warning("Discord notify for external publish failed", exc_info=True)
             return False
+
+
+_DISCORD_MESSAGE_LIMIT = 1950
+
+
+def _clamp_discord_message(message: str) -> str:
+    """Discord rejects content over 2000 characters (error 50035)."""
+    text = message or ""
+    if len(text) <= _DISCORD_MESSAGE_LIMIT:
+        return text
+    return text[: _DISCORD_MESSAGE_LIMIT - 1].rstrip() + "…"
+
+
+def _jira_cloud_credentials() -> Optional[tuple[str, str, str]]:
+    """Jira Cloud base URL, email, and API token when all three are set."""
+    base_url = (os.environ.get("JIRA_BASE_URL") or "").strip().rstrip("/")
+    email = (os.environ.get("JIRA_EMAIL") or "").strip()
+    api_token = (os.environ.get("JIRA_API_TOKEN") or "").strip()
+    if not (base_url and email and api_token):
+        return None
+    return base_url, email, api_token
+
+
+def _transition_client(issue_key: str):
+    """Internal board when that ticket exists; Jira Cloud when credentials do."""
+    from bigas.tickets.jira_adapter import TicketJiraAdapter
+    from bigas.tickets.store import get_ticket_store
+
+    try:
+        if get_ticket_store().get_ticket_by_key(issue_key):
+            return TicketJiraAdapter()
+    except Exception:
+        logger.debug("Internal ticket lookup skipped for %s", issue_key, exc_info=True)
+
+    creds = _jira_cloud_credentials()
+    if creds:
+        from bigas.resources.product.create_release_notes.jira_client import (
+            JiraClient,
+            JiraConfig,
+        )
+        from bigas.tickets.config import jira_configured
+
+        if jira_configured():
+            return JiraClient(JiraConfig.from_env())
+        base_url, email, api_token = creds
+        return JiraClient(
+            JiraConfig(
+                base_url=base_url,
+                email=email,
+                api_token=api_token,
+                project_keys=(),
+            )
+        )
+    return TicketJiraAdapter()

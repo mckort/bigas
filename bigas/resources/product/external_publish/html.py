@@ -36,15 +36,39 @@ def error_page(*, title: str, message: str) -> str:
     return _page(title, f"<h1>{html.escape(title)}</h1><p>{html.escape(message)}</p>")
 
 
-def success_page(*, title: str, message: str, details: str = "") -> str:
+def success_page(
+    *,
+    title: str,
+    message: str,
+    details: str = "",
+    review_url: str = "",
+) -> str:
     extra = f'<div class="card">{html.escape(details)}</div>' if details else ""
-    return _page(title, f"<h1>{html.escape(title)}</h1><p>{html.escape(message)}</p>{extra}")
+    link = ""
+    if review_url:
+        href = html.escape(review_url, quote=True)
+        link = (
+            f'<p><a class="btn approve" href="{href}">Review remaining channels</a></p>'
+        )
+    return _page(
+        title,
+        f"<h1>{html.escape(title)}</h1><p>{html.escape(message)}</p>{extra}{link}",
+    )
+
+
+def _pending_channels(draft: Dict[str, Any]) -> List[str]:
+    """Channels still waiting for approval. Fall back when remaining is unset."""
+    if draft.get("remaining_channels") is not None:
+        raw = draft.get("remaining_channels") or []
+    else:
+        raw = draft.get("publishable_channels") or []
+    return [str(c).strip() for c in raw if str(c).strip()]
 
 
 def preview_page(draft: Dict[str, Any], *, action_base: str, token: str) -> str:
     issue = html.escape(str(draft.get("issue_key") or ""))
     summary = html.escape(str(draft.get("summary") or ""))
-    channels: List[str] = list(draft.get("publishable_channels") or [])
+    channels: List[str] = _pending_channels(draft)
     deliverable = html.escape(str(draft.get("deliverable") or "")[:8000])
     q = urlencode({"token": token})
     channel_bits = ", ".join(html.escape(c) for c in channels) or "(none publishable)"

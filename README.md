@@ -1047,6 +1047,8 @@ Requires `GOOGLE_ADS_DEVELOPER_TOKEN` plus ADC (Cloud Run SA or local ADC). Gran
 | `POST cherry_pick_hotfix` | Cherry-pick a merged staging PR to `main` and open a hotfix PR (`@bigas hotfix ISSUE-KEY`) |
 | `POST progress_updates` | Issues moved to Done in last N days → team progress update → Discord and Product Manager chat |
 | `POST generate_weekly_x_post` | Last N days of internal-board Done + git (+ Jira if configured) → one X draft per mapped account → Discord and Product Manager chat Approve/Skip per account |
+| `POST draft_external_publish` | Draft Dev.to / Hacker News / X copy for a ticket or brief. Does not publish. When channel keys exist, returns a Discord Approve link. Requires the access key |
+| `POST publish_external_channel` | Publish to Dev.to or X. Direct publish sends the channel payload. Approving a pending draft requires `draft_id`, `channel`, and the HMAC `token` from the review URL. Requires the access key. HN is paste-only |
 | `POST weekly_okr_pulse` | Monday OKR pulse from `/objectives`: mechanical KR health, then reasoned next steps per at-risk KR and optional new To Do (skips Done / already-shipped work). Opt-in LLM comment cannot replace the counts |
 | `POST review_and_comment_pr` | PR diff → AI code review comment posted to GitHub. Details: [docs/cto-pr-review.md](docs/cto-pr-review.md) |
 | `POST autofix_pr` | Launch a Cursor cloud agent to push fixes for the findings in the last Bigas review comment |

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from urllib.parse import urlencode
 
 from flask import Blueprint, Response, request
 
@@ -82,11 +83,15 @@ def approve_external_publish(draft_id: str):
     details = "\n".join(f"{k}: {v}" for k, v in posted.items())
     remaining = result.get("remaining_channels") or []
     msg = f"Published to {channel}."
+    review = ""
     if remaining:
         msg += f" Still pending: {', '.join(remaining)}."
+        review = f"/api/external-publish/{draft_id}?{urlencode({'token': token})}"
     else:
         msg += " Ticket moved to Final approval."
-    return _html(success_page(title="Published", message=msg, details=details))
+    return _html(
+        success_page(title="Published", message=msg, details=details, review_url=review)
+    )
 
 
 @external_publish_bp.route("/<draft_id>/decline", methods=["POST"])
