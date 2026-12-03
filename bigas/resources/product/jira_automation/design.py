@@ -14,6 +14,7 @@ from bigas.resources.product.create_release_notes.jira_client import (
 from bigas.resources.product.jira_automation.comments import format_human_comments
 from bigas.tickets.attachments import attachments_text_for_issue
 from bigas.resources.product.jira_automation.config import BIGAS_COMMENT_MARKER
+from bigas.resources.product.jira_automation.delivery import parse_delivery_mode
 from bigas.resources.product.jira_automation.description import (
     RESEARCH_HEADING,
     extract_brief,
@@ -98,14 +99,25 @@ class DesignPlanHandler:
         hints = [summary]
         labels = fields.get("labels") or []
         workstream = resolve_workstream(labels)
-        system_prompt, build_user_prompt = design_prompts_for(workstream)
+        delivery = parse_delivery_mode(
+            description_plain,
+            labels,
+            research_text=research,
+        )
+        delivery_mode = str(delivery.get("mode") or "repo_pr")
+        system_prompt, build_user_prompt = design_prompts_for(
+            workstream,
+            delivery_mode=delivery_mode,
+        )
         from bigas.okr.kr_context import okr_context_for_issue_key
 
         okr_context = okr_context_for_issue_key(issue_key)
         hints.extend(str(l) for l in labels[:5])
         if research:
             hints.append(research[:80])
-        repo_context = self._github.fetch_context(repo, query_hints=hints)
+        repo_context = "(skipped for external_publish)"
+        if not delivery.get("external"):
+            repo_context = self._github.fetch_context(repo, query_hints=hints)
 
         user_prompt = build_user_prompt(
             issue_key=issue_key,
@@ -152,7 +164,7 @@ class DesignPlanHandler:
                 to_status_name=approval_status,
                 comment=(
                     f"{BIGAS_COMMENT_MARKER} Design/plan complete "
-                    f"(workstream={workstream}). "
+                    f"(workstream={workstream}; delivery_mode={delivery_mode}). "
                     f"Moved to {approval_status} for human review. "
                     f"(model={self._model})"
                 ),
@@ -168,6 +180,8 @@ class DesignPlanHandler:
             "model": self._model,
             "repo": repo,
             "workstream": workstream,
+            "delivery_mode": delivery_mode,
+            "channels": delivery.get("channels") or [],
             "linked_issues": linked_keys,
             "moved_to": approval_status,
             "plan_chars": len(plan_body),

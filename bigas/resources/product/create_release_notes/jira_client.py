@@ -810,6 +810,16 @@ class JiraClient:
         }
         self._request_with_retry_429("PUT", url, json=payload, expect_json=False)
 
+    def update_labels(self, issue_key: str, labels: List[str]) -> None:
+        """Replace issue labels (Jira overwrites the full labels array)."""
+        key = (issue_key or "").strip()
+        if not key:
+            raise JiraError("issue_key is required")
+        url = f"{self._config.base_url}/rest/api/3/issue/{key}"
+        cleaned = [str(item).strip() for item in (labels or []) if str(item).strip()]
+        payload = {"fields": {"labels": cleaned}}
+        self._request_with_retry_429("PUT", url, json=payload, expect_json=False)
+
     def list_transitions(self, issue_key: str) -> List[Dict[str, Any]]:
         key = (issue_key or "").strip()
         if not key:

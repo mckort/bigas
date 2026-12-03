@@ -76,6 +76,7 @@ TOOL_TIERS: Dict[str, str] = {
     "fix_failed_deployment": PROPOSE,
     "heartbeat_ticket": PROPOSE,
     "generate_weekly_x_post": PROPOSE,  # drafts; publishing needs the owner's signed link
+    "draft_external_publish": PROPOSE,  # drafts; Discord Approve / Act tool publishes
     "notify_pr_merged": PROPOSE,
     "preview_marketing_email": PROPOSE,
     "progress_updates": PROPOSE,
@@ -93,6 +94,7 @@ TOOL_TIERS: Dict[str, str] = {
     "cherry_pick_hotfix": ACT,
     "create_release_notes": ACT,  # can create a GitHub release and mark a version released
     "list_board_recipients": ACT,  # personal data (email addresses)
+    "publish_external_channel": ACT,  # posts to Dev.to / X when keys exist
     "trigger_deployment": ACT,
     # Never: maintenance, OAuth plumbing, webhooks.
     "cleanup_old_activity": NEVER,
@@ -113,6 +115,7 @@ IRREVERSIBLE_TOOLS: FrozenSet[str] = frozenset(
         "cherry_pick_hotfix",
         "create_release_notes",
         "fix_failed_deployment",
+        "publish_external_channel",
         "trigger_deployment",
     }
 )

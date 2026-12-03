@@ -352,6 +352,17 @@ class TicketJiraAdapter:
             description=description_markdown or "",
         )
 
+    def update_labels(self, issue_key: str, labels: List[str]) -> None:
+        ticket = self._ticket(issue_key)
+        if not ticket:
+            raise RuntimeError(f"Ticket {issue_key} not found")
+        from bigas.tickets.labels import normalize_labels
+
+        self._store.update_ticket(
+            ticket["ticket_id"],
+            labels=normalize_labels(labels),
+        )
+
     def transition_issue(
         self,
         issue_key: str,

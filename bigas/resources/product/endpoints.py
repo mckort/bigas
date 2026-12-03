@@ -46,6 +46,16 @@ from bigas.resources.product.x_posts.service import (
     XPostsService,
     format_discord_message,
 )
+from bigas.resources.product.external_publish.service import (
+    ExternalPublishError,
+    ExternalPublishService,
+)
+from bigas.resources.product.external_publish.channels import (
+    can_publish as external_can_publish,
+    channel_status as external_channel_status,
+    publish_channel as external_publish_channel,
+)
+from bigas.resources.product.x_posts.signing import verify_draft_token
 
 
 def _project_keys_from_request(data: dict):
@@ -612,6 +622,164 @@ def generate_weekly_x_post():
         return jsonify({"error": sanitize_error_message(msg)}), status
     except Exception as e:
         logger.error("Error in generate_weekly_x_post", exc_info=True)
+        return jsonify({"error": sanitize_error_message(str(e))}), 500
+
+
+@product_bp.route("/draft_external_publish", methods=["POST"])
+@require_bigas_access_key
+def draft_external_publish():
+    """
+    Draft external-channel copy (Dev.to / HN / X). Does not publish.
+
+    Request JSON:
+      {
+        "issue_key": "BIG-46",          # optional — loads brief/research/plan
+        "summary": "...",
+        "brief": "...",
+        "research": "...",
+        "plan": "...",
+        "channels": ["devto", "hn"],
+        "create_approval": true,        # Discord Approve link when keys exist
+        "post_to_discord": true
+      }
+    """
+    data = request.json or {}
+    issue_key = str(data.get("issue_key") or "").strip()
+    summary = str(data.get("summary") or "").strip()
+    brief = str(data.get("brief") or "").strip()
+    research = str(data.get("research") or "").strip()
+    plan = str(data.get("plan") or "").strip()
+    channels = data.get("channels")
+    if channels is not None and not isinstance(channels, list):
+        return jsonify({"error": "channels must be a list of strings"}), 400
+    create_approval = bool(data.get("create_approval", True))
+    post_to_discord = bool(data.get("post_to_discord", True))
+
+    if issue_key and not (summary and brief):
+        try:
+            from bigas.tickets.jira_adapter import TicketJiraAdapter
+            from bigas.resources.product.create_release_notes.jira_client import (
+                adf_to_plain_text,
+            )
+            from bigas.resources.product.jira_automation.description import (
+                PLAN_HEADING,
+                RESEARCH_HEADING,
+                extract_brief,
+                extract_section,
+            )
+
+            adapter = TicketJiraAdapter()
+            issue = adapter.get_issue(
+                issue_key, fields=["summary", "description", "labels"]
+            )
+            fields = issue.get("fields") or {}
+            summary = summary or (fields.get("summary") or "").strip()
+            description_plain = adf_to_plain_text(fields.get("description"))
+            brief = brief or extract_brief(description_plain) or description_plain
+            research = research or extract_section(description_plain, RESEARCH_HEADING)
+            plan = plan or extract_section(description_plain, PLAN_HEADING)
+        except Exception as e:
+            return jsonify({"error": sanitize_error_message(str(e))}), 400
+
+    if not (summary or brief or research or plan):
+        return jsonify(
+            {"error": "Provide issue_key or summary/brief/research/plan text"}
+        ), 400
+
+    try:
+        service = ExternalPublishService()
+        deliverable = service.draft_deliverable(
+            issue_key=issue_key or "ADHOC",
+            summary=summary or "External publish draft",
+            brief=brief,
+            research=research,
+            plan=plan,
+            comments_text="(none)",
+            channels=channels,
+        )
+        result: dict = {
+            "ok": True,
+            "issue_key": issue_key or None,
+            "deliverable": deliverable,
+            "channel_status": external_channel_status(channels),
+        }
+        if create_approval:
+            pending = service.create_pending_publish(
+                issue_key=issue_key or "ADHOC",
+                summary=summary or "External publish draft",
+                deliverable=deliverable,
+                channels=channels,
+                public_url=request.host_url,
+            )
+            result["pending"] = {
+                k: pending.get(k)
+                for k in (
+                    "draft_id",
+                    "review_url",
+                    "publishable_channels",
+                    "manual_channels",
+                    "warning",
+                )
+            }
+            if post_to_discord:
+                result["posted_to_discord"] = service.notify_discord(
+                    issue_key=issue_key or "ADHOC",
+                    summary=summary or "External publish draft",
+                    deliverable_preview=deliverable,
+                    pending=pending,
+                )
+        return jsonify(result)
+    except ExternalPublishError as e:
+        return jsonify({"error": sanitize_error_message(str(e))}), 400
+    except Exception as e:
+        logger.error("Error in draft_external_publish", exc_info=True)
+        return jsonify({"error": sanitize_error_message(str(e))}), 500
+
+
+@product_bp.route("/publish_external_channel", methods=["POST"])
+@require_bigas_access_key
+def publish_external_channel_tool():
+    """
+    Publish to an external channel. Requires credentials.
+
+    Prefer Discord Approve links from draft_external_publish. Direct publish:
+      { "channel": "devto", "title": "...", "body_markdown": "..." }
+      { "channel": "x", "tweets": ["..."] }
+    Or approve a pending draft (HMAC token from the review URL):
+      { "draft_id": "...", "channel": "devto", "token": "..." }
+    """
+    data = request.json or {}
+    draft_id = str(data.get("draft_id") or "").strip()
+    channel = str(data.get("channel") or "").strip().lower()
+    if not channel:
+        return jsonify({"error": "channel is required"}), 400
+
+    try:
+        if draft_id:
+            token = str(data.get("token") or request.args.get("token") or "").strip()
+            if not verify_draft_token(draft_id, token):
+                return jsonify({"error": "Invalid or missing approval token"}), 403
+            result = ExternalPublishService().approve(draft_id, channel=channel)
+            return jsonify(result)
+        if not external_can_publish(channel):
+            return jsonify(
+                {
+                    "error": (
+                        f"Channel {channel} is not configured to publish "
+                        "(missing keys), or is paste-only (hn)."
+                    )
+                }
+            ), 400
+        payload = dict(data)
+        payload.pop("draft_id", None)
+        payload.pop("channel", None)
+        payload.pop("token", None)
+        posted = external_publish_channel(channel, payload)
+        return jsonify({"ok": True, "channel": channel, "posted": posted})
+    except ExternalPublishError as e:
+        return jsonify({"error": sanitize_error_message(str(e))}), 400
+    except Exception as e:
+        logger.error("Error in publish_external_channel", exc_info=True)
         return jsonify({"error": sanitize_error_message(str(e))}), 500
 
 
@@ -1444,6 +1612,60 @@ def get_manifest():
                         }
                     }
                 }
+            },
+            {
+                "name": "draft_external_publish",
+                "description": (
+                    "Draft external publish copy (Dev.to, Hacker News, X) for a board ticket or freeform brief. "
+                    "Does not publish. When channel credentials exist, may create a Discord Approve link. "
+                    "HN is always copy/paste."
+                ),
+                "path": "/mcp/tools/draft_external_publish",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "issue_key": {"type": "string"},
+                        "summary": {"type": "string"},
+                        "brief": {"type": "string"},
+                        "research": {"type": "string"},
+                        "plan": {"type": "string"},
+                        "channels": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "devto, hn, x, linkedin, email",
+                        },
+                        "create_approval": {"type": "boolean", "default": True},
+                        "post_to_discord": {"type": "boolean", "default": True},
+                    },
+                },
+            },
+            {
+                "name": "publish_external_channel",
+                "description": (
+                    "Publish to Dev.to or X when credentials exist. Prefer Discord Approve from "
+                    "draft_external_publish. Pass draft_id, channel, and token (the token query "
+                    "on review_url) to approve a pending draft, or channel plus payload "
+                    "(title/body_markdown for devto, tweets for x). HN is not supported."
+                ),
+                "path": "/mcp/tools/publish_external_channel",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "draft_id": {"type": "string"},
+                        "token": {
+                            "type": "string",
+                            "description": "HMAC token from the draft review_url. Required with draft_id.",
+                        },
+                        "channel": {"type": "string", "description": "devto or x"},
+                        "title": {"type": "string"},
+                        "body_markdown": {"type": "string"},
+                        "tweets": {"type": "array", "items": {"type": "string"}},
+                        "account": {"type": "string"},
+                    },
+                    "required": ["channel"],
+                },
             },
             {
                 "name": "create_ticket",

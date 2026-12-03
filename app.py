@@ -148,6 +148,7 @@ def create_app():
         from bigas.resources.marketing.endpoints import marketing_bp, get_manifest as get_marketing_manifest
         from bigas.resources.product.endpoints import product_bp, get_manifest as get_product_manifest
         from bigas.resources.product.x_posts.endpoints import x_posts_bp
+        from bigas.resources.product.external_publish.endpoints import external_publish_bp
         from bigas.resources.cto.endpoints import cto_bp, get_manifest as get_cto_manifest
         from bigas.resources.cto.qa_agent.endpoints import qa_proposals_bp
         from bigas.resources.devops.endpoints import devops_bp, get_manifest as get_devops_manifest
@@ -155,6 +156,7 @@ def create_app():
         app.register_blueprint(marketing_bp)
         app.register_blueprint(product_bp)
         app.register_blueprint(x_posts_bp)
+        app.register_blueprint(external_publish_bp)
         app.register_blueprint(qa_proposals_bp)
         app.register_blueprint(cto_bp)
         app.register_blueprint(devops_bp)
@@ -252,6 +254,7 @@ def create_app():
             or path == "/api/cockpit"
             or path.startswith("/api/cockpit/")
             or path.startswith("/api/x-posts")
+            or path.startswith("/api/external-publish")
             or path.startswith("/api/qa-proposals")
             or path.startswith("/eval/reports/")
             or path.startswith("/api/chat/")
