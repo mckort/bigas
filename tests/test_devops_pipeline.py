@@ -22,6 +22,7 @@ os.environ.setdefault(
 
 from bigas.chat.db import get_chat_store
 from bigas.resources.devops.pipeline import (
+    _format_finding_details,
     _format_risk_for_chat,
     clear_stale_pending_deploy,
     expire_stale_deploy_poll,
@@ -165,10 +166,39 @@ def test_risk_confirm_clause_prefers_ai_rationale():
             "page, not a secrets change — still confirm before shipping."
         ),
     }
-    assert risk_confirm_clause(risk) == f". {risk['risk_rationale']}"
+    assert risk_confirm_clause(risk) == f". {risk['risk_rationale'].rstrip('.')}"
+    assert risk_confirm_clause({"risk_rationale": "UI path heuristic."}) == (
+        ". UI path heuristic"
+    )
+    sentence = (
+        "Risk level is **medium**"
+        f"{risk_confirm_clause({'risk_rationale': 'UI path heuristic.'})}. "
+        "Reply **yes** to deploy anyway."
+    )
+    assert sentence == (
+        "Risk level is **medium**. UI path heuristic. Reply **yes** to deploy anyway."
+    )
     assert "touches paths matching" in risk_confirm_clause(
         {"findings": {"other_risky": ["prod.env"]}}
     )
+
+
+def test_format_finding_details_notes_omitted_files():
+    details = [
+        {
+            "path": f"db/migrations/{i:02d}.sql",
+            "reason": "path matches 'migrations/'",
+            "change": "added",
+        }
+        for i in range(21)
+    ]
+    lines = _format_finding_details({"finding_details": details})
+    assert lines[-1] == "- … and 1 more"
+    assert "`db/migrations/19.sql`" in lines[-2]
+    assert all("`db/migrations/20.sql`" not in line for line in lines[:-1])
+    exact = _format_finding_details({"finding_details": details[:20]})
+    assert exact[-1] != "- … and 0 more"
+    assert all(not line.startswith("- …") for line in exact)
 
 
 def test_format_risk_for_chat_includes_rationale_and_match_reasons():

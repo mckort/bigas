@@ -415,8 +415,12 @@ def plain_risk_clause(risk: Dict[str, Any]) -> str:
 
 
 def risk_confirm_clause(risk: Dict[str, Any]) -> str:
-    """Suffix after 'risk level is **X**' — prefer AI rationale, else mechanical."""
-    rationale = (risk.get("risk_rationale") or "").strip()
+    """Suffix after 'risk level is **X**' — prefer AI rationale, else mechanical.
+
+    Callers add the closing period. Drop trailing periods on the rationale so
+    that period is not doubled.
+    """
+    rationale = (risk.get("risk_rationale") or "").strip().rstrip(".")
     if rationale:
         return f". {rationale}"
     return plain_risk_clause(risk)
@@ -438,6 +442,8 @@ def _format_finding_details(risk: Dict[str, Any]) -> List[str]:
         suffix_bits = [bit for bit in (change, reason) if bit]
         suffix = f" ({'; '.join(suffix_bits)})" if suffix_bits else ""
         lines.append(f"- `{path}`{suffix}")
+    if len(details) > 20:
+        lines.append(f"- … and {len(details) - 20} more")
     return lines
 
 
