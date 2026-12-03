@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Any, Dict, List, Optional
 
 from bigas.llm.client import LLMClient
@@ -82,13 +83,15 @@ class LoggingLLMClient(LLMClient):
         temperature: Optional[float] = None,
         **kwargs: Any,
     ) -> LLMCompletion:
+        started = time.perf_counter()
         result = self._inner.complete_detailed(
             messages,
             max_tokens=max_tokens,
             temperature=temperature,
             **kwargs,
         )
-        self._log_usage(getattr(result, "usage", None))
+        duration_ms = max(0, int(round((time.perf_counter() - started) * 1000)))
+        self._log_usage(getattr(result, "usage", None), duration_ms=duration_ms)
         return result
 
     def complete_multimodal(
@@ -103,13 +106,15 @@ class LoggingLLMClient(LLMClient):
         multimodal = getattr(self._inner, "complete_multimodal", None)
         if not callable(multimodal):
             raise AttributeError("complete_multimodal")
+        started = time.perf_counter()
         result = multimodal(
             parts,
             max_tokens=max_tokens,
             temperature=temperature,
             **kwargs,
         )
-        self._log_usage(getattr(result, "usage", None))
+        duration_ms = max(0, int(round((time.perf_counter() - started) * 1000)))
+        self._log_usage(getattr(result, "usage", None), duration_ms=duration_ms)
         return result
 
     def record_openai_response(self, response: Any) -> None:
@@ -129,7 +134,12 @@ class LoggingLLMClient(LLMClient):
             )
         self._log_usage(usage)
 
-    def _log_usage(self, usage: Optional[TokenUsage]) -> None:
+    def _log_usage(
+        self,
+        usage: Optional[TokenUsage],
+        *,
+        duration_ms: Optional[int] = None,
+    ) -> None:
         if usage is None or not usage.has_counts:
             return
         try:
@@ -140,6 +150,8 @@ class LoggingLLMClient(LLMClient):
             agent_id = request_cost.current_gateway_agent_id()
             if agent_id:
                 extra["gateway_agent_id"] = agent_id
+            if duration_ms is not None and duration_ms > 0:
+                extra["duration_ms"] = int(duration_ms)
             payload = usage_log_payload(
                 feature=self._feature,
                 model=self._model,

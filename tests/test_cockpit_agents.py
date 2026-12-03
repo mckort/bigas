@@ -26,6 +26,12 @@ def test_build_agent_status_joins_cost_and_implement_cycle():
             "cto_autofix": 4,
             "cto_pr_review": 5,
         },
+        feature_avg_hours={
+            "jira_research": 0.05,
+            "jira_design": 0.08,
+            "cto_autofix": 0.4,
+            "cto_pr_review": 0.02,
+        },
         avg_hours_to_pr=4.5,
         avg_hours_to_merge=18.0,
         cycle_sample_count=6,
@@ -35,8 +41,13 @@ def test_build_agent_status_joins_cost_and_implement_cycle():
     assert list(by_id) == ["research", "design", "implement", "autofix", "pr_review"]
     assert by_id["research"]["cost_usd"] == 1.5
     assert by_id["research"]["cost_per_call"] == 0.5
+    assert by_id["research"]["avg_hours"] == 0.05
     assert by_id["research"]["avg_hours_to_merge"] is None
+    assert by_id["design"]["avg_hours"] == 0.08
+    assert by_id["autofix"]["avg_hours"] == 0.4
+    assert by_id["pr_review"]["avg_hours"] == 0.02
     assert by_id["implement"]["cost_usd"] == 12.0
+    assert by_id["implement"]["avg_hours"] is None
     assert by_id["implement"]["avg_hours_to_pr"] == 4.5
     assert by_id["implement"]["avg_hours_to_merge"] == 18.0
     assert by_id["implement"]["cycle_sample_count"] == 6

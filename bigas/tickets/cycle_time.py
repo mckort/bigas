@@ -7,6 +7,10 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 IN_PROGRESS_STATUSES = frozenset({"In Progress", "In Progress (AI)"})
 FINAL_APPROVAL_STATUS = "Final approval (manual)"
+RESEARCH_AI_STATUS = "Research and describe (AI)"
+DESIGN_AI_STATUS = "Design and plan (AI)"
+DESCRIPTION_APPROVAL_STATUS = "Description approval (manual)"
+DESIGN_APPROVAL_STATUS = "Design approval (manual)"
 
 
 def is_in_progress_status(status: Optional[str]) -> bool:
@@ -71,27 +75,57 @@ def _median(values: Sequence[float]) -> Optional[float]:
     return round_hours(float(median(values)))
 
 
+def _stage_hours(
+    ticket: Dict[str, Any],
+    *,
+    started_key: str,
+    finished_key: str,
+) -> Optional[float]:
+    return round_hours(
+        hours_between(parse_iso(ticket.get(started_key)), parse_iso(ticket.get(finished_key)))
+    )
+
+
 def aggregate_cycle_stats(
     tickets: Iterable[Dict[str, Any]],
     *,
     since: datetime,
 ) -> Dict[str, Any]:
-    """Averages for cards whose PR merge stamp falls in [since, …]."""
+    """Averages for cards whose PR merge / stage finish stamps fall in [since, …]."""
     if since.tzinfo is None:
         since = since.replace(tzinfo=timezone.utc)
     to_pr: List[float] = []
     to_merge: List[float] = []
+    research: List[float] = []
+    design: List[float] = []
     for ticket in tickets:
         if (ticket.get("issue_type") or "") in ("Epic", "Objective"):
             continue
         merged = parse_iso(ticket.get("pr_merged_at"))
-        if merged is None or merged < since:
-            continue
-        metrics = ticket_cycle_metrics(ticket)
-        if metrics["hours_to_merge"] is not None:
-            to_merge.append(float(metrics["hours_to_merge"]))
-        if metrics["hours_to_pr"] is not None:
-            to_pr.append(float(metrics["hours_to_pr"]))
+        if merged is not None and merged >= since:
+            metrics = ticket_cycle_metrics(ticket)
+            if metrics["hours_to_merge"] is not None:
+                to_merge.append(float(metrics["hours_to_merge"]))
+            if metrics["hours_to_pr"] is not None:
+                to_pr.append(float(metrics["hours_to_pr"]))
+        research_done = parse_iso(ticket.get("research_finished_at"))
+        if research_done is not None and research_done >= since:
+            hours = _stage_hours(
+                ticket,
+                started_key="research_started_at",
+                finished_key="research_finished_at",
+            )
+            if hours is not None and hours >= 0:
+                research.append(float(hours))
+        design_done = parse_iso(ticket.get("design_finished_at"))
+        if design_done is not None and design_done >= since:
+            hours = _stage_hours(
+                ticket,
+                started_key="design_started_at",
+                finished_key="design_finished_at",
+            )
+            if hours is not None and hours >= 0:
+                design.append(float(hours))
     return {
         "avg_hours_to_pr": _stat(to_pr),
         "median_hours_to_pr": _median(to_pr),
@@ -99,4 +133,8 @@ def aggregate_cycle_stats(
         "median_hours_to_merge": _median(to_merge),
         "cycle_sample_count": len(to_merge),
         "cycle_pr_sample_count": len(to_pr),
+        "avg_research_hours": _stat(research),
+        "research_sample_count": len(research),
+        "avg_design_hours": _stat(design),
+        "design_sample_count": len(design),
     }

@@ -144,6 +144,103 @@ def test_personal_in_progress_also_stamps():
     assert updated["in_progress_at"]
 
 
+def test_research_and_design_stage_stamps():
+    svc = TicketService()
+    ticket = svc.create_ticket_for_project(
+        "BIG",
+        title="Stage timers",
+        description="",
+        status="To Do",
+    )
+    researching = svc.update_ticket(
+        ticket["ticket_id"],
+        user_id="dev-user",
+        status="Research and describe (AI)",
+    )
+    assert researching["research_started_at"]
+    first = researching["research_started_at"]
+
+    parked = svc.update_ticket(ticket["ticket_id"], user_id="dev-user", status="To Do")
+    assert parked["research_started_at"] == first
+
+    again = svc.update_ticket(
+        ticket["ticket_id"],
+        user_id="dev-user",
+        status="Research and describe (AI)",
+    )
+    assert again["research_started_at"] == first
+
+    described = svc.update_ticket(
+        ticket["ticket_id"],
+        user_id="dev-user",
+        status="Description approval (manual)",
+    )
+    assert described["research_finished_at"]
+
+    designing = svc.update_ticket(
+        ticket["ticket_id"],
+        user_id="dev-user",
+        status="Design and plan (AI)",
+    )
+    assert designing["design_started_at"]
+    designed = svc.update_ticket(
+        ticket["ticket_id"],
+        user_id="dev-user",
+        status="Design approval (manual)",
+    )
+    assert designed["design_finished_at"]
+
+
+def test_aggregate_research_and_design_hours():
+    now = datetime(2026, 11, 11, 12, tzinfo=timezone.utc)
+    stats = aggregate_cycle_stats(
+        [
+            {
+                "issue_type": "Task",
+                "research_started_at": (now - timedelta(hours=3)).isoformat(),
+                "research_finished_at": (now - timedelta(hours=1)).isoformat(),
+                "design_started_at": (now - timedelta(hours=2)).isoformat(),
+                "design_finished_at": (now - timedelta(minutes=30)).isoformat(),
+            },
+            {
+                "issue_type": "Task",
+                "research_started_at": (now - timedelta(hours=5)).isoformat(),
+                "research_finished_at": (now - timedelta(hours=4)).isoformat(),
+            },
+        ],
+        since=now - timedelta(days=7),
+    )
+    assert stats["research_sample_count"] == 2
+    assert stats["avg_research_hours"] == 1.5  # (2 + 1) / 2
+    assert stats["design_sample_count"] == 1
+    assert stats["avg_design_hours"] == 1.5
+
+
+def test_aggregate_ignores_negative_stage_durations():
+    now = datetime(2026, 11, 11, 12, tzinfo=timezone.utc)
+    stats = aggregate_cycle_stats(
+        [
+            {
+                "issue_type": "Task",
+                "research_started_at": now.isoformat(),
+                "research_finished_at": (now - timedelta(hours=2)).isoformat(),
+                "design_started_at": now.isoformat(),
+                "design_finished_at": (now - timedelta(hours=1)).isoformat(),
+            },
+            {
+                "issue_type": "Task",
+                "research_started_at": (now - timedelta(hours=3)).isoformat(),
+                "research_finished_at": (now - timedelta(hours=1)).isoformat(),
+            },
+        ],
+        since=now - timedelta(days=7),
+    )
+    assert stats["research_sample_count"] == 1
+    assert stats["avg_research_hours"] == 2.0
+    assert stats["design_sample_count"] == 0
+    assert stats["avg_design_hours"] is None
+
+
 def test_week_stats_include_cycle_averages():
     now = datetime(2026, 11, 11, 12, tzinfo=timezone.utc)
     ip = (now - timedelta(hours=20)).isoformat()

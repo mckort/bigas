@@ -1166,7 +1166,8 @@ function AgentStatusBreakdown({ week, money, gatewayAgents }) {
   return (
     <div>
       <p className="text-[11px] text-muted mb-2">
-        7-day averages by type. Implement time from cycle stamps; cost is list price.
+        7-day averages by type. Implement from cycle stamps; other times from run duration; cost is list
+        price.
       </p>
       {money?.ai?.error && <p className="text-xs text-red-600 mb-2">{money.ai.error}</p>}
       <div className="overflow-x-auto">
@@ -1183,14 +1184,17 @@ function AgentStatusBreakdown({ week, money, gatewayAgents }) {
           <tbody>
             {rows.map((row) => {
               const time = agentTimeLabel(row)
+              const weekPending = week?.shipped == null
+              const timeLoading =
+                row.id === 'implement'
+                  ? week?.cycle_sample_count == null && weekPending
+                  : row.id === 'research' || row.id === 'design'
+                    ? row.avg_hours == null && (money == null || weekPending)
+                    : money == null
               return (
                 <tr key={row.id} className="border-t border-border">
                   <td className="py-1 pr-2 font-medium">{row.label}</td>
-                  <td className="py-1 pr-2 text-muted">
-                    {row.id === 'implement'
-                      ? time || (week?.cycle_sample_count == null && week?.shipped == null ? '…' : '—')
-                      : '—'}
-                  </td>
+                  <td className="py-1 pr-2 text-muted">{time || (timeLoading ? '…' : '—')}</td>
                   <td className="py-1 pr-2 tabular-nums">
                     {row.cost_usd == null ? '—' : formatMoney(row.cost_usd, 'USD')}
                   </td>

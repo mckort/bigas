@@ -11,7 +11,14 @@ from bigas.okr.model import normalize_key_results, promote_objective_type
 from bigas.portfolio import ISSUE_KEY_RE as _ISSUE_KEY_RE
 from bigas.portfolio import issue_number_from_key, project_key_from_issue_key
 from bigas.tickets.constants import ISSUE_TYPES, columns_for_board, is_valid_status, normalize_issue_type
-from bigas.tickets.cycle_time import is_final_approval_status, is_in_progress_status
+from bigas.tickets.cycle_time import (
+    DESIGN_AI_STATUS,
+    DESIGN_APPROVAL_STATUS,
+    DESCRIPTION_APPROVAL_STATUS,
+    RESEARCH_AI_STATUS,
+    is_final_approval_status,
+    is_in_progress_status,
+)
 from bigas import firestore_cache as fc
 from bigas.tickets.actors import (
     normalize_actor,
@@ -166,6 +173,10 @@ def _compose_ticket(
         "in_progress_at": now if is_in_progress_status(status) else "",
         "pr_created_at": "",
         "pr_merged_at": "",
+        "research_started_at": now if status == RESEARCH_AI_STATUS else "",
+        "research_finished_at": "",
+        "design_started_at": now if status == DESIGN_AI_STATUS else "",
+        "design_finished_at": "",
     }
 
 
@@ -277,6 +288,10 @@ def _apply_ticket_field_updates(
         "in_progress_at",
         "pr_created_at",
         "pr_merged_at",
+        "research_started_at",
+        "research_finished_at",
+        "design_started_at",
+        "design_finished_at",
     }
     for key, value in fields.items():
         if key not in allowed:
@@ -316,6 +331,35 @@ def _apply_ticket_field_updates(
                 and "pr_merged_at" not in fields
             ):
                 updates["pr_merged_at"] = _utcnow_iso()
+            # Research / Design stage wall clocks (first enter / first leave).
+            if (
+                st == RESEARCH_AI_STATUS
+                and old_status != RESEARCH_AI_STATUS
+                and not str(ticket.get("research_started_at") or "").strip()
+                and "research_started_at" not in fields
+            ):
+                updates["research_started_at"] = _utcnow_iso()
+            if (
+                st == DESCRIPTION_APPROVAL_STATUS
+                and old_status == RESEARCH_AI_STATUS
+                and not str(ticket.get("research_finished_at") or "").strip()
+                and "research_finished_at" not in fields
+            ):
+                updates["research_finished_at"] = _utcnow_iso()
+            if (
+                st == DESIGN_AI_STATUS
+                and old_status != DESIGN_AI_STATUS
+                and not str(ticket.get("design_started_at") or "").strip()
+                and "design_started_at" not in fields
+            ):
+                updates["design_started_at"] = _utcnow_iso()
+            if (
+                st == DESIGN_APPROVAL_STATUS
+                and old_status == DESIGN_AI_STATUS
+                and not str(ticket.get("design_finished_at") or "").strip()
+                and "design_finished_at" not in fields
+            ):
+                updates["design_finished_at"] = _utcnow_iso()
             # Up next queue ends once the card reaches Final approval or Done.
             if (is_final_approval_status(st) or st == "Done") and ticket.get("up_next"):
                 updates["up_next"] = False
@@ -412,7 +456,15 @@ def _apply_ticket_field_updates(
         elif key == "done_at":
             stamp = str(value or "").strip()
             updates["done_at"] = stamp
-        elif key in {"in_progress_at", "pr_created_at", "pr_merged_at"}:
+        elif key in {
+            "in_progress_at",
+            "pr_created_at",
+            "pr_merged_at",
+            "research_started_at",
+            "research_finished_at",
+            "design_started_at",
+            "design_finished_at",
+        }:
             # Explicit writes win (tests / rare backfills). Empty clears.
             updates[key] = str(value or "").strip()
         elif key == "issue_type":

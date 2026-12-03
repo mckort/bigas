@@ -364,6 +364,7 @@ def _ai_spend() -> Dict[str, Any]:
         agents = build_agent_status(
             feature_costs=_feature_cost_map(report, breakdown, prefer_totals=True),
             feature_calls=_call_counts(totals.get("activity_by_feature")),
+            feature_avg_hours=totals.get("avg_duration_hours_by_feature"),
         )
         return {
             "configured": True,
