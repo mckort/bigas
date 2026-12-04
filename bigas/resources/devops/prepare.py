@@ -1583,6 +1583,9 @@ def _launch_autofix_and_poll(
         return {"status": "failed", "summary": launched.get("reason") or "autofix skipped"}
 
     agent_url = (launched.get("agent_url") or "").strip()
+    agent_id = (launched.get("agent_id") or "").strip()
+    if not agent_url and agent_id:
+        agent_url = f"https://cursor.com/agents/{agent_id}"
     _post(
         thread_id,
         "⏳ Autofix agent running"
@@ -1599,7 +1602,8 @@ def _launch_autofix_and_poll(
             "project_key": project_key,
             "version": version,
             "cut_keys": list(cut_keys or []),
-            "agent_id": launched.get("agent_id") or "",
+            "agent_id": agent_id,
+            "agent_url": agent_url,
             "run_id": launched.get("run_id") or "",
             "started_at": datetime.now(timezone.utc).isoformat(),
         })

@@ -1234,6 +1234,11 @@ def test_release_review_launches_autofix_for_leftover_nits(monkeypatch):
     blob = "\n".join(m["content"] for m in chat.list_messages(thread["thread_id"]))
     assert "leftover minor findings" in blob.lower()
     assert "autofix agent running" in blob.lower()
+    poll = chat.get_thread(thread["thread_id"]).get("pending_prepare_poll") or {}
+    assert poll.get("phase") == "autofix"
+    assert poll.get("pr_url") == "https://github.com/mckort/vcfieldassistant/pull/210"
+    assert poll.get("agent_url") == "https://cursor.com/agents/bc-1"
+    assert poll.get("agent_id") == "bc-1"
 
 
 def test_release_review_merges_leftover_nits_after_two_minor_autofix_rounds(monkeypatch):

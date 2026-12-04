@@ -16,10 +16,12 @@ AI working
     Tickets in an AI column and devops threads with a running pipeline poll.
 Ship
     One row per deploy target with its default unreleased version, how
-    many tickets are in that cut, and Next deploy: tickets whose keys
-    appear in commits that are merged but not yet in production (git
-    freshness). Final approval cards that are already deployed stay under
-    Sign-off only.
+    many tickets are in that cut, the GitHub repo link, and — when a
+    prepare/deploy is running — the live stage plus PR / fix-agent /
+    Actions links. Next deploy lists tickets whose keys appear in
+    commits that are merged but not yet in production (git freshness).
+    Final approval cards that are already deployed stay under Sign-off
+    only.
 """
 from __future__ import annotations
 
@@ -84,6 +86,7 @@ _GPW_PHASE_LABELS = {
     "teardown": "Tearing down staging",
     "backup": "Backing up production",
     "deploy_production": "Deploying to production",
+    "deploying": "Deploying — waiting for GitHub Actions",
     "review_autofix": "Review and autofix",
 }
 
@@ -208,9 +211,11 @@ def _deploy_items(threads: Iterable[Dict[str, Any]]) -> Dict[str, List[Dict[str,
         for poll in _deploy_poll_map_from_thread(thread).values():
             if not poll.get("project_key"):
                 continue
-            phase = poll.get("phase") or ""
             runs = [r for r in (poll.get("triggered") or []) if isinstance(r, dict)]
+            # Older post-confirm polls omitted phase; treat a live Actions run as deploying.
+            phase = str(poll.get("phase") or "").strip() or ("deploying" if runs else "")
             target = (poll.get("project_key") or "").upper()
+            run_url = (runs[0].get("html_url") if runs else "") or ""
             working.append(
                 {
                     "id": f"pipeline:{thread_id}:deploy:{target}",
@@ -219,7 +224,9 @@ def _deploy_items(threads: Iterable[Dict[str, Any]]) -> Dict[str, List[Dict[str,
                     "stage": _GPW_PHASE_LABELS.get(phase, phase.replace("_", " ") or "Running"),
                     "phase": phase,
                     "thread_id": thread_id,
-                    "run_url": (runs[0].get("html_url") if runs else "") or "",
+                    "run_url": run_url,
+                    "pr_url": "",
+                    "agent_url": "",
                     "since": poll.get("started_at") or updated,
                 }
             )
@@ -229,6 +236,8 @@ def _deploy_items(threads: Iterable[Dict[str, Any]]) -> Dict[str, List[Dict[str,
                 continue
             phase = prep.get("phase") or ""
             target = (prep.get("project_key") or "").upper()
+            pr_url = str(prep.get("pr_url") or "").strip()
+            agent_url = _prepare_agent_url(prep)
             working.append(
                 {
                     "id": f"pipeline:{thread_id}:prepare:{target}",
@@ -238,11 +247,25 @@ def _deploy_items(threads: Iterable[Dict[str, Any]]) -> Dict[str, List[Dict[str,
                     "stage": _PREPARE_PHASE_LABELS.get(phase, phase.replace("_", " ") or "Preparing"),
                     "phase": phase,
                     "thread_id": thread_id,
-                    "run_url": prep.get("pr_url") or "",
+                    # WorkingRow still uses run_url; prefer PR, fall back to agent.
+                    "run_url": pr_url or agent_url,
+                    "pr_url": pr_url,
+                    "agent_url": agent_url,
                     "since": prep.get("started_at") or updated,
                 }
             )
     return {"needs": needs, "working": working}
+
+
+def _prepare_agent_url(prep: Dict[str, Any]) -> str:
+    """Cursor autofix link from the prepare poll, including older polls that only stored agent_id."""
+    url = str(prep.get("agent_url") or "").strip()
+    if url:
+        return url
+    agent_id = str(prep.get("agent_id") or "").strip()
+    if agent_id:
+        return f"https://cursor.com/agents/{agent_id}"
+    return ""
 
 
 def latest_released_deploy(releases: Optional[Iterable[Dict[str, Any]]]) -> Optional[Dict[str, str]]:
@@ -473,13 +496,15 @@ PHASE_STEPS = {
     "wait_actions_review": STEP_REVIEW,
     "autofix": STEP_REVIEW,
     "wait_merge": STEP_BUILD,
-    # staging rehearsal (pending_deploy_poll)
+    # staging rehearsal / production deploy (pending_deploy_poll)
     "review_autofix": STEP_REVIEW,
     "prepare_staging": STEP_BUILD,
     "update_staging": STEP_BUILD,
     "teardown": STEP_BUILD,
     "backup": STEP_DEPLOY,
     "deploy_production": STEP_DEPLOY,
+    # Post-confirm Actions poll (versioned prepare → yes → trigger)
+    "deploying": STEP_DEPLOY,
 }
 
 
@@ -669,6 +694,16 @@ def _ship_rows(
 
     waiting_by_key = _index_by_key(deploy_items["needs"])
     running_by_key = _index_by_key(deploy_items["working"])
+    from bigas.portfolio import repo_map as _repo_map
+
+    repos = _repo_map()
+
+    def _repo_fields(key: str) -> Dict[str, str]:
+        repo = str(repos.get(key) or "").strip()
+        return {
+            "repo": repo,
+            "repo_url": f"https://github.com/{repo}" if repo else "",
+        }
 
     def _state(key: str) -> Dict[str, Any]:
         item = waiting_by_key.get(key)
@@ -678,6 +713,9 @@ def _ship_rows(
                 "detail": item["label"],
                 "thread_id": item["thread_id"],
                 "step": STEP_CONFIRM,
+                "pr_url": "",
+                "agent_url": "",
+                "run_url": "",
             }
         item = running_by_key.get(key)
         if item:
@@ -686,8 +724,19 @@ def _ship_rows(
                 "detail": item["stage"],
                 "thread_id": item["thread_id"],
                 "step": PHASE_STEPS.get(item.get("phase") or "", STEP_REVIEW),
+                "pr_url": str(item.get("pr_url") or "").strip(),
+                "agent_url": str(item.get("agent_url") or "").strip(),
+                "run_url": str(item.get("run_url") or "").strip(),
             }
-        return {"state": "idle", "detail": "", "thread_id": "", "step": None}
+        return {
+            "state": "idle",
+            "detail": "",
+            "thread_id": "",
+            "step": None,
+            "pr_url": "",
+            "agent_url": "",
+            "run_url": "",
+        }
 
     rows: List[Dict[str, Any]] = []
     for group in command_groups:
@@ -708,6 +757,7 @@ def _ship_rows(
                     "commands": commands,
                     "primary_prompt": staging_primary_prompt(commands, stack_live=stack_live),
                     "staging_live": stack_live,
+                    **_repo_fields(key),
                     **_state(key),
                 },
                 cut_count=None,
@@ -751,6 +801,7 @@ def _ship_rows(
                     "cut_count": cut_count,
                     "release_error": release_error,
                     "commands": commands,
+                    **_repo_fields(key),
                     **_state(key),
                 },
                 cut_count=cut_count,
