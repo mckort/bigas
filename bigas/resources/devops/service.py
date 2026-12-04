@@ -390,11 +390,12 @@ def stamp_cross_repo_deploy_marker(
     except Exception:
         logger.exception("Could not record cross-repo deploy marker %s", tag_name)
         return None
+    created_dict = created if isinstance(created, dict) else {}
     return {
         "component": "app",
-        "tag_name": (created.get("tag_name") or tag_name).strip(),
+        "tag_name": (created_dict.get("tag_name") or tag_name).strip(),
         "sha": deploy_sha,
-        "html_url": (created.get("html_url") or "").strip(),
+        "html_url": (created_dict.get("html_url") or "").strip(),
     }
 
 

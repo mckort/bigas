@@ -629,6 +629,29 @@ def test_latest_release_with_prefix_paginates(monkeypatch):
     assert calls["n"] == 2
 
 
+def test_list_commits_empty_body_is_no_commits(monkeypatch):
+    import json
+
+    from bigas.resources.devops.github_actions import GitHubActionsClient
+
+    class _Resp:
+        status_code = 204
+        text = ""
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            raise json.JSONDecodeError("Expecting value", "", 0)
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.github_actions.requests.get",
+        lambda *args, **kwargs: _Resp(),
+    )
+    client = GitHubActionsClient("test-token")
+    assert client.list_commits("acme", "mobile", sha="main") == []
+
+
 def test_path_deploy_components():
     assert path_deploy_components("web/src/App.tsx") == frozenset({"web"})
     assert path_deploy_components("backend/src/index.ts") == frozenset({"backend"})
@@ -878,3 +901,13 @@ def test_stamp_cross_repo_deploy_marker_skips_when_already_at_sha():
     client._marker = {"tag_name": "deploy-app-20261204-090000-live"}
     assert stamp_cross_repo_deploy_marker(client, "mckort", "mylifesdeed", "main") is None
     assert client.prereleases == []
+
+
+def test_stamp_cross_repo_deploy_marker_tolerates_empty_prerelease():
+    client = _CrossRepoMarkerClient()
+    client.create_prerelease = lambda *args, **kwargs: None
+    marker = stamp_cross_repo_deploy_marker(client, "mckort", "mylifesdeed", "main")
+    assert marker is not None
+    assert marker["tag_name"].startswith("deploy-app-")
+    assert marker["sha"] == "live-sha"
+    assert marker["html_url"] == ""
