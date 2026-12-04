@@ -1495,6 +1495,10 @@ def _merge_or_wait(
                 "project_key": project_key,
                 "version": version,
                 "cut_keys": list(cut_keys or []),
+                "review_phase": review_phase,
+                # Merge is not armed yet. The poller must call back into
+                # _merge_or_wait once the marked comment is ready.
+                "auto_merge_armed": False,
                 "started_at": datetime.now(timezone.utc).isoformat(),
             })
         return {"status": "polling", "deploy_poll_active": True, "pr_url": pr_url}
@@ -1580,6 +1584,8 @@ def _merge_or_wait(
                 "project_key": project_key,
                 "version": version,
                 "cut_keys": list(cut_keys or []),
+                "review_phase": review_phase,
+                "auto_merge_armed": True,
                 "started_at": datetime.now(timezone.utc).isoformat(),
             })
         return {"status": "polling", "deploy_poll_active": True, "pr_url": pr_url}
@@ -1745,9 +1751,23 @@ def _poll_prepare_followup_body(thread_id: str, poll: Dict[str, Any]) -> Dict[st
         posted = _marked_review_body(
             gh, owner=owner, repo_name=repo_name, pr_number=pr_number
         )
-        needs, finding_reason = (
-            review_needs_autofix(posted) if posted else (False, "")
-        )
+        # Round counts matter: leftover Minor is ready after two nits-only
+        # rounds. Defaults of 0 would fail that merged release.
+        needs, finding_reason = (False, "")
+        if posted:
+            autofix_count, minor_autofix_count = _pr_autofix_round_counts(
+                gh, owner=owner, repo_name=repo_name, pr_number=pr_number
+            )
+            if not review_is_ready_to_merge(
+                posted,
+                autofix_count=autofix_count,
+                minor_autofix_count=minor_autofix_count,
+            ):
+                needs, finding_reason = review_needs_autofix(
+                    posted,
+                    autofix_count=autofix_count,
+                    minor_autofix_count=minor_autofix_count,
+                )
         clear_prepare_poll(thread_id, project_key=poll.get("project_key"))
         if needs:
             return _fail_merged_with_open_findings(
@@ -1811,6 +1831,26 @@ def _poll_prepare_followup_body(thread_id: str, poll: Dict[str, Any]) -> Dict[st
                 project_key=poll.get("project_key") or "",
                 version=poll.get("version") or "",
                 cut_keys=list(poll.get("cut_keys") or []),
+            )
+            return _prepare_result_to_poll(thread_id, result)
+        # Armed auto-merge: GitHub merges when checks pass. If we only got
+        # here because the review comment was missing, merge was never
+        # requested — arm it now that the comment is ready.
+        if not poll.get("auto_merge_armed") and not pr.get("auto_merge"):
+            clear_prepare_poll(thread_id, project_key=poll.get("project_key"))
+            result = _merge_or_wait(
+                gh,
+                owner=owner,
+                repo_name=repo_name,
+                repo=repo,
+                pr_number=pr_number,
+                pr_url=pr_url,
+                thread_id=thread_id,
+                project_key=poll.get("project_key") or "",
+                version=poll.get("version") or "",
+                cut_keys=list(poll.get("cut_keys") or []),
+                review_phase=(poll.get("review_phase") or "initial").strip()
+                or "initial",
             )
             return _prepare_result_to_poll(thread_id, result)
         return {"status": "in_progress", "active": True}

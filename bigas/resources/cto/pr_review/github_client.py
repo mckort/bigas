@@ -1072,12 +1072,13 @@ class GitHubPRCommentClient:
             messages = "; ".join(
                 str(e.get("message") or e) for e in errors if isinstance(e, dict)
             ) or str(errors)
-            # Already disabled / no auto-merge request is fine.
+            # Already disabled, no auto-merge request, or merged concurrently.
             lowered = messages.lower()
             if (
                 "no pull request automerge" in lowered
                 or "auto merge request not found" in lowered
                 or "not enabled" in lowered
+                or "already merged" in lowered
             ):
                 return {
                     "disabled": True,
