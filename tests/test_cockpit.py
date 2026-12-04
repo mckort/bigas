@@ -1084,9 +1084,150 @@ def test_preparing_prepare_poll_shows_on_ship_and_ai_working():
     assert ship["AURA"]["detail"] == "Preparing the release"
     assert ship["AURA"]["step"] == 0
     assert ship["AURA"]["thread_id"] == "t-prep"
+    assert ship["AURA"]["repo"] == "mckort/auralearn"
+    assert ship["AURA"]["repo_url"] == "https://github.com/mckort/auralearn"
     working = [item for item in payload["working"] if item.get("type") == "pipeline"]
     assert working and working[0]["project_key"] == "AURA"
     assert working[0]["stage"] == "Preparing the release"
+
+
+def test_ship_card_exposes_repo_and_prepare_review_fix_links():
+    payload = build_cockpit(
+        boards=[BOARD],
+        tickets_by_board={"b1": []},
+        threads=[
+            {
+                "thread_id": "t-fix",
+                "agent_id": "devops",
+                "pending_prepare_poll": {
+                    "project_key": "MYL",
+                    "phase": "autofix",
+                    "version": "0.2.0",
+                    "pr_url": "https://github.com/mckort/mylifesdeed/pull/12",
+                    "agent_id": "bc-ship",
+                    "agent_url": "https://cursor.com/agents/bc-ship",
+                },
+            },
+            {
+                "thread_id": "t-run",
+                "agent_id": "devops",
+                "pending_deploy_poll": {
+                    "kind": "gpw",
+                    "phase": "prepare_staging",
+                    "project_key": "GPW-PROD",
+                    "triggered": [{"html_url": "https://github.com/Green-Promo-Wear-Global/GPW/actions/runs/9"}],
+                    "started_at": "2026-11-22T12:05:00+00:00",
+                },
+            },
+        ],
+        projects=[{"key": "MYL", "name": "My Life's Deed"}],
+        command_groups=[
+            {
+                "key": "GPW-PROD",
+                "name": "Green Promo Wear",
+                "commands": [{"label": "Prepare staging", "prompt": "prepare staging GPW-PROD"}],
+            }
+        ],
+        releases_by_project={"MYL": [{"name": "0.2.0", "is_default": True}]},
+        now=datetime(2026, 11, 22, tzinfo=timezone.utc),
+    )
+    ship = {row["key"]: row for row in payload["ship"]}
+    assert ship["MYL"]["state"] == "running"
+    assert ship["MYL"]["detail"] == "Autofix running"
+    assert ship["MYL"]["repo"] == "mckort/mylifesdeed"
+    assert ship["MYL"]["repo_url"] == "https://github.com/mckort/mylifesdeed"
+    assert ship["MYL"]["pr_url"] == "https://github.com/mckort/mylifesdeed/pull/12"
+    assert ship["MYL"]["agent_url"] == "https://cursor.com/agents/bc-ship"
+    assert ship["GPW-PROD"]["state"] == "running"
+    assert ship["GPW-PROD"]["repo"] == "Green-Promo-Wear-Global/GPW"
+    assert ship["GPW-PROD"]["run_url"] == "https://github.com/Green-Promo-Wear-Global/GPW/actions/runs/9"
+    assert ship["GPW-PROD"]["pr_url"] == ""
+    working = {item["project_key"]: item for item in payload["working"] if item.get("type") == "pipeline"}
+    assert working["MYL"]["pr_url"] == "https://github.com/mckort/mylifesdeed/pull/12"
+    assert working["MYL"]["agent_url"] == "https://cursor.com/agents/bc-ship"
+    assert working["GPW-PROD"]["run_url"] == "https://github.com/Green-Promo-Wear-Global/GPW/actions/runs/9"
+
+
+def test_ship_card_reconstructs_agent_url_from_agent_id():
+    payload = build_cockpit(
+        boards=[],
+        tickets_by_board={},
+        threads=[
+            {
+                "thread_id": "t-legacy",
+                "agent_id": "devops",
+                "pending_prepare_poll": {
+                    "project_key": "VFA",
+                    "phase": "autofix",
+                    "version": "0.3.0",
+                    "pr_url": "https://github.com/mckort/vcfieldassistant/pull/99",
+                    "agent_id": "bc-legacy",
+                },
+            },
+        ],
+        projects=[{"key": "VFA", "name": "VC Field Assistant"}],
+        releases_by_project={"VFA": [{"name": "0.3.0", "is_default": True}]},
+        now=datetime(2026, 11, 22, tzinfo=timezone.utc),
+    )
+    ship = payload["ship"][0]
+    assert ship["agent_url"] == "https://cursor.com/agents/bc-legacy"
+    assert ship["pr_url"] == "https://github.com/mckort/vcfieldassistant/pull/99"
+
+
+def test_ship_card_post_confirm_deploy_poll_is_deploy_step_not_review():
+    """After yes on prepare deploy, Actions poll must land on Deploy — not Review."""
+    payload = build_cockpit(
+        boards=[],
+        tickets_by_board={},
+        threads=[
+            {
+                "thread_id": "t-deploy",
+                "agent_id": "devops",
+                "pending_deploy_poll": {
+                    "phase": "deploying",
+                    "project_key": "MYL",
+                    "triggered": [
+                        {"html_url": "https://github.com/mckort/mylifesdeed/actions/runs/42"}
+                    ],
+                    "started_at": "2026-12-04T09:00:00+00:00",
+                },
+            },
+        ],
+        projects=[{"key": "MYL", "name": "My Life's Deed"}],
+        releases_by_project={"MYL": [{"name": "0.3.0", "is_default": True}]},
+        now=datetime(2026, 12, 4, 9, 20, tzinfo=timezone.utc),
+    )
+    ship = payload["ship"][0]
+    assert ship["state"] == "running"
+    assert ship["step"] == 3  # Deploy
+    assert "Deploying" in ship["detail"]
+    assert ship["run_url"] == "https://github.com/mckort/mylifesdeed/actions/runs/42"
+
+
+def test_ship_card_legacy_deploy_poll_without_phase_still_counts_as_deploy():
+    payload = build_cockpit(
+        boards=[],
+        tickets_by_board={},
+        threads=[
+            {
+                "thread_id": "t-legacy-deploy",
+                "agent_id": "devops",
+                "pending_deploy_poll": {
+                    "project_key": "MYL",
+                    "triggered": [
+                        {"html_url": "https://github.com/mckort/mylifesdeed/actions/runs/7"}
+                    ],
+                    "started_at": "2026-12-04T09:00:00+00:00",
+                },
+            },
+        ],
+        projects=[{"key": "MYL", "name": "My Life's Deed"}],
+        releases_by_project={"MYL": [{"name": "0.3.0", "is_default": True}]},
+        now=datetime(2026, 12, 4, 9, 20, tzinfo=timezone.utc),
+    )
+    ship = payload["ship"][0]
+    assert ship["step"] == 3
+    assert ship["detail"] == "Deploying — waiting for GitHub Actions"
 
 
 def test_money_summary_cache_ttl_is_one_day():

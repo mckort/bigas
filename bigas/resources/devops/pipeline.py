@@ -1225,6 +1225,7 @@ def _start_confirmed_deploy_body(
         _set_deploy_poll(
             thread_id,
             {
+                "phase": "deploying",
                 "repo": result.get("deploy_repo") or result.get("repo") or (risk or {}).get("repo") or "",
                 "product_repo": result.get("repo") or (risk or {}).get("repo") or "",
                 "triggered": triggered,

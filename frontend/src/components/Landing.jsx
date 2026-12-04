@@ -87,7 +87,7 @@ const SURFACES = [
     title: 'Cockpit',
     path: '/',
     summary: 'What needs you.',
-    body: 'Approvals and deploy confirms, what the AI is working on, one Ship card per project, and the week in numbers. Built for desktop and phone.',
+    body: 'Approvals and deploy confirms, what the AI is working on, one Ship card per project with live status and GitHub links, and the week in numbers. Built for desktop and phone.',
   },
   {
     id: 'board',

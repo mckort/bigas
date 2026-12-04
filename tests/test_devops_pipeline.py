@@ -116,6 +116,7 @@ def test_pipeline_posts_precheck_then_triggers(monkeypatch):
     assert result.get("deploy_poll_active") is True
     poll = store.get_thread(thread["thread_id"]).get("pending_deploy_poll")
     assert poll and poll.get("triggered")
+    assert poll.get("phase") == "deploying"
 
     poll_result = poll_deploy_postcheck(thread["thread_id"])
     assert poll_result["status"] == "complete"

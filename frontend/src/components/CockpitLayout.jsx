@@ -385,9 +385,27 @@ function NeedProjectCard({ group, now, busyIds, onOpen, onPrimary, onSendBack })
   )
 }
 
+function workingExternalLinks(item) {
+  const isTicket = item.type === 'ticket'
+  if (isTicket) {
+    const links = []
+    if (item.ticket?.pr_url) links.push({ href: item.ticket.pr_url, label: 'PR' })
+    if (item.ticket?.agent_url) links.push({ href: item.ticket.agent_url, label: 'Agent' })
+    return links
+  }
+  const links = []
+  const prUrl = String(item.pr_url || '').trim()
+  const agentUrl = String(item.agent_url || '').trim()
+  const runUrl = String(item.run_url || '').trim()
+  if (prUrl) links.push({ href: prUrl, label: 'PR' })
+  if (agentUrl) links.push({ href: agentUrl, label: 'Fix agent' })
+  if (runUrl && runUrl !== prUrl && runUrl !== agentUrl) links.push({ href: runUrl, label: 'Run' })
+  return links
+}
+
 function WorkingRow({ item, now, onOpenChat, onOpenTicket, onOpenPipeline, onRetry, busy }) {
   const isTicket = item.type === 'ticket'
-  const link = isTicket ? item.ticket.pr_url || item.ticket.agent_url : item.run_url
+  const links = workingExternalLinks(item)
   const open = () => {
     if (isTicket) return onOpenTicket(item)
     if (item.type === 'pipeline' && onOpenPipeline) return onOpenPipeline(item)
@@ -417,11 +435,17 @@ function WorkingRow({ item, now, onOpenChat, onOpenTicket, onOpenPipeline, onRet
           {item.stuck ? `Stuck in ${item.stage.toLowerCase()} for ${timeAgo(item.since, now)}` : item.stage}
         </span>
       </button>
-      {link && (
-        <a href={link} target="_blank" rel="noreferrer" className="text-xs text-accent hover:underline flex-none">
-          {isTicket && item.ticket.pr_url ? 'PR' : isTicket ? 'Agent' : 'Run'}
+      {links.map((link) => (
+        <a
+          key={`${link.label}:${link.href}`}
+          href={link.href}
+          target="_blank"
+          rel="noreferrer"
+          className="text-xs text-accent hover:underline flex-none"
+        >
+          {link.label}
         </a>
-      )}
+      ))}
       {item.stuck && isTicket && (
         <button
           type="button"
@@ -567,6 +591,26 @@ function stagingPrimaryCommand(row) {
   return commands.find((c) => /prepare staging/i.test(c.prompt || '')) || commands[0]
 }
 
+function shipExternalLinks(row, { running } = {}) {
+  const links = []
+  const repoUrl = String(row?.repo_url || '').trim()
+  const prUrl = String(row?.pr_url || '').trim()
+  const agentUrl = String(row?.agent_url || '').trim()
+  const runUrl = String(row?.run_url || '').trim()
+  if (repoUrl) {
+    const shortRepo = String(row.repo || '').includes('/')
+      ? String(row.repo).split('/').pop()
+      : row.repo || 'GitHub'
+    links.push({ href: repoUrl, label: shortRepo || 'GitHub', kind: 'repo' })
+  }
+  if (running && prUrl) links.push({ href: prUrl, label: 'PR', kind: 'pr' })
+  if (running && agentUrl) links.push({ href: agentUrl, label: 'Fix agent', kind: 'agent' })
+  if (running && runUrl && runUrl !== prUrl && runUrl !== agentUrl) {
+    links.push({ href: runUrl, label: 'Run', kind: 'run' })
+  }
+  return links
+}
+
 function ShipCard({ row, steps = [], busy, localTracking, onCommand, onOpenProgress, onReview, onReleaseMode }) {
   const isDev = row.release_mode === 'development'
   const primary = row.mode === 'versioned' ? row.commands[0] : stagingPrimaryCommand(row)
@@ -583,6 +627,7 @@ function ShipCard({ row, steps = [], busy, localTracking, onCommand, onOpenProgr
   const state = row.state === 'idle' && localTracking ? 'running' : row.state
   const detail = state === 'running' && !row.detail && localTracking ? 'Preparing the release' : row.detail
   const step = state === 'running' && row.step == null && localTracking ? 0 : row.step
+  const links = shipExternalLinks(row, { running: state === 'running' || state === 'waiting' })
   return (
     <div className="border border-border rounded-xl p-3.5 bg-bg min-w-0 flex flex-col">
       <div className="flex items-center gap-2 min-w-0">
@@ -643,6 +688,22 @@ function ShipCard({ row, steps = [], busy, localTracking, onCommand, onOpenProgr
         </div>
       )}
       <p className="text-sm mt-2 min-h-[20px]">{detail || ''}</p>
+      {links.length > 0 && (
+        <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1.5 text-xs" aria-label="Project links">
+          {links.map((link) => (
+            <a
+              key={`${link.kind}:${link.href}`}
+              href={link.href}
+              target="_blank"
+              rel="noreferrer"
+              className="text-accent hover:underline truncate max-w-full"
+              title={link.href}
+            >
+              {link.label}
+            </a>
+          ))}
+        </div>
+      )}
       <div className="flex flex-wrap gap-1.5 mt-3">
         {state === 'waiting' ? (
           <button type="button" onClick={() => onReview(row)} className={`${deployClass} text-xs px-3 py-1 min-h-[34px]`}>
