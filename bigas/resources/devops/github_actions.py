@@ -4,7 +4,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-import tempfile
 import zipfile
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
@@ -220,7 +219,10 @@ class GitHubActionsClient:
                 f"GitHub auth failed ({resp.status_code}): {_github_error_detail(resp)}"
             )
         resp.raise_for_status()
-        data = resp.json() or []
+        try:
+            data = resp.json() or []
+        except ValueError:
+            data = []
         if not isinstance(data, list):
             return []
         return [item for item in data if isinstance(item, dict)][:wanted]
