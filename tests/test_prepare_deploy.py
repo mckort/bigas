@@ -1264,6 +1264,9 @@ def test_release_review_merges_leftover_nits_after_two_minor_autofix_rounds(monk
         def post_or_update_pr_comment(self, **kwargs):
             return {"html_url": "https://github.com/mckort/vcfieldassistant/pull/212#issuecomment-1"}
 
+        def get_marked_comment_body(self, **kwargs):
+            return nit_review
+
         def count_autofix_rounds(self, owner, repo, pr_number):
             return 2, 2
 
@@ -1325,6 +1328,9 @@ def test_release_review_merges_when_review_is_clean(monkeypatch):
 
         def post_or_update_pr_comment(self, **kwargs):
             return {"html_url": "https://github.com/mckort/vcfieldassistant/pull/211#issuecomment-1"}
+
+        def get_marked_comment_body(self, **kwargs):
+            return clean_review
 
         def merge_pull_request(self, *args, **kwargs):
             merged["called"] = True
@@ -1526,6 +1532,190 @@ def test_release_merge_waits_while_actions_review_is_running(monkeypatch):
     )
     assert result["status"] == "polling"
     assert merged["called"] is False
+
+
+def test_wait_merge_cancels_auto_merge_when_actions_review_still_running(monkeypatch):
+    from datetime import datetime, timezone
+
+    from bigas.resources.devops.prepare import set_prepare_poll
+
+    chat = get_chat_store()
+    thread = chat.create_thread("user-1", "devops")
+    disabled = {"called": False}
+
+    class _FakeGH:
+        def get_pull_request(self, owner, repo, pr_number):
+            return {
+                "html_url": "https://github.com/mckort/vcfieldassistant/pull/682",
+                "merged": False,
+                "draft": False,
+                "head": {"sha": "abc123", "ref": "staging-0.141.0"},
+            }
+
+        def pull_request_review_workflow_running(self, owner, repo, pr_number):
+            return True
+
+        def disable_pull_request_auto_merge(self, owner, repo, pr_number):
+            disabled["called"] = True
+            return {"disabled": True}
+
+        def get_marked_comment_body(self, **kwargs):
+            return (
+                "### Blockers\nNone.\n\n### Important\nNone.\n\n"
+                "### Minor\nNone.\n\nReady to merge.\n"
+            )
+
+    monkeypatch.setattr(
+        "bigas.resources.cto.pr_review.github_client.GitHubPRCommentClient",
+        lambda *args, **kwargs: _FakeGH(),
+    )
+
+    set_prepare_poll(
+        thread["thread_id"],
+        {
+            "phase": "wait_merge",
+            "repo": "mckort/vcfieldassistant",
+            "pr_number": 682,
+            "pr_url": "https://github.com/mckort/vcfieldassistant/pull/682",
+            "project_key": "VFA",
+            "version": "0.141.0",
+            "cut_keys": ["VFA-374"],
+            "started_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    result = poll_prepare_followup(thread["thread_id"], project_key="VFA")
+    assert result["status"] == "polling"
+    assert disabled["called"] is True
+    poll = chat.get_thread(thread["thread_id"]).get("pending_prepare_poll") or {}
+    assert poll.get("phase") == "wait_review_workflow"
+
+
+def test_wait_merge_cancels_auto_merge_and_autofixes_when_comment_gets_important(
+    monkeypatch,
+):
+    from datetime import datetime, timezone
+
+    from bigas.resources.devops.prepare import set_prepare_poll
+
+    chat = get_chat_store()
+    thread = chat.create_thread("user-1", "devops")
+    disabled = {"called": False}
+    important = (
+        "### Blockers\nNone.\n\n"
+        "### Important\n- Race: auto-merge before Actions review.\n\n"
+        "### Minor\nNone.\n"
+    )
+
+    class _FakeGH:
+        def get_pull_request(self, owner, repo, pr_number):
+            return {
+                "html_url": "https://github.com/mckort/vcfieldassistant/pull/682",
+                "merged": False,
+                "draft": False,
+            }
+
+        def pull_request_review_workflow_running(self, owner, repo, pr_number):
+            return False
+
+        def disable_pull_request_auto_merge(self, owner, repo, pr_number):
+            disabled["called"] = True
+            return {"disabled": True}
+
+        def get_marked_comment_body(self, **kwargs):
+            return important
+
+    class _FakeAutofix:
+        def run(self, **kwargs):
+            return {
+                "launched": True,
+                "agent_id": "bc-race",
+                "agent_url": "https://cursor.com/agents/bc-race",
+                "run_id": "run-race",
+            }
+
+    monkeypatch.setattr(
+        "bigas.resources.cto.pr_review.github_client.GitHubPRCommentClient",
+        lambda *args, **kwargs: _FakeGH(),
+    )
+    monkeypatch.setattr(
+        "bigas.resources.cto.autofix.service.AutofixService",
+        lambda *args, **kwargs: _FakeAutofix(),
+    )
+
+    set_prepare_poll(
+        thread["thread_id"],
+        {
+            "phase": "wait_merge",
+            "repo": "mckort/vcfieldassistant",
+            "pr_number": 682,
+            "pr_url": "https://github.com/mckort/vcfieldassistant/pull/682",
+            "project_key": "VFA",
+            "version": "0.141.0",
+            "cut_keys": ["VFA-374"],
+            "started_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    result = poll_prepare_followup(thread["thread_id"], project_key="VFA")
+    assert result["status"] == "in_progress"
+    assert result["active"] is True
+    assert disabled["called"] is True
+    poll = chat.get_thread(thread["thread_id"]).get("pending_prepare_poll") or {}
+    assert poll.get("phase") == "autofix"
+    assert poll.get("agent_id") == "bc-race"
+
+
+def test_wait_merge_merged_with_important_findings_is_not_clean(monkeypatch):
+    from datetime import datetime, timezone
+
+    from bigas.resources.devops.prepare import set_prepare_poll
+
+    chat = get_chat_store()
+    thread = chat.create_thread("user-1", "devops")
+    continued = {"called": False}
+    important = (
+        "### Blockers\nNone.\n\n"
+        "### Important\n- False-positive shareholder match.\n\n"
+        "### Minor\nNone.\n"
+    )
+
+    class _FakeGH:
+        def get_pull_request(self, owner, repo, pr_number):
+            return {
+                "html_url": "https://github.com/mckort/vcfieldassistant/pull/682",
+                "merged": True,
+            }
+
+        def get_marked_comment_body(self, **kwargs):
+            return important
+
+    monkeypatch.setattr(
+        "bigas.resources.cto.pr_review.github_client.GitHubPRCommentClient",
+        lambda *args, **kwargs: _FakeGH(),
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.continue_after_main_ready",
+        lambda **kwargs: continued.update(called=True) or {"status": "complete"},
+    )
+
+    set_prepare_poll(
+        thread["thread_id"],
+        {
+            "phase": "wait_merge",
+            "repo": "mckort/vcfieldassistant",
+            "pr_number": 682,
+            "pr_url": "https://github.com/mckort/vcfieldassistant/pull/682",
+            "project_key": "VFA",
+            "version": "0.141.0",
+            "cut_keys": ["VFA-374"],
+            "started_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    result = poll_prepare_followup(thread["thread_id"], project_key="VFA")
+    assert result["active"] is False
+    assert continued["called"] is False
+    blob = "\n".join(m["content"] for m in chat.list_messages(thread["thread_id"]))
+    assert "will not treat that as a clean review" in blob.lower()
+    assert not chat.get_thread(thread["thread_id"]).get("pending_prepare_poll")
 
 
 def test_format_main_ship_report_lists_commits():
