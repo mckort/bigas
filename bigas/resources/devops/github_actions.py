@@ -4,7 +4,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-import tempfile
 import zipfile
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
@@ -195,6 +194,38 @@ class GitHubActionsClient:
             )
         resp.raise_for_status()
         return resp.json() or {}
+
+    def list_commits(
+        self,
+        owner: str,
+        repo: str,
+        *,
+        sha: str,
+        limit: int = 20,
+    ) -> List[Dict[str, Any]]:
+        """Newest-first commits on ``sha`` (branch, tag, or commit), capped at ``limit``."""
+        wanted = max(1, min(int(limit or 20), 100))
+        url = f"https://api.github.com/repos/{owner}/{repo}/commits"
+        resp = requests.get(
+            url,
+            headers=self._headers,
+            params={"sha": (sha or "").strip() or "HEAD", "per_page": wanted},
+            timeout=30,
+        )
+        if resp.status_code == 404:
+            raise GitHubActionsError(f"Commits not found: {owner}/{repo}@{sha}")
+        if resp.status_code in (401, 403):
+            raise GitHubActionsError(
+                f"GitHub auth failed ({resp.status_code}): {_github_error_detail(resp)}"
+            )
+        resp.raise_for_status()
+        try:
+            data = resp.json() or []
+        except ValueError:
+            data = []
+        if not isinstance(data, list):
+            return []
+        return [item for item in data if isinstance(item, dict)][:wanted]
 
     def get_commit_sha(self, owner: str, repo: str, ref: str) -> str:
         ref_enc = quote(ref, safe="")

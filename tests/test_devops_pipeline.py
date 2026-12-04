@@ -1153,6 +1153,99 @@ def test_finalize_postcheck_keeps_other_project_spinners(monkeypatch):
     assert big_meta["project_key"] == "BIG"
 
 
+def test_finalize_postcheck_stamps_cross_repo_deploy_marker(monkeypatch):
+    from bigas.resources.devops.pipeline import _finalize_deploy_postcheck
+
+    store = get_chat_store()
+    thread = store.create_thread("user-1", "devops")
+    stamped = {"called": False}
+
+    def _stamp(client, owner, repo, ref):
+        stamped["called"] = True
+        stamped["args"] = (owner, repo, ref)
+        return {
+            "component": "app",
+            "tag_name": "deploy-app-20261204-091500-abc1234",
+            "sha": "abc1234",
+            "html_url": "https://github.com/mckort/mylifesdeed/releases/tag/deploy-app-20261204-091500-abc1234",
+        }
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.service.stamp_cross_repo_deploy_marker",
+        _stamp,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.service._github_client",
+        lambda token=None: object(),
+    )
+    monkeypatch.setattr(
+        "bigas.tickets.releases.close_release_from_deploy_ref",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.pipeline.check_website_health",
+        lambda url: {"summary": f"{url} ok", "is_healthy": True},
+    )
+
+    _finalize_deploy_postcheck(
+        thread["thread_id"],
+        {
+            "repo": "mckort/gcp-single-vm-webstack",
+            "product_repo": "mckort/mylifesdeed",
+            "project_key": "MYL",
+            "triggered": [
+                {"workflow": "deploy.yml", "run_id": 99, "html_url": "https://x/99"}
+            ],
+            "site_urls": ["https://mylifesdeed.com"],
+            "finished_lines": ["✅ deploy.yml run #99 success"],
+            "failed_runs": [],
+            "done_run_ids": [99],
+            "ref": "main",
+        },
+    )
+    assert stamped["called"] is True
+    assert stamped["args"] == ("mckort", "mylifesdeed", "main")
+    blob = "\n".join(m["content"] for m in store.list_messages(thread["thread_id"]))
+    assert "deploy-app-20261204-091500-abc1234" in blob
+
+
+def test_finalize_postcheck_skips_stamp_for_same_repo(monkeypatch):
+    from bigas.resources.devops.pipeline import _finalize_deploy_postcheck
+
+    store = get_chat_store()
+    thread = store.create_thread("user-1", "devops")
+    stamped = {"called": False}
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.service.stamp_cross_repo_deploy_marker",
+        lambda *_a, **_k: stamped.update(called=True),
+    )
+    monkeypatch.setattr(
+        "bigas.tickets.releases.close_release_from_deploy_ref",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.pipeline.check_website_health",
+        lambda url: {"summary": f"{url} ok", "is_healthy": True},
+    )
+
+    _finalize_deploy_postcheck(
+        thread["thread_id"],
+        {
+            "repo": "mckort/bigas",
+            "product_repo": "mckort/bigas",
+            "project_key": "BIG",
+            "triggered": [],
+            "site_urls": [],
+            "finished_lines": ["done"],
+            "failed_runs": [],
+            "done_run_ids": [],
+            "ref": "main",
+        },
+    )
+    assert stamped["called"] is False
+
+
 def test_resume_failure_clears_only_the_matched_project(monkeypatch):
     from bigas.resources.devops.pipeline import _set_deploy_poll
 

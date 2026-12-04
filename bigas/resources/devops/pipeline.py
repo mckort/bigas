@@ -686,6 +686,36 @@ def _handoff_failed_deploys(
     )
 
 
+def _stamp_cross_repo_deploy_if_needed(poll: Dict[str, Any]) -> str:
+    """Stamp deploy-app-* on the product repo when deploy ran in another repo.
+
+    Returns a short line for the post-check message, or empty when skipped.
+    """
+    dispatch = (poll.get("repo") or "").strip()
+    product = (poll.get("product_repo") or "").strip() or dispatch
+    if not product or not dispatch or product.lower() == dispatch.lower():
+        return ""
+    ref = (poll.get("ref") or "main").strip() or "main"
+    try:
+        from bigas.resources.devops.config import parse_repo
+        from bigas.resources.devops.service import (
+            _github_client,
+            _prod_marker_line,
+            stamp_cross_repo_deploy_marker,
+        )
+
+        owner, name = parse_repo(product)
+        marker = stamp_cross_repo_deploy_marker(_github_client(None), owner, name, ref)
+    except Exception:
+        logger.exception(
+            "Could not stamp cross-repo deploy marker for %s@%s", product, ref
+        )
+        return ""
+    if not marker:
+        return ""
+    return _prod_marker_line([marker])
+
+
 def _finalize_deploy_postcheck(
     thread_id: str,
     poll: Dict[str, Any],
@@ -733,6 +763,10 @@ def _finalize_deploy_postcheck(
         parts.append("A workflow failed — skipping release notes and social drafts.")
     elif not health_ok:
         parts.append("Site health check failed — skipping release notes and social drafts.")
+    else:
+        marker_line = _stamp_cross_repo_deploy_if_needed(poll)
+        if marker_line:
+            parts.append(marker_line)
     _post(thread_id, "\n".join(parts))
     _set_deploy_poll(thread_id, None, project_key=_deploy_poll_slot(poll))
     if not failed_runs and not remaining and health_ok and poll.get("release_version"):
