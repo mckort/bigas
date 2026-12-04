@@ -447,6 +447,62 @@ def test_enable_pull_request_auto_merge_graphql(mock_get_pr, mock_post):
     )
 
 
+@patch("bigas.resources.cto.pr_review.github_client.requests.post")
+@patch.object(GitHubPRCommentClient, "get_pull_request")
+def test_disable_pull_request_auto_merge_graphql(mock_get_pr, mock_post):
+    mock_get_pr.return_value = {"node_id": "PR_kwDOTest"}
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.text = '{"data":{}}'
+    mock_resp.json.return_value = {
+        "data": {
+            "disablePullRequestAutoMerge": {
+                "pullRequest": {
+                    "id": "PR_kwDOTest",
+                    "number": 3,
+                    "autoMergeRequest": None,
+                }
+            }
+        }
+    }
+    mock_post.return_value = mock_resp
+
+    client = GitHubPRCommentClient(token="tok")
+    data = client.disable_pull_request_auto_merge(
+        owner="acme",
+        repo="app",
+        pr_number=3,
+    )
+    assert data["disabled"] is True
+    assert data["already_disabled"] is False
+    _, kwargs = mock_post.call_args
+    assert "disablePullRequestAutoMerge" in kwargs["json"]["query"]
+    assert kwargs["json"]["variables"]["pullRequestId"] == "PR_kwDOTest"
+
+
+@patch("bigas.resources.cto.pr_review.github_client.requests.post")
+@patch.object(GitHubPRCommentClient, "get_pull_request")
+def test_disable_pull_request_auto_merge_already_merged(mock_get_pr, mock_post):
+    mock_get_pr.return_value = {"node_id": "PR_kwDOTest"}
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.text = '{"errors":[]}'
+    mock_resp.json.return_value = {
+        "errors": [{"message": "Pull request is already merged"}]
+    }
+    mock_post.return_value = mock_resp
+
+    client = GitHubPRCommentClient(token="tok")
+    data = client.disable_pull_request_auto_merge(
+        owner="acme",
+        repo="app",
+        pr_number=3,
+    )
+    assert data["disabled"] is True
+    assert data["already_disabled"] is True
+    assert data["pr_number"] == 3
+
+
 @patch("bigas.resources.cto.endpoints._post_to_discord_cto")
 @patch("bigas.resources.cto.endpoints.GitHubPRCommentClient")
 def test_maybe_auto_merge_marks_draft_ready_then_merges(

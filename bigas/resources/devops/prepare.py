@@ -60,6 +60,47 @@ def _marked_review_body(
     return strip_leaked_review_preamble(body.strip())
 
 
+def _cancel_auto_merge_quiet(
+    gh: Any, *, owner: str, repo_name: str, pr_number: int
+) -> None:
+    """Best-effort cancel of GitHub auto-merge when review is no longer clean."""
+    disabler = getattr(gh, "disable_pull_request_auto_merge", None)
+    if not callable(disabler):
+        return
+    try:
+        disabler(owner, repo_name, pr_number)
+    except Exception:
+        logger.warning(
+            "Could not disable auto-merge on %s/%s#%s",
+            owner,
+            repo_name,
+            pr_number,
+            exc_info=True,
+        )
+
+
+def _fail_merged_with_open_findings(
+    *,
+    thread_id: Optional[str],
+    pr_url: str,
+    reason: str,
+    project_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    _complete_pipeline_progress(thread_id, project_key=project_key)
+    _post(
+        thread_id,
+        "The release PR was merged before autofix could run "
+        f"({reason}). I will not treat that as a clean review: {pr_url}",
+        project_key=project_key,
+    )
+    return {
+        "status": "failed",
+        "summary": "Merged before review findings were fixed.",
+        "pr_url": pr_url,
+        "active": False,
+    }
+
+
 def _defer_until_review_workflow_finishes(
     *,
     repo: str,
@@ -1434,9 +1475,47 @@ def _merge_or_wait(
     posted = _marked_review_body(
         gh, owner=owner, repo_name=repo_name, pr_number=pr_number
     )
-    if posted and not review_is_ready_to_merge(posted):
-        needs, reason = review_needs_autofix(posted)
+    autofix_count, minor_autofix_count = _pr_autofix_round_counts(
+        gh, owner=owner, repo_name=repo_name, pr_number=pr_number
+    )
+    # Fail closed: never arm merge / auto-merge without a clean marked review
+    # comment on the PR (Actions may still overwrite an in-memory clean result).
+    if not posted:
+        _post(
+            thread_id,
+            "⏳ Waiting for the Bigas review comment on the release PR before merge.",
+            role="system",
+            status="in_progress",
+        )
+        set_prepare_poll(thread_id, {
+                "phase": "wait_merge",
+                "repo": repo,
+                "pr_number": pr_number,
+                "pr_url": pr_url,
+                "project_key": project_key,
+                "version": version,
+                "cut_keys": list(cut_keys or []),
+                "review_phase": review_phase,
+                # Merge is not armed yet. The poller must call back into
+                # _merge_or_wait once the marked comment is ready.
+                "auto_merge_armed": False,
+                "started_at": datetime.now(timezone.utc).isoformat(),
+            })
+        return {"status": "polling", "deploy_poll_active": True, "pr_url": pr_url}
+    if not review_is_ready_to_merge(
+        posted,
+        autofix_count=autofix_count,
+        minor_autofix_count=minor_autofix_count,
+    ):
+        needs, reason = review_needs_autofix(
+            posted,
+            autofix_count=autofix_count,
+            minor_autofix_count=minor_autofix_count,
+        )
         if needs:
+            _cancel_auto_merge_quiet(
+                gh, owner=owner, repo_name=repo_name, pr_number=pr_number
+            )
             return _launch_autofix_and_poll(
                 repo=repo,
                 pr_number=pr_number,
@@ -1448,6 +1527,9 @@ def _merge_or_wait(
                 reason=reason,
                 cut_keys=cut_keys,
             )
+        _cancel_auto_merge_quiet(
+            gh, owner=owner, repo_name=repo_name, pr_number=pr_number
+        )
         _complete_pipeline_progress(thread_id)
         _post(
             thread_id,
@@ -1502,6 +1584,8 @@ def _merge_or_wait(
                 "project_key": project_key,
                 "version": version,
                 "cut_keys": list(cut_keys or []),
+                "review_phase": review_phase,
+                "auto_merge_armed": True,
                 "started_at": datetime.now(timezone.utc).isoformat(),
             })
         return {"status": "polling", "deploy_poll_active": True, "pr_url": pr_url}
@@ -1543,17 +1627,12 @@ def _launch_autofix_and_poll(
     if launched.get("skipped") and launched.get("reason") == "pr_already_merged":
         needs, finding_reason = review_needs_autofix(review_body)
         if needs:
-            _complete_pipeline_progress(thread_id)
-            _post(
-                thread_id,
-                "The release PR was merged before autofix could run "
-                f"({finding_reason}). I will not treat that as a clean review: {pr_url}",
+            return _fail_merged_with_open_findings(
+                thread_id=thread_id,
+                pr_url=pr_url,
+                reason=finding_reason,
+                project_key=project_key,
             )
-            return {
-                "status": "failed",
-                "summary": "Merged before review findings were fixed.",
-                "pr_url": pr_url,
-            }
         return review_and_merge_release_pr(
             repo=repo,
             pr_number=pr_number,
@@ -1667,15 +1746,114 @@ def _poll_prepare_followup_body(thread_id: str, poll: Dict[str, Any]) -> Dict[st
     owner, repo_name = repo.split("/", 1)
     gh = GitHubPRCommentClient(token=token)
     pr = gh.get_pull_request(owner, repo_name, pr_number)
+    pr_url = (poll.get("pr_url") or pr.get("html_url") or "").strip()
     if pr.get("merged"):
+        posted = _marked_review_body(
+            gh, owner=owner, repo_name=repo_name, pr_number=pr_number
+        )
+        # Round counts matter: leftover Minor is ready after two nits-only
+        # rounds. Defaults of 0 would fail that merged release.
+        needs, finding_reason = (False, "")
+        if posted:
+            autofix_count, minor_autofix_count = _pr_autofix_round_counts(
+                gh, owner=owner, repo_name=repo_name, pr_number=pr_number
+            )
+            if not review_is_ready_to_merge(
+                posted,
+                autofix_count=autofix_count,
+                minor_autofix_count=minor_autofix_count,
+            ):
+                needs, finding_reason = review_needs_autofix(
+                    posted,
+                    autofix_count=autofix_count,
+                    minor_autofix_count=minor_autofix_count,
+                )
         clear_prepare_poll(thread_id, project_key=poll.get("project_key"))
-        _post(thread_id, f"✅ Release PR merged: {poll.get('pr_url') or pr.get('html_url')}")
+        if needs:
+            return _fail_merged_with_open_findings(
+                thread_id=thread_id,
+                pr_url=pr_url or f"https://github.com/{repo}/pull/{pr_number}",
+                reason=finding_reason,
+                project_key=poll.get("project_key"),
+            )
+        _post(thread_id, f"✅ Release PR merged: {pr_url or pr.get('html_url')}")
         return continue_after_main_ready(
             thread_id=thread_id,
             project_key=poll.get("project_key") or "",
             version=poll.get("version") or "",
             merge_status="merged",
         )
+
+    if phase == "wait_merge":
+        # Re-validate while GitHub auto-merge is armed: Actions may still be
+        # reviewing or may overwrite a clean comment with Important findings.
+        if _review_workflow_running(gh, owner, repo_name, pr_number):
+            _cancel_auto_merge_quiet(
+                gh, owner=owner, repo_name=repo_name, pr_number=pr_number
+            )
+            return _defer_until_review_workflow_finishes(
+                repo=repo,
+                pr_number=pr_number,
+                pr_url=pr_url,
+                thread_id=thread_id,
+                project_key=poll.get("project_key") or "",
+                version=poll.get("version") or "",
+                cut_keys=list(poll.get("cut_keys") or []),
+                review_phase=(poll.get("review_phase") or "initial").strip()
+                or "initial",
+            )
+        posted = _marked_review_body(
+            gh, owner=owner, repo_name=repo_name, pr_number=pr_number
+        )
+        if not posted:
+            return {"status": "in_progress", "active": True}
+        autofix_count, minor_autofix_count = _pr_autofix_round_counts(
+            gh, owner=owner, repo_name=repo_name, pr_number=pr_number
+        )
+        if not review_is_ready_to_merge(
+            posted,
+            autofix_count=autofix_count,
+            minor_autofix_count=minor_autofix_count,
+        ):
+            clear_prepare_poll(thread_id, project_key=poll.get("project_key"))
+            _cancel_auto_merge_quiet(
+                gh, owner=owner, repo_name=repo_name, pr_number=pr_number
+            )
+            result = _continue_release_review_from_body(
+                gh,
+                review_body=posted,
+                owner=owner,
+                repo_name=repo_name,
+                repo=repo,
+                pr_number=pr_number,
+                pr_url=pr_url,
+                thread_id=thread_id,
+                project_key=poll.get("project_key") or "",
+                version=poll.get("version") or "",
+                cut_keys=list(poll.get("cut_keys") or []),
+            )
+            return _prepare_result_to_poll(thread_id, result)
+        # Armed auto-merge: GitHub merges when checks pass. If we only got
+        # here because the review comment was missing, merge was never
+        # requested — arm it now that the comment is ready.
+        if not poll.get("auto_merge_armed") and not pr.get("auto_merge"):
+            clear_prepare_poll(thread_id, project_key=poll.get("project_key"))
+            result = _merge_or_wait(
+                gh,
+                owner=owner,
+                repo_name=repo_name,
+                repo=repo,
+                pr_number=pr_number,
+                pr_url=pr_url,
+                thread_id=thread_id,
+                project_key=poll.get("project_key") or "",
+                version=poll.get("version") or "",
+                cut_keys=list(poll.get("cut_keys") or []),
+                review_phase=(poll.get("review_phase") or "initial").strip()
+                or "initial",
+            )
+            return _prepare_result_to_poll(thread_id, result)
+        return {"status": "in_progress", "active": True}
 
     if phase == "wait_review_workflow":
         if _review_workflow_running(gh, owner, repo_name, pr_number):

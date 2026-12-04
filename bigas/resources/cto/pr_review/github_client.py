@@ -1004,6 +1004,100 @@ class GitHubPRCommentClient:
             "pr_number": pr_out.get("number") or pr_number,
         }
 
+    def disable_pull_request_auto_merge(
+        self,
+        owner: str,
+        repo: str,
+        pr_number: int,
+    ) -> dict[str, Any]:
+        """Cancel GitHub native auto-merge via GraphQL (no-op if already off)."""
+        pr = self.get_pull_request(owner, repo, pr_number)
+        node_id = (pr.get("node_id") or "").strip()
+        if not node_id:
+            raise GitHubPRCommentError(
+                f"Could not resolve GraphQL node_id for {owner}/{repo}#{pr_number}."
+            )
+
+        mutation = """
+        mutation DisableAutoMerge($pullRequestId: ID!) {
+          disablePullRequestAutoMerge(input: {
+            pullRequestId: $pullRequestId
+          }) {
+            pullRequest {
+              id
+              number
+              autoMergeRequest {
+                enabledAt
+              }
+            }
+          }
+        }
+        """
+        payload = {
+            "query": mutation,
+            "variables": {"pullRequestId": node_id},
+        }
+        resp = requests.post(
+            "https://api.github.com/graphql",
+            headers=self._headers,
+            json=payload,
+            timeout=60,
+        )
+        if resp.status_code == 401:
+            raise GitHubPRCommentError("GitHub token is invalid or expired.")
+        if resp.status_code == 403:
+            detail = _github_error_detail(resp)
+            logger.warning(
+                "GitHub 403 disabling auto-merge on %s/%s#%s: %s",
+                owner,
+                repo,
+                pr_number,
+                detail or "(empty body)",
+            )
+            raise GitHubPRCommentError(
+                "GitHub returned 403 disabling auto-merge. Check token scopes."
+                + (f" GitHub: {detail}" if detail else "")
+            )
+        if resp.status_code >= 400:
+            detail = _github_error_detail(resp) or (resp.text or "").strip()[:300]
+            raise GitHubPRCommentError(
+                f"GitHub GraphQL failed ({resp.status_code}): {detail or 'unknown error'}"
+            )
+
+        data = resp.json() if resp.text else {}
+        if not isinstance(data, dict):
+            raise GitHubPRCommentError("GitHub GraphQL returned unexpected payload")
+        errors = data.get("errors") or []
+        if errors:
+            messages = "; ".join(
+                str(e.get("message") or e) for e in errors if isinstance(e, dict)
+            ) or str(errors)
+            # Already disabled, no auto-merge request, or merged concurrently.
+            lowered = messages.lower()
+            if (
+                "no pull request automerge" in lowered
+                or "auto merge request not found" in lowered
+                or "not enabled" in lowered
+                or "already merged" in lowered
+            ):
+                return {
+                    "disabled": True,
+                    "already_disabled": True,
+                    "node_id": node_id,
+                    "pr_number": pr_number,
+                }
+            raise GitHubPRCommentError(
+                f"Failed to disable auto-merge on {owner}/{repo}#{pr_number}: {messages}"
+            )
+        result = ((data.get("data") or {}).get("disablePullRequestAutoMerge") or {})
+        pr_out = result.get("pullRequest") or {}
+        return {
+            "disabled": True,
+            "already_disabled": False,
+            "node_id": node_id,
+            "pr_number": pr_out.get("number") or pr_number,
+        }
+
     def delete_marked_comment(
         self,
         owner: str,
