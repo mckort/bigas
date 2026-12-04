@@ -11,7 +11,9 @@ ships. A failed compare still reports ``ahead`` and an empty list.
 Cross-repo targets (deploy workflow in another repo) use a ``deploy-app-``
 marker or semver release as the baseline. With no baseline yet — or a
 same-repo project with no successful deploy run — recent production-branch
-commits fill ``pending`` so the first deploy is still visible.
+commits fill ``pending`` so the first deploy is still visible. A cross-repo
+commit list that fails leaves ``ahead`` unset; a branch with no commits is
+not ahead.
 """
 from __future__ import annotations
 
@@ -202,8 +204,12 @@ def pending_from_commits(commits: Optional[List[Dict[str, Any]]]) -> Dict[str, A
 
 def _pending_from_branch(
     client: Any, owner: str, name: str, branch: str
-) -> Tuple[List[Dict[str, str]], int]:
-    """Recent commits on ``branch`` when there is no deploy baseline to compare."""
+) -> Tuple[List[Dict[str, str]], Optional[int]]:
+    """Recent commits on ``branch`` when there is no deploy baseline to compare.
+
+    The count is ``None`` when the commit list fails, so callers can tell a
+    lookup error apart from a branch that simply has no commits.
+    """
     try:
         commits = client.list_commits(owner, name, sha=branch, limit=_PENDING_CAP)
     except Exception:
@@ -214,7 +220,7 @@ def _pending_from_branch(
             branch,
             exc_info=True,
         )
-        return [], 0
+        return [], None
     pending = pending_from_commits(commits if isinstance(commits, list) else [])
     return list(pending["items"]), int(pending["count"])
 
@@ -453,6 +459,8 @@ def _workflow_ahead(
         return None, [], 0
     if not newest_sha:
         pending, count = _pending_from_branch(client, owner, name, production)
+        if count is None:
+            return True, [], 0
         return True, pending, count
     try:
         branch_sha = client.get_ref_sha(owner, name, production)
@@ -501,13 +509,18 @@ def _tag_ahead(
     """App repo whose deploy workflow lives in another repo.
 
     Compare production to the latest ``deploy-app-`` marker or semver release.
-    With no baseline yet, treat recent production commits as the first deploy.
+    With no baseline yet, recent production commits are the first deploy.
+    A failed commit list leaves ``ahead`` unset. An empty branch is not ahead.
     """
     from bigas.resources.devops.prepare import compare_ahead_count
 
     ref = _cross_repo_baseline_ref(client, owner, name)
     if not ref:
         pending, count = _pending_from_branch(client, owner, name, production)
+        if count is None:
+            return None, [], 0
+        if count <= 0:
+            return False, [], 0
         return True, pending, count
     try:
         compare = client.compare_refs(owner, name, ref, production)

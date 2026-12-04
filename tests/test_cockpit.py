@@ -2203,6 +2203,44 @@ def test_tag_ahead_lists_branch_commits_when_no_baseline(monkeypatch):
     assert result["pending"][1]["title"].startswith("MYL-10:")
 
 
+def test_tag_ahead_unset_when_commit_list_fails():
+    from bigas.cockpit_freshness import _tag_ahead
+
+    class Git:
+        def latest_release_with_prefix(self, owner, name, prefix):
+            return None
+
+        def list_releases(self, owner, name, limit=20):
+            return []
+
+        def list_commits(self, owner, name, *, sha, limit=20):
+            raise TimeoutError("timed out")
+
+    ahead, pending, count = _tag_ahead(Git(), "acme", "mobile", "main")
+    assert ahead is None
+    assert pending == []
+    assert count == 0
+
+
+def test_tag_ahead_not_ahead_when_branch_has_no_commits():
+    from bigas.cockpit_freshness import _tag_ahead
+
+    class Git:
+        def latest_release_with_prefix(self, owner, name, prefix):
+            return None
+
+        def list_releases(self, owner, name, limit=20):
+            return []
+
+        def list_commits(self, owner, name, *, sha, limit=20):
+            return []
+
+    ahead, pending, count = _tag_ahead(Git(), "acme", "mobile", "main")
+    assert ahead is False
+    assert pending == []
+    assert count == 0
+
+
 def test_workflow_ahead_lists_branch_commits_when_no_successful_deploy(monkeypatch):
     from types import SimpleNamespace
 
