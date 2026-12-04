@@ -337,6 +337,67 @@ def _prod_marker_line(stamped: List[Dict[str, str]]) -> str:
     return "Recorded prod marker " + "; ".join(bits) + "."
 
 
+def stamp_cross_repo_deploy_marker(
+    client: GitHubActionsClient,
+    owner: str,
+    repo: str,
+    ref: str,
+) -> Optional[Dict[str, str]]:
+    """Record deploy-app-* on the product repo after a successful cross-repo deploy.
+
+    Cockpit freshness for VM sites compares main to this marker (then semver).
+    Without it, Next deploy has no baseline and cannot clear after ship.
+    """
+    try:
+        deploy_sha = client.get_commit_sha(owner, repo, ref)
+    except Exception:
+        logger.exception("Could not resolve %s@%s for a cross-repo deploy marker", repo, ref)
+        return None
+    if not deploy_sha:
+        return None
+    prefix = "deploy-app-"
+    try:
+        current = client.latest_release_with_prefix(owner, repo, prefix)
+    except Exception:
+        logger.exception("Could not read current deploy-app marker for %s/%s", owner, repo)
+        current = None
+    current_tag = ((current or {}).get("tag_name") or "").strip() if isinstance(current, dict) else ""
+    if current_tag:
+        try:
+            current_sha = client.get_commit_sha(owner, repo, current_tag)
+        except Exception:
+            logger.exception("Could not resolve prod tag %s", current_tag)
+            current_sha = ""
+        if current_sha and current_sha == deploy_sha:
+            return None
+    short = deploy_sha[:7]
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    tag_name = f"{prefix}{ts}-{short}"
+    title = f"Deploy app {ts} ({short})"
+    body = (
+        f"Production app marker for {deploy_sha} after a cross-repo deploy. "
+        "Recorded so the ship card compares from this commit."
+    )
+    try:
+        created = client.create_prerelease(
+            owner,
+            repo,
+            tag_name=tag_name,
+            target_sha=deploy_sha,
+            name=title,
+            body=body,
+        )
+    except Exception:
+        logger.exception("Could not record cross-repo deploy marker %s", tag_name)
+        return None
+    return {
+        "component": "app",
+        "tag_name": (created.get("tag_name") or tag_name).strip(),
+        "sha": deploy_sha,
+        "html_url": (created.get("html_url") or "").strip(),
+    }
+
+
 def filter_unchanged_workflows(
     workflows: List[str],
     risk: Optional[Dict[str, Any]],

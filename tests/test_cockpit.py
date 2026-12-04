@@ -1998,6 +1998,9 @@ def test_tag_ahead_compares_the_raw_git_tag(monkeypatch):
         def __init__(self):
             self.bases = []
 
+        def latest_release_with_prefix(self, owner, name, prefix):
+            return None
+
         def list_releases(self, owner, name, limit=20):
             return [
                 {
@@ -2063,6 +2066,207 @@ def test_tag_ahead_compares_the_raw_git_tag(monkeypatch):
         "tag": "1.2.3",
         "released_at": "2026-11-02T08:00:00Z",
     }
+
+
+def test_tag_ahead_prefers_deploy_app_marker_over_semver(monkeypatch):
+    from types import SimpleNamespace
+
+    from bigas.cockpit_freshness import fetch_deploy_freshness, reset_cache_for_tests
+
+    reset_cache_for_tests()
+
+    class Git:
+        def __init__(self):
+            self.bases = []
+
+        def latest_release_with_prefix(self, owner, name, prefix):
+            assert prefix == "deploy-app-"
+            return {"tag_name": "deploy-app-20261204-091500-abc1234"}
+
+        def list_releases(self, owner, name, limit=20):
+            raise AssertionError("semver fallback should not run when a deploy-app marker exists")
+
+        def compare_refs(self, owner, name, base, head):
+            self.bases.append((base, head))
+            return {
+                "ahead_by": 1,
+                "commits": [
+                    {
+                        "sha": "def",
+                        "html_url": "https://github.com/acme/mobile/commit/def",
+                        "commit": {"message": "MYL-11: fix schedule stop"},
+                    }
+                ],
+            }
+
+    target = SimpleNamespace(
+        repo="acme/mobile",
+        dispatch_repo="acme/deploy",
+        workflows=["deploy.yml"],
+    )
+    monkeypatch.setattr("bigas.resources.devops.config.resolve_deploy_target", lambda **kwargs: target)
+
+    class Cfg:
+        def base_branch_for_repo(self, repo):
+            return "main"
+
+    monkeypatch.setattr(
+        "bigas.resources.product.jira_automation.config.JiraAutomationConfig.from_env",
+        lambda: Cfg(),
+    )
+
+    git = Git()
+    result = fetch_deploy_freshness(
+        git,
+        {
+            "key": "MYL",
+            "mode": "versioned",
+            "release_mode": "development",
+            "version": "",
+            "need_latest": False,
+        },
+    )
+    assert git.bases == [("deploy-app-20261204-091500-abc1234", "main")]
+    assert result["ahead"] is True
+    assert result["pending"] == [
+        {
+            "key": "",
+            "title": "MYL-11: fix schedule stop",
+            "url": "https://github.com/acme/mobile/commit/def",
+        }
+    ]
+
+
+def test_tag_ahead_lists_branch_commits_when_no_baseline(monkeypatch):
+    from types import SimpleNamespace
+
+    from bigas.cockpit_freshness import fetch_deploy_freshness, reset_cache_for_tests
+
+    reset_cache_for_tests()
+
+    class Git:
+        def latest_release_with_prefix(self, owner, name, prefix):
+            return None
+
+        def list_releases(self, owner, name, limit=20):
+            return []
+
+        def list_commits(self, owner, name, *, sha, limit=20):
+            assert sha == "main"
+            return [
+                {
+                    "sha": "e4bc",
+                    "html_url": "https://github.com/acme/mobile/commit/e4bc",
+                    "commit": {
+                        "message": "MYL-11: Stopping a recurring schedule removes it from Active schedules (#10)"
+                    },
+                },
+                {
+                    "sha": "153f",
+                    "html_url": "https://github.com/acme/mobile/commit/153f",
+                    "commit": {"message": "MYL-10: Manage recurring deed schedules in Journal (#9)"},
+                },
+            ]
+
+        def compare_refs(self, owner, name, base, head):
+            raise AssertionError("no baseline — should list branch commits")
+
+    target = SimpleNamespace(
+        repo="acme/mobile",
+        dispatch_repo="acme/deploy",
+        workflows=["deploy.yml"],
+    )
+    monkeypatch.setattr("bigas.resources.devops.config.resolve_deploy_target", lambda **kwargs: target)
+
+    class Cfg:
+        def base_branch_for_repo(self, repo):
+            return "main"
+
+    monkeypatch.setattr(
+        "bigas.resources.product.jira_automation.config.JiraAutomationConfig.from_env",
+        lambda: Cfg(),
+    )
+
+    result = fetch_deploy_freshness(
+        Git(),
+        {
+            "key": "MYL",
+            "mode": "versioned",
+            "release_mode": "development",
+            "version": "",
+            "need_latest": False,
+        },
+    )
+    assert result["ahead"] is True
+    assert result["pending_count"] == 2
+    assert result["pending"][0]["title"].startswith("MYL-11:")
+    assert result["pending"][1]["title"].startswith("MYL-10:")
+
+
+def test_workflow_ahead_lists_branch_commits_when_no_successful_deploy(monkeypatch):
+    from types import SimpleNamespace
+
+    from bigas.cockpit_freshness import fetch_deploy_freshness, reset_cache_for_tests
+
+    reset_cache_for_tests()
+
+    class Git:
+        def list_workflow_runs(self, owner, name, workflow, branch=None, limit=10):
+            return [
+                {
+                    "conclusion": "failure",
+                    "head_sha": "sha-fail",
+                    "head_branch": "main",
+                    "updated_at": "2026-12-02T17:00:00Z",
+                }
+            ]
+
+        def list_commits(self, owner, name, *, sha, limit=20):
+            return [
+                {
+                    "sha": "aaa",
+                    "html_url": "https://github.com/mckort/bigas/commit/aaa",
+                    "commit": {"message": "BIG-1: first ship"},
+                }
+            ]
+
+        def get_ref_sha(self, owner, name, ref):
+            raise AssertionError("no successful deploy — should not compare SHAs")
+
+    target = SimpleNamespace(
+        repo="mckort/bigas",
+        dispatch_repo="mckort/bigas",
+        workflows=["deploy.yml"],
+    )
+    monkeypatch.setattr("bigas.resources.devops.config.resolve_deploy_target", lambda **kwargs: target)
+
+    class Cfg:
+        def base_branch_for_repo(self, repo):
+            return "main"
+
+    monkeypatch.setattr(
+        "bigas.resources.product.jira_automation.config.JiraAutomationConfig.from_env",
+        lambda: Cfg(),
+    )
+
+    result = fetch_deploy_freshness(
+        Git(),
+        {
+            "key": "BIG",
+            "mode": "versioned",
+            "release_mode": "development",
+            "version": "",
+            "need_latest": False,
+        },
+    )
+    assert result["ahead"] is True
+    assert result["pending"] == [
+        {
+            "key": "",
+            "title": "BIG-1: first ship",
+            "url": "https://github.com/mckort/bigas/commit/aaa",
+        }
+    ]
 
 
 def test_lookup_deploy_freshness_does_not_wait_out_a_hung_worker(monkeypatch):

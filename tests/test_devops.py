@@ -33,6 +33,7 @@ from bigas.resources.devops.service import (
     filter_unchanged_workflows,
     get_deployment_status,
     path_deploy_components,
+    stamp_cross_repo_deploy_marker,
     trigger_deployment,
 )
 
@@ -835,3 +836,45 @@ def test_trigger_deployment_does_not_restamp_current_prod_sha(monkeypatch):
     assert result["triggered"] == []
     assert result["prod_markers"] == []
     assert fake.prereleases == []
+
+
+class _CrossRepoMarkerClient:
+    def __init__(self):
+        self.prereleases = []
+        self._marker = None
+
+    def get_commit_sha(self, owner, repo, ref):
+        if str(ref).startswith("deploy-app-"):
+            return "live-sha"
+        return "live-sha"
+
+    def latest_release_with_prefix(self, owner, repo, prefix):
+        return self._marker
+
+    def create_prerelease(self, owner, repo, *, tag_name, target_sha, name, body):
+        created = {
+            "tag_name": tag_name,
+            "target_sha": target_sha,
+            "name": name,
+            "body": body,
+            "html_url": f"https://github.com/{owner}/{repo}/releases/tag/{tag_name}",
+        }
+        self.prereleases.append(created)
+        self._marker = {"tag_name": tag_name}
+        return created
+
+
+def test_stamp_cross_repo_deploy_marker_creates_deploy_app_prerelease():
+    client = _CrossRepoMarkerClient()
+    marker = stamp_cross_repo_deploy_marker(client, "mckort", "mylifesdeed", "main")
+    assert marker is not None
+    assert marker["tag_name"].startswith("deploy-app-")
+    assert marker["sha"] == "live-sha"
+    assert len(client.prereleases) == 1
+
+
+def test_stamp_cross_repo_deploy_marker_skips_when_already_at_sha():
+    client = _CrossRepoMarkerClient()
+    client._marker = {"tag_name": "deploy-app-20261204-090000-live"}
+    assert stamp_cross_repo_deploy_marker(client, "mckort", "mylifesdeed", "main") is None
+    assert client.prereleases == []
