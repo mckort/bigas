@@ -400,7 +400,6 @@ function workingExternalLinks(item) {
   if (prUrl) links.push({ href: prUrl, label: 'PR' })
   if (agentUrl) links.push({ href: agentUrl, label: 'Fix agent' })
   if (runUrl && runUrl !== prUrl && runUrl !== agentUrl) links.push({ href: runUrl, label: 'Run' })
-  if (!links.length && runUrl) links.push({ href: runUrl, label: 'Run' })
   return links
 }
 
