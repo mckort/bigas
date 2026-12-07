@@ -4,6 +4,32 @@ First off, thank you for considering contributing to Bigas! It's people like you
 
 For **architecture**, **service design**, and **API implementation details** (including ads caching, storage layout, and data flow), see [docs/architecture.md](docs/architecture.md).
 
+## Fork to contribute
+
+The first step to contributing is to fork the repository on GitHub:
+
+[![Fork](https://img.shields.io/badge/Fork-Repo-blue?logo=github)](https://github.com/mckort/bigas/fork) [Fork Bigas on GitHub](https://github.com/mckort/bigas/fork)
+
+Then clone your fork and add `upstream` so you can sync with the main project:
+
+```bash
+git clone https://github.com/<your-username>/bigas.git
+cd bigas
+git remote add upstream https://github.com/mckort/bigas.git
+```
+
+Create a feature branch from `main` before you change code:
+
+```bash
+git checkout main
+git pull upstream main
+git checkout -b feature/<short-description>
+```
+
+To run Bigas on your machine, use the [MVP Quickstart](README.md#mvp-quickstart-under-5-minutes) in the README (`python scripts/setup.py`, then `docker compose up --build`). For a fuller tour of the product, see [docs/tutorial-set-up-a-virtual-ai-team.md](docs/tutorial-set-up-a-virtual-ai-team.md).
+
+If you are keeping a **private fork** with custom MCP tools or proprietary integrations, see [Fork to add custom tools and integrations](docs/agent-gateway.md#fork-to-add-custom-tools-and-integrations) in the agent gateway docs (tool wiring and staying in sync with upstream).
+
 ## How Can I Contribute?
 
 There are many ways to contribute, from writing tutorials or blog posts, improving the documentation, submitting bug reports and feature requests or writing code which can be incorporated into Bigas itself.
@@ -27,7 +53,7 @@ If you have an idea for a new feature or an enhancement to an existing one, plea
 
 ### Submitting Pull Requests
 
-1. Fork the repository and create your branch from `main`.
+1. Ensure you have forked the repo and created a feature branch from `main` as described in [Fork to contribute](#fork-to-contribute).
 2. If you've added code that should be tested, add tests.
 3. If you've changed APIs, update the documentation.
 4. Ensure the test suite passes.
@@ -59,7 +85,7 @@ The global registry in `bigas/registry.py`:
 - Instantiates only those where `is_configured()` returns `True`
 - Exposes active providers via `GET /mcp/providers`
 
-New tools you add via `@register_tool` appear in `GET /mcp/manifest` and are also available via the MCP JSON-RPC endpoint `POST /mcp` (methods `tools/list` and `tools/call`); no extra wiring is needed.
+A new MCP tool is not picked up from `@register_tool` alone: `combined_manifest()` does not read `_TOOL_REGISTRY` today. You still need a blueprint route and a matching entry in that area’s `get_manifest()`. For the full pattern (including fork-only tools), see [Fork to add custom tools and integrations](docs/agent-gateway.md#fork-to-add-custom-tools-and-integrations).
 
 ### Example: QuickBooks finance provider
 
