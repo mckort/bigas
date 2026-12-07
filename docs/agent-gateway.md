@@ -228,6 +228,100 @@ pytest tests/e2e/test_agent_mcp_goal_task.py -v
 ```
 
 Goal-linked work uses the normal board MCP tools; there is no separate OKR tool namespace.
+
+## Fork to add custom tools and integrations
+
+Upstream Bigas ships a curated MCP catalog for marketing, product, CTO, DevOps, chat, and outbound email. When you need **proprietary or company-specific** tools — internal warehouses, private billing APIs, custom CRM connectors, niche SaaS, or runners that must never live in a public repo — **fork the repository**, add tools in your fork, and point outside agents at your deployment.
+
+**[Fork mckort/bigas on GitHub](https://github.com/mckort/bigas/fork)** (same link as the README “Fork & Run Locally” badge), then clone your fork and run Bigas locally or on Cloud Run as usual.
+
+### Why fork instead of configuring upstream
+
+- Custom tools are **Python code** beside the gateway, not a runtime plugin loader.
+- Secrets and internal URLs stay in **your** fork and env, not in open source.
+- You keep **Look / Propose / Operate** policy, approvals, and per-project gates for every new tool you add.
+
+### How tools are wired today
+
+Outside agents call tools through **`POST /mcp`** (JSON-RPC `tools/list` and `tools/call`). The tool catalog comes from resource blueprints, not from a separate plugin registry:
+
+1. Each area exposes Flask routes on a blueprint with `url_prefix='/mcp/tools'` (for example `bigas/resources/product/endpoints.py`, and the matching `marketing`, `cto`, `devops`, `chat`, and `email/outbound_endpoints` modules).
+2. The same file exports **`get_manifest()`**, whose `tools` list names each tool, its `path`, `method`, and JSON Schema–style **`parameters`**.
+3. **`combined_manifest()`** in `app.py` (served at `GET /mcp/manifest`) merges those manifests and feeds the MCP gateway.
+
+`bigas/tools.py` defines a `@register_tool` decorator and `_TOOL_REGISTRY`, but **`combined_manifest()` does not read that registry today**. Implement custom tools with a blueprint route plus a matching `get_manifest()` entry.
+
+### Step-by-step: add a custom tool
+
+1. **Pick an area** — reuse `product`, `devops`, `cto`, or `marketing` when the tool fits; or add a new `bigas/resources/<your_area>/endpoints.py` blueprint.
+2. **Add the route** on that blueprint (path is relative to `/mcp/tools`):
+
+   ```python
+   @product_bp.route("/query_internal_warehouse", methods=["POST"])
+   def query_internal_warehouse():
+       payload = request.get_json(silent=True) or {}
+       sku = (payload.get("sku") or "").strip()
+       if not sku:
+           return jsonify({"error": "sku is required"}), 400
+       # Call your internal API or database here.
+       return jsonify({"sku": sku, "on_hand": 42})
+   ```
+
+3. **Add the manifest entry** in the same file’s `get_manifest()` (extend the existing `tools` list):
+
+   ```python
+   {
+       "name": "query_internal_warehouse",
+       "description": "Query proprietary inventory for a SKU.",
+       "path": "/mcp/tools/query_internal_warehouse",
+       "method": "POST",
+       "parameters": {
+           "type": "object",
+           "properties": {
+               "sku": {"type": "string", "description": "Internal SKU"},
+           },
+           "required": ["sku"],
+       },
+   }
+   ```
+
+4. **Set gateway policy** in `bigas/gateway/tiers.py`:
+   - Add `"query_internal_warehouse": LOOK` (or `PROPOSE` / `ACT`) to **`TOOL_TIERS`**.
+   - If the tool deploys, deletes production data, publishes externally, or **spends money**, also add its name to **`IRREVERSIBLE_TOOLS`** or **`FINANCIAL_TOOLS`** so Operate still waits for **Needs you**.
+   - Unlisted tools default to **Act** (held until classified).
+
+5. **Register a new service** when you add a new domain: extend **`CATALOG`** in `bigas/gateway/services.py` (read vs write tool sets and `write_available`). Put the tool in the right service’s `read_tools` or `write_tools` list.
+
+6. **Register a new blueprint** (only when you created a new area): `app.register_blueprint(...)` in `app.py` and import its `get_manifest()` inside **`combined_manifest()`** so `tools/list` sees your tool.
+
+### Verify locally
+
+- Confirm the tool appears: `curl -s http://127.0.0.1:8080/mcp/manifest | jq '.tools[] | select(.name=="query_internal_warehouse")'`
+- Run the gateway E2E harness (in-process mock MCP client):
+
+  ```bash
+  pytest tests/e2e/test_agent_mcp_goal_task.py -v
+  ```
+
+- Add a focused unit test near the resource module if the tool has non-trivial logic.
+
+### Keep your fork close to upstream
+
+Point `upstream` at the canonical repo and merge or rebase regularly so you pick up gateway fixes, cockpit changes, and security updates:
+
+```bash
+git remote add upstream https://github.com/mckort/bigas.git   # once
+git fetch upstream
+git checkout main
+git merge upstream/main    # or: git rebase upstream/main
+```
+
+Resolve conflicts in your custom files; re-run tests after each sync.
+
+### Contributing back
+
+If a tool is **generic** and useful to other solo founders (standard Linear, Notion, Stripe, or similar integrations with no private endpoints), consider opening a pull request to [mckort/bigas](https://github.com/mckort/bigas) instead of maintaining it only in your fork. See [CONTRIBUTING.md](../CONTRIBUTING.md) for provider patterns (upstream may evolve separately from your fork-only tools).
+
 ## Not in this version
 
 Per-argument rules (for example "only this repo"), approve-for-24-hours grants, and proxying other MCP servers (Accounted, GitHub) through the same levels. Advanced: an agent's tool list can be narrowed with `allow_tools` / `deny_tools` through `PATCH /api/gateway/agents/<id>`.
