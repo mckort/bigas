@@ -109,21 +109,6 @@ class InternalTicketAutomation:
 
         from bigas.tickets.claims import finish_automation_claim, try_automation_claim
 
-        ok_claim, claim_reason = try_automation_claim(issue_key)
-        if not ok_claim:
-            quota.release()
-            _IDEMPOTENCY.clear(cache_key)
-            self._adapter.add_comment(
-                issue_key,
-                f"{BIGAS_COMMENT_MARKER} Skipped AI run: {claim_reason}",
-            )
-            return {
-                "ok": True,
-                "skipped": True,
-                "reason": "claim_held",
-                "detail": claim_reason,
-            }
-
         jira = self._adapter
         # Up next gate must run AFTER finish_automation_claim. Otherwise Design
         # still holds the worker claim when Implement tries to claim again, and
@@ -131,6 +116,21 @@ class InternalTicketAutomation:
         pending_gate: Optional[str] = None
         result: Dict[str, Any] = {}
         try:
+            ok_claim, claim_reason = try_automation_claim(issue_key)
+            if not ok_claim:
+                quota.release()
+                _IDEMPOTENCY.clear(cache_key)
+                self._adapter.add_comment(
+                    issue_key,
+                    f"{BIGAS_COMMENT_MARKER} Skipped AI run: {claim_reason}",
+                )
+                return {
+                    "ok": True,
+                    "skipped": True,
+                    "reason": "claim_held",
+                    "detail": claim_reason,
+                }
+
             if handler == HANDLER_RESEARCH:
                 result = ResearchDescribeHandler(jira=jira).run(
                     issue_key=issue_key,
