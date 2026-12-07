@@ -129,7 +129,7 @@ const SPECIALISTS = [
   {
     name: 'CFO',
     role: 'Cost and books',
-    detail: 'AI and cloud spend plus month-to-date books, with anything unusual flagged.',
+    detail: 'AI and cloud spend charts plus month-to-date books, with anything unusual flagged.',
   },
   {
     name: 'Marketing',

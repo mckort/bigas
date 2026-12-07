@@ -66,7 +66,45 @@ _FEATURE_LABELS = {
     "llm.living_analysis": "Living analysis",
     "llm.analysis": "Company analysis",
 }
+_AREA_LABELS = {
+    "Engineering (PR + autofix)": "Engineering (PR + autofix)",
+    "VCFA analysis": "VCFA analysis",
+    "Search (Tavily)": "Search (Tavily)",
+    "Ops / chat / other": "Ops / chat / other",
+}
+_FEATURE_BUCKET_RULES = (
+    ("Engineering (PR + autofix)", ("cto_pr_review", "cto_autofix")),
+    ("VCFA analysis", ("llm.living_analysis", "llm.analysis")),
+)
+_TAVILY_BUCKET = "Search (Tavily)"
+_OTHER_BUCKET = "Ops / chat / other"
 _FEATURE_LIMIT = 12
+# Named feature series per day before the rest roll into "other".
+# SpendCharts.jsx uses the same cap (STACKED_SERIES_LIMIT).
+_SERIES_FEATURE_LIMIT = 6
+
+
+def _feature_area(feature: str) -> str:
+    name = str(feature or "").strip()
+    for label, members in _FEATURE_BUCKET_RULES:
+        if name in members:
+            return label
+    if name.startswith("tavily"):
+        return _TAVILY_BUCKET
+    return _OTHER_BUCKET
+
+
+def _event_day(event: Dict[str, Any]) -> Optional[str]:
+    raw = str(event.get("started_at") or "").strip()
+    if not raw:
+        return None
+    try:
+        when = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return raw[:10] if len(raw) >= 10 and raw[4:5] == "-" else None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when.astimezone(timezone.utc).date().isoformat()
 
 
 def _label(name: str, known: Dict[str, str]) -> str:
@@ -114,11 +152,40 @@ def _is_invoice(event: Dict[str, Any]) -> bool:
     return event.get("cost_estimate") is False
 
 
+def _board_project(event: Dict[str, Any], *, repos, gcp_projects) -> str:
+    from bigas.providers.usage.base import UsageEvent
+    from bigas.resources.cto.usage.project_attribution import board_project_for_event
+
+    meta = event.get("meta") if isinstance(event.get("meta"), dict) else {}
+    try:
+        ev = UsageEvent(
+            provider=str(event.get("provider") or "other"),
+            source_id=str(event.get("source_id") or "cockpit"),
+            started_at=str(event.get("started_at") or ""),
+            feature=str(event.get("feature") or "other"),
+            est_cost_usd=_event_cost(event),
+            cost_estimate=not _is_invoice(event),
+            meta=meta,
+        )
+    except TypeError:
+        return "BIG"
+    return board_project_for_event(ev, repos=repos, gcp_projects=gcp_projects)
+
+
 def _sum_events(events: list, *, invoice: bool) -> Dict[str, Dict[str, float]]:
+    from bigas.resources.cto.usage.project_attribution import (
+        gcp_project_to_board_map,
+        repo_to_board_map,
+    )
+
     by_provider: Dict[str, float] = {}
     by_feature: Dict[str, float] = {}
     by_app: Dict[str, float] = {}
     by_tier: Dict[str, float] = {}
+    by_project: Dict[str, float] = {}
+    by_area: Dict[str, float] = {}
+    repos = repo_to_board_map()
+    gcp_projects = gcp_project_to_board_map()
     for event in events:
         if not isinstance(event, dict) or _is_invoice(event) != invoice:
             continue
@@ -129,13 +196,106 @@ def _sum_events(events: list, *, invoice: bool) -> Dict[str, Dict[str, float]]:
         feature = str(event.get("feature") or "other")
         meta = event.get("meta") if isinstance(event.get("meta"), dict) else {}
         app = str(meta.get("app") or "").strip() or "bigas"
+        project = _board_project(event, repos=repos, gcp_projects=gcp_projects)
+        area = _feature_area(feature)
         by_provider[provider] = by_provider.get(provider, 0.0) + cost
         by_feature[feature] = by_feature.get(feature, 0.0) + cost
         by_app[app] = by_app.get(app, 0.0) + cost
+        by_project[project] = by_project.get(project, 0.0) + cost
+        by_area[area] = by_area.get(area, 0.0) + cost
         tier = str(meta.get("model_tier") or "").strip()
         if tier:
             by_tier[tier] = by_tier.get(tier, 0.0) + cost
-    return {"providers": by_provider, "features": by_feature, "apps": by_app, "tiers": by_tier}
+    return {
+        "providers": by_provider,
+        "features": by_feature,
+        "apps": by_app,
+        "tiers": by_tier,
+        "projects": by_project,
+        "areas": by_area,
+    }
+
+
+def _daily_series(events: list) -> Dict[str, Any]:
+    """Compact day buckets for the spend dashboard (list-price vs invoice)."""
+    from bigas.resources.cto.usage.project_attribution import (
+        gcp_project_to_board_map,
+        repo_to_board_map,
+    )
+
+    repos = repo_to_board_map()
+    gcp_projects = gcp_project_to_board_map()
+    days: Dict[str, Dict[str, Any]] = {}
+    feature_totals: Dict[str, float] = {}
+
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        cost = _event_cost(event)
+        if cost is None or abs(cost) < 0.0005:
+            continue
+        day = _event_day(event)
+        if not day:
+            continue
+        bucket = days.setdefault(
+            day,
+            {
+                "date": day,
+                "list_price": 0.0,
+                "invoice": 0.0,
+                "by_project": {},
+                "by_area": {},
+                "by_feature": {},
+                "by_app": {},
+            },
+        )
+        feature = str(event.get("feature") or "other")
+        meta = event.get("meta") if isinstance(event.get("meta"), dict) else {}
+        app = str(meta.get("app") or "").strip() or "bigas"
+        project = _board_project(event, repos=repos, gcp_projects=gcp_projects)
+        area = _feature_area(feature)
+        if _is_invoice(event):
+            bucket["invoice"] = float(bucket["invoice"]) + cost
+            continue
+        bucket["list_price"] = float(bucket["list_price"]) + cost
+        by_project = bucket["by_project"]
+        by_area = bucket["by_area"]
+        by_feature = bucket["by_feature"]
+        by_app = bucket["by_app"]
+        by_project[project] = float(by_project.get(project) or 0) + cost
+        by_area[area] = float(by_area.get(area) or 0) + cost
+        by_feature[feature] = float(by_feature.get(feature) or 0) + cost
+        by_app[app] = float(by_app.get(app) or 0) + cost
+        feature_totals[feature] = feature_totals.get(feature, 0.0) + cost
+
+    top_features = {
+        name
+        for name, _ in sorted(feature_totals.items(), key=lambda kv: -kv[1])[:_SERIES_FEATURE_LIMIT]
+    }
+    rows = []
+    for day in sorted(days):
+        bucket = days[day]
+        by_feature = bucket["by_feature"]
+        if top_features:
+            kept = {k: v for k, v in by_feature.items() if k in top_features}
+            other = sum(v for k, v in by_feature.items() if k not in top_features)
+            if other:
+                # Events often use feature "other". Add the tail to that bucket
+                # instead of replacing spend that already ranked in the top.
+                kept["other"] = round(float(kept.get("other") or 0.0) + other, 4)
+            by_feature = kept
+        rows.append(
+            {
+                "date": day,
+                "list_price": _num(bucket["list_price"]),
+                "invoice": _num(bucket["invoice"]),
+                "by_project": {k: _num(v) for k, v in bucket["by_project"].items()},
+                "by_area": {k: _num(v) for k, v in bucket["by_area"].items()},
+                "by_feature": {k: _num(v) for k, v in by_feature.items()},
+                "by_app": {k: _num(v) for k, v in bucket["by_app"].items()},
+            }
+        )
+    return {"days": rows}
 
 
 def _invoice_lines(events: list) -> list:
@@ -195,13 +355,17 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
     totals = report.get("totals") if isinstance(report.get("totals"), dict) else {}
     events = report.get("events") if isinstance(report.get("events"), list) else []
     calls = _call_counts(totals.get("activity_by_feature"))
+    project_calls = _call_counts(totals.get("activity_by_project"))
     if events:
         grouped = _sum_events(events, invoice=False)
         providers, _ = _rows(grouped["providers"], known=_PROVIDER_LABELS)
         features, more = _rows(grouped["features"], known=_FEATURE_LABELS, calls=calls, limit=_FEATURE_LIMIT)
         apps, _ = _rows(grouped["apps"], known=_APP_LABELS)
         tiers, _ = _rows(grouped["tiers"], known=_TIER_LABELS)
+        projects, _ = _rows(grouped["projects"], known={}, calls=project_calls)
+        areas, _ = _rows(grouped["areas"], known=_AREA_LABELS)
         lines = _invoice_lines(events)
+        series = _daily_series(events)
     else:
         providers, _ = _rows(totals.get("by_provider"), known=_PROVIDER_LABELS)
         features, more = _rows(
@@ -209,15 +373,30 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
         )
         apps, _ = _rows(totals.get("by_app"), known=_APP_LABELS)
         tiers, _ = _rows(totals.get("by_model_tier"), known=_TIER_LABELS)
+        projects, _ = _rows(totals.get("by_project"), known={}, calls=project_calls)
+        area_map: Dict[str, float] = {}
+        raw_features = totals.get("by_feature")
+        feature_totals = raw_features if isinstance(raw_features, dict) else {}
+        for name, amount in feature_totals.items():
+            value = _num(amount)
+            if value is None:
+                continue
+            area = _feature_area(str(name))
+            area_map[area] = area_map.get(area, 0.0) + value
+        areas, _ = _rows(area_map, known=_AREA_LABELS)
         lines = []
+        series = {"days": []}
     return {
         "providers": providers,
         "features": features,
         "features_more": more,
         "apps": apps,
+        "projects": projects,
+        "areas": areas,
         "model_tiers": tiers,
         "invoice": {"amount": _num(totals.get("invoice_cost_usd")), "lines": lines},
         "pull_requests": _pull_requests(report),
+        "series": series,
     }
 
 
@@ -369,6 +548,9 @@ def _ai_spend() -> Dict[str, Any]:
         return {
             "configured": True,
             "currency": "USD",
+            "days": report.get("days") or 7,
+            "start": report.get("start"),
+            "end": report.get("end"),
             "week": week,
             "prior_week": before,
             "change_pct": change,
