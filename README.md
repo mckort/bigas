@@ -125,7 +125,8 @@ Four surfaces, one loop ([Getting started](#getting-started-from-first-card-to-p
 
 | Surface | Where | Role |
 |---|---|---|
-| **Cockpit** | `/` (also `/cockpit`) | The start page when you are signed in. When the **objectives** area is on, a **Goals** strip at the top summarizes each active Objective (headline KR, pace, linked work). **This week** is the summary. **AI working** shows cards in AI columns and running deploy pipelines. **Ship** has one card per deploy target. **Needs you** is one card per project for manual approvals and deploys waiting for your yes (swipe on a phone). **Weekly** holds the PM update, X posts, and CFO report. The page paints from `GET /api/cockpit?part=shell` and fills Needs you from `GET /api/cockpit?part=needs`. |
+| **Cockpit** | `/` (also `/cockpit`) | The start page when you are signed in. When the **objectives** area is on, a **Goals** strip at the top summarizes each active Objective (headline KR, pace, linked work). **This week** is the summary (including a **Social posts queue** tile when content is scheduled). **AI working** shows cards in AI columns and running deploy pipelines. **Ship** has one card per deploy target. **Needs you** is one card per project for manual approvals and deploys waiting for your yes (swipe on a phone). **Weekly** holds the PM update, X posts, and CFO report. The page paints from `GET /api/cockpit?part=shell` and fills Needs you from `GET /api/cockpit?part=needs`. |
+| **Social posts** | `/social-posts` | Per-project queued X copy (project key + handle), edit text and schedule, linked from the cockpit. Catalogs live under `data/social_post_catalogs/`. Cron: `POST /mcp/tools/post_scheduled_social`. |
 | **Board** | `/board` | The built-in, Jira-like work surface: tickets, columns, releases, and a human-gated AI workflow (research → plan → implement → reviewed PR). Jira is optional — connect it only if you already run a Jira board you want to keep. |
 | **Objectives** (optional) | `/objectives` | The quarter's scoreboard. You name the aim; Key Results hold the numbers; board cards link to a KR so shipping work and moving a metric are the same story. |
 | **Chat** | `/chat` | Chief of Staff by default, or any specialist directly. Agents reason, use tools, and take action (file a card, review a PR, draft copy) instead of handing you a checklist. |
@@ -1088,6 +1089,7 @@ Set up scheduled jobs in [Google Cloud Scheduler](https://console.cloud.google.c
 | Page analysis | `0 10 * * 2` | `.../analyze_underperforming_pages` |
 | LinkedIn portfolio | `0 9 * * 1` | `.../run_linkedin_portfolio_report` |
 | Weekly X post draft | `0 9 * * 1` | `.../generate_weekly_x_post` |
+| Scheduled social posts (queue) | `0 14 * * 1-5` | `.../mcp/tools/post_scheduled_social` |
 | Pass or Fund → VFA case blog | `0 9 * * 5` (Fri; in-app every other week from 2026-12-04) | `.../publish_passorfund_case_blog` |
 | Cleanup old reports | `0 2 1 * *` | `.../cleanup_old_reports` |
 | Cleanup chat activity | `0 2 * * 1` | `.../cleanup_old_activity` |

@@ -1,0 +1,74 @@
+{
+  "series": "ai-team-tips",
+  "title": "AI Team Tips",
+  "project_key": "BIG",
+  "channel": "x",
+  "account": "bigasmyaiteam",
+  "cadence": {
+    "weekdays_only": true,
+    "post_hour_utc": 14,
+    "minutes_between_posts": 0
+  },
+  "posts": [
+    {
+      "id": "tip-01",
+      "pillar": "AI Agents & Workflows",
+      "text": "AI agents shouldn't run wild in production.\n\nLet them research, code, and open PRs—but keep a human on merge and deploy.\n\nSpeed without the blast radius. #AIagents #BuildInPublic",
+      "tags": ["AIagents", "BuildInPublic"]
+    },
+    {
+      "id": "tip-02",
+      "pillar": "AI Agents & Workflows",
+      "text": "Stop stuffing everything into one mega system prompt.\n\nRoute to specialists: CTO for code, DevOps for CI, CFO for token spend.\n\nModular context, fewer hallucinations. #SoftwareEngineering #OpenSource",
+      "tags": ["SoftwareEngineering", "OpenSource"]
+    },
+    {
+      "id": "tip-03",
+      "pillar": "AI Agents & Workflows",
+      "text": "Brittle if/else agent chains break when inputs shift.\n\nUse reasoning-first tool selection: clean signatures, let the model pick calls from live state.\n\n#AI #MCP",
+      "tags": ["AI", "MCP"]
+    },
+    {
+      "id": "tip-04",
+      "pillar": "AI Agents & Workflows",
+      "text": "Chatbots hand you a to-do list.\n\nAgents should execute: read the card, pull git context, write tests, open a reviewable PR.\n\nDon't ask for advice. Ask for diffs. #Productivity #Developers",
+      "tags": ["Productivity", "Developers"]
+    },
+    {
+      "id": "tip-05",
+      "pillar": "MCP",
+      "text": "Custom API glue per agent framework is expensive tech debt.\n\nModel Context Protocol standardizes how LLMs reach tools and data over Streamable HTTP.\n\nOne protocol, any agent. #MCP #AIagents",
+      "tags": ["MCP", "AIagents"]
+    },
+    {
+      "id": "tip-06",
+      "pillar": "MCP",
+      "text": "Agent tests shouldn't need live cloud keys.\n\nSwap MCP endpoints from local mocks to production APIs without rewriting prompts.\n\nSame tools, safer iteration. #Testing #DevOps",
+      "tags": ["Testing", "DevOps"]
+    },
+    {
+      "id": "tip-07",
+      "pillar": "MCP",
+      "text": "Don't hand agents an admin API key.\n\nTier access: Look (read), Propose (PRs and drafts), Operate (deploy—with approval).\n\nLeast privilege applies to AI too. #AppSec #AI",
+      "tags": ["AppSec", "AI"]
+    },
+    {
+      "id": "tip-08",
+      "pillar": "Bigas & solo founder HQ",
+      "text": "Autonomous agents ship fast in the wrong direction unless you anchor work.\n\nTie every board card to quarterly OKRs. If it doesn't move a Key Result, don't run it.\n\n#Startup #OKR",
+      "tags": ["Startup", "OKR"]
+    },
+    {
+      "id": "tip-09",
+      "pillar": "Bigas & solo founder HQ",
+      "text": "Runaway agents show up on your credit card first.\n\nAudit token and cloud spend in the same loop as delivery—per card, with alerts when runs breach budget.\n\n#FinOps #AI",
+      "tags": ["FinOps", "AI"]
+    },
+    {
+      "id": "tip-10",
+      "pillar": "Bigas & solo founder HQ",
+      "text": "Solo founders don't have time for microservice glue.\n\nRun board, agent gateway, and MCP from one open-source HQ—Docker or Cloud Run, one LLM key, minutes to hello.\n\n#OpenSource #SoloFounder",
+      "tags": ["OpenSource", "SoloFounder"]
+    }
+  ]
+}

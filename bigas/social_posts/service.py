@@ -1,0 +1,287 @@
+"""CRUD, seeding, summary, and publish for scheduled social posts."""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from bigas.providers.notifications.x import XProvider, clamp_tweet
+from bigas.social_posts.accounts import account_for_project
+from bigas.social_posts.catalog import load_catalog
+from bigas.social_posts.models import normalize_post, normalize_schedule
+from bigas.social_posts.schedule import assign_series_schedule, due_posts
+from bigas.social_posts.store import get_social_post_store, new_post_id
+
+logger = logging.getLogger(__name__)
+
+
+class SocialPostsError(RuntimeError):
+    pass
+
+
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class SocialPostsService:
+    def __init__(self, *, store=None, x_provider: Optional[XProvider] = None) -> None:
+        self._store = store if store is not None else get_social_post_store()
+        self._x = x_provider if x_provider is not None else XProvider()
+
+    def _x_configured(self) -> bool:
+        accounts = getattr(self._x, "configured_accounts", None)
+        if callable(accounts):
+            try:
+                if accounts():
+                    return True
+            except Exception:
+                pass
+        return XProvider.is_configured()
+
+    def list_posts(
+        self,
+        *,
+        project_key: Optional[str] = None,
+        channel: Optional[str] = None,
+        status: Optional[str] = None,
+        ensure_catalog: bool = False,
+    ) -> List[Dict[str, Any]]:
+        rows = self._store.list_posts(project_key=project_key, channel=channel, status=status)
+        if ensure_catalog and not rows and load_catalog("ai-team-tips"):
+            try:
+                self.seed_series("ai-team-tips")
+            except SocialPostsError:
+                logger.debug("Default social catalog seed skipped", exc_info=True)
+            else:
+                rows = self._store.list_posts(
+                    project_key=project_key, channel=channel, status=status
+                )
+        return rows
+
+    def get_post(self, post_id: str) -> Dict[str, Any]:
+        row = self._store.get_post(post_id)
+        if not row:
+            raise SocialPostsError("Post not found")
+        return row
+
+    def update_post(self, post_id: str, fields: Dict[str, Any]) -> Dict[str, Any]:
+        allowed = {
+            k: v
+            for k, v in fields.items()
+            if k
+            in {
+                "text",
+                "status",
+                "scheduled_at",
+                "account",
+                "tags",
+                "pillar",
+                "sort_order",
+            }
+        }
+        if "text" in allowed:
+            allowed["char_count"] = len(str(allowed["text"] or ""))
+        allowed["updated_at"] = _utcnow()
+        row = self._store.patch_post(post_id, allowed)
+        if not row:
+            raise SocialPostsError("Post not found")
+        return row
+
+    def get_schedule(self, project_key: str, channel: str = "x") -> Dict[str, Any]:
+        stored = self._store.get_schedule(project_key, channel)
+        account = account_for_project(project_key) or ""
+        return {**stored, "account": account}
+
+    def update_schedule(
+        self,
+        project_key: str,
+        channel: str,
+        cadence: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        row = self._store.put_schedule(project_key, channel, cadence)
+        account = account_for_project(project_key) or ""
+        return {**row, "account": account}
+
+    def seed_series(self, series: str, *, force: bool = False) -> Dict[str, Any]:
+        catalog = load_catalog(series)
+        if not catalog:
+            raise SocialPostsError(f"Unknown catalog series '{series}'")
+        project_key = str(catalog.get("project_key") or "").strip().upper()
+        channel = str(catalog.get("channel") or "x").strip().lower()
+        account = str(catalog.get("account") or account_for_project(project_key) or "").strip().lower()
+        if not project_key:
+            raise SocialPostsError("Catalog missing project_key")
+        if self._store.has_series(project_key, series) and not force:
+            return {
+                "ok": True,
+                "seeded": 0,
+                "skipped": True,
+                "reason": "Series already loaded",
+                "series": series,
+                "project_key": project_key,
+            }
+        cadence = normalize_schedule(catalog.get("cadence") or {})
+        self._store.put_schedule(project_key, channel, cadence)
+        posts_raw = catalog.get("posts") or []
+        if not isinstance(posts_raw, list):
+            raise SocialPostsError("Catalog posts must be a list")
+        times = assign_series_schedule(len(posts_raw), cadence=cadence)
+        created = 0
+        for idx, item in enumerate(posts_raw):
+            if not isinstance(item, dict):
+                continue
+            catalog_id = str(item.get("id") or f"item-{idx + 1}").strip()
+            post_id = new_post_id(catalog_id, series, project_key)
+            if self._store.get_post(post_id) and not force:
+                continue
+            row = normalize_post(
+                {
+                    "post_id": post_id,
+                    "project_key": project_key,
+                    "channel": channel,
+                    "account": account,
+                    "text": item.get("text") or "",
+                    "status": "scheduled",
+                    "series": series,
+                    "catalog_id": catalog_id,
+                    "pillar": item.get("pillar") or "",
+                    "tags": item.get("tags") or [],
+                    "sort_order": idx + 1,
+                    "scheduled_at": times[idx] if idx < len(times) else "",
+                },
+                default_project=project_key,
+            )
+            if not row:
+                continue
+            self._store.put_post(row)
+            created += 1
+        return {
+            "ok": True,
+            "seeded": created,
+            "skipped": False,
+            "series": series,
+            "project_key": project_key,
+            "channel": channel,
+            "account": account,
+        }
+
+    def summary(self) -> Dict[str, Any]:
+        rows = self._store.list_posts()
+        by_project: Dict[str, Dict[str, Any]] = {}
+        for row in rows:
+            proj = row.get("project_key") or ""
+            ch = row.get("channel") or "x"
+            key = f"{proj}:{ch}"
+            bucket = by_project.setdefault(
+                key,
+                {
+                    "project_key": proj,
+                    "channel": ch,
+                    "account": row.get("account") or account_for_project(proj) or "",
+                    "scheduled_count": 0,
+                    "posted_count": 0,
+                    "paused_count": 0,
+                    "failed_count": 0,
+                    "next_post_at": "",
+                    "next_preview": "",
+                },
+            )
+            status = row.get("status") or ""
+            if status == "scheduled":
+                bucket["scheduled_count"] += 1
+                when = str(row.get("scheduled_at") or "")
+                if when and (not bucket["next_post_at"] or when < bucket["next_post_at"]):
+                    bucket["next_post_at"] = when
+                    text = str(row.get("text") or "").replace("\n", " ")
+                    bucket["next_preview"] = text[:96] + ("…" if len(text) > 96 else "")
+            elif status == "posted":
+                bucket["posted_count"] += 1
+            elif status == "paused":
+                bucket["paused_count"] += 1
+            elif status == "failed":
+                bucket["failed_count"] += 1
+        projects = sorted(by_project.values(), key=lambda p: p.get("project_key") or "")
+        return {
+            "configured": bool(projects),
+            "projects": projects,
+            "x_configured": XProvider.is_configured(),
+        }
+
+    def publish_due(
+        self,
+        *,
+        project_key: Optional[str] = None,
+        limit: int = 5,
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        rows = self._store.list_posts(project_key=project_key, status="scheduled")
+        candidates = due_posts(rows)[: max(1, min(limit, 20))]
+        if dry_run:
+            return {
+                "ok": True,
+                "dry_run": True,
+                "due": [
+                    {
+                        "post_id": r.get("post_id"),
+                        "project_key": r.get("project_key"),
+                        "scheduled_at": r.get("scheduled_at"),
+                    }
+                    for r in candidates
+                ],
+            }
+        if not self._x_configured():
+            return {"ok": False, "error": "X credentials not configured", "posted": [], "failed": []}
+        posted: List[Dict[str, Any]] = []
+        failed: List[Dict[str, Any]] = []
+        for row in candidates:
+            post_id = str(row.get("post_id") or "")
+            account = str(row.get("account") or account_for_project(row.get("project_key") or "") or "")
+            text = clamp_tweet(str(row.get("text") or ""))
+            if not text or not account:
+                self._store.patch_post(
+                    post_id,
+                    {
+                        "status": "failed",
+                        "error": "Missing text or X account",
+                        "updated_at": _utcnow(),
+                    },
+                )
+                failed.append({"post_id": post_id, "error": "Missing text or X account"})
+                continue
+            try:
+                ids = self._x.post_thread(account, [text])
+            except Exception as exc:
+                logger.error("Scheduled social post failed for %s", post_id, exc_info=True)
+                self._store.patch_post(
+                    post_id,
+                    {
+                        "status": "failed",
+                        "error": str(exc)[:500],
+                        "updated_at": _utcnow(),
+                    },
+                )
+                failed.append({"post_id": post_id, "error": str(exc)})
+                continue
+            tweet_id = ids[0] if ids else ""
+            url = f"https://x.com/{account}/status/{tweet_id}" if tweet_id else ""
+            updated = self._store.patch_post(
+                post_id,
+                {
+                    "status": "posted",
+                    "posted_at": _utcnow(),
+                    "x_tweet_id": tweet_id,
+                    "x_url": url,
+                    "error": None,
+                    "updated_at": _utcnow(),
+                },
+            )
+            posted.append(
+                {
+                    "post_id": post_id,
+                    "account": account,
+                    "tweet_id": tweet_id,
+                    "url": url,
+                    "project_key": updated.get("project_key") if updated else row.get("project_key"),
+                }
+            )
+        return {"ok": not failed or bool(posted), "posted": posted, "failed": failed}

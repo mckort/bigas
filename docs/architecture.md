@@ -239,6 +239,7 @@ Reports are cached in GCS by a SHA-256 hash of request parameters. Use `"force_r
    - Weekly analytics reports (`weekly_reports/`, default 30 days)
    - Raw ads API data (`raw_ads/`, default 30 days)
    - X post drafts (`x_drafts/`, default 48 hours TTL)
+   - **Social post queue** (`bigas_social_posts` / `bigas_social_schedules` in Firestore, or in-memory locally): version-controlled catalogs in `data/social_post_catalogs/`, UI at `/social-posts`, cockpit summary at `GET /api/cockpit/marketing`, publish via `POST /mcp/tools/post_scheduled_social` (scheduler auth). Weekly **approve-and-post** drafts (`generate_weekly_x_post`) stay separate from this queue.
    - QA proposal drafts (`qa_drafts/`, default 72 hours TTL)
    - Eval reports (`eval/`, default 90 days)
    - Ticket attachments (`ticket_attachments/`, default 90 days)

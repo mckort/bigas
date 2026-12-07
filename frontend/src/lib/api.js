@@ -464,6 +464,49 @@ export async function fetchCockpitMoney({ refresh = false } = {}) {
   return apiFetch(`/api/cockpit/money${refresh ? '?refresh=1' : ''}`)
 }
 
+export async function fetchCockpitMarketing() {
+  return apiFetch('/api/cockpit/marketing')
+}
+
+export async function fetchSocialPosts({ projectKey = '', channel = '', status = '', ensureCatalog = false } = {}) {
+  const params = new URLSearchParams()
+  if (projectKey) params.set('project_key', projectKey)
+  if (channel) params.set('channel', channel)
+  if (status) params.set('status', status)
+  if (ensureCatalog) params.set('ensure_catalog', '1')
+  const qs = params.toString()
+  return apiFetch(`/api/social-posts${qs ? `?${qs}` : ''}`)
+}
+
+export async function fetchSocialPostsSchedule(projectKey, channel = 'x') {
+  const params = new URLSearchParams({ project_key: projectKey, channel })
+  return apiFetch(`/api/social-posts/schedule?${params}`)
+}
+
+export async function updateSocialPostsSchedule(projectKey, cadence, channel = 'x') {
+  return apiFetch('/api/social-posts/schedule', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project_key: projectKey, channel, cadence }),
+  })
+}
+
+export async function seedSocialPosts(series = 'ai-team-tips', { force = false } = {}) {
+  return apiFetch('/api/social-posts/seed', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ series, force }),
+  })
+}
+
+export async function patchSocialPost(postId, body) {
+  return apiFetch(`/api/social-posts/${encodeURIComponent(postId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
 export async function fetchProductionPlan(projectKey, version = '') {
   const qs = version ? `?version=${encodeURIComponent(version)}` : ''
   return apiFetch(`/api/projects/${encodeURIComponent(projectKey)}/production${qs}`)
