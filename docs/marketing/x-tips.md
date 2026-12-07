@@ -2,6 +2,8 @@
 
 Ten standalone posts for `@bigasmyaiteam`, seeded from `data/social_post_catalogs/ai-team-tips.json`. Manage scheduling in the app at `/social-posts` (linked from the cockpit week summary).
 
+Editorial rewrite rules: [x-tips-rewrite-prompt.md](./x-tips-rewrite-prompt.md).
+
 ## Cadence (default)
 
 - One post per **weekday** at **14:00 UTC** until the series is exhausted.
@@ -11,16 +13,118 @@ Ten standalone posts for `@bigasmyaiteam`, seeded from `data/social_post_catalog
 
 | ID | Pillar | Chars | Hashtags |
 | --- | --- | ---: | --- |
-| tip-01 | AI Agents & Workflows | ≤280 | #AIagents #BuildInPublic |
-| tip-02 | AI Agents & Workflows | ≤280 | #SoftwareEngineering #OpenSource |
-| tip-03 | AI Agents & Workflows | ≤280 | #AI #MCP |
-| tip-04 | AI Agents & Workflows | ≤280 | #Productivity #Developers |
-| tip-05 | MCP | ≤280 | #MCP #AIagents |
-| tip-06 | MCP | ≤280 | #Testing #DevOps |
-| tip-07 | MCP | ≤280 | #AppSec #AI |
-| tip-08 | Bigas & solo founder HQ | ≤280 | #Startup #OKR |
-| tip-09 | Bigas & solo founder HQ | ≤280 | #FinOps #AI |
-| tip-10 | Bigas & solo founder HQ | ≤280 | #OpenSource #SoloFounder |
+| tip-01 | AI Agents & Workflows | 212 | #AIagents #BuildInPublic |
+| tip-02 | AI Agents & Workflows | 222 | #SoftwareEngineering #OpenSource |
+| tip-03 | AI Agents & Workflows | 225 | #AI #MCP |
+| tip-04 | AI Agents & Workflows | 249 | #Productivity #Developers |
+| tip-05 | MCP | 187 | #MCP #AIagents |
+| tip-06 | MCP | 192 | #Testing #DevOps |
+| tip-07 | MCP | 213 | #AppSec #AI |
+| tip-08 | Bigas & solo founder HQ | 188 | #Startup #OKR |
+| tip-09 | Bigas & solo founder HQ | 195 | #FinOps #AI |
+| tip-10 | Bigas & solo founder HQ | 201 | #OpenSource #SoloFounder |
+
+## Full text
+
+### tip-01
+
+```
+AI agents can ship code. Production still needs you.
+
+In Bigas, agents research, implement, review, autofix, and merge. Deploy waits for your yes.
+
+Speed to main. Human gate before users. #AIagents #BuildInPublic
+```
+
+### tip-02
+
+```
+One mega prompt for code, CI, and spend gets confused.
+
+Bigas routes to specialists instead: CTO for code, DevOps for CI, CFO for token spend.
+
+Each keeps its own context. Clearer judgment. #SoftwareEngineering #OpenSource
+```
+
+### tip-03
+
+```
+Hardcoding "if they say deploy, call deploy" breaks on the next wording.
+
+Bigas gives agents clear MCP tools and live state, then lets the model choose what to call.
+
+Same tools. Better judgment when the ask changes. #AI #MCP
+```
+
+### tip-04
+
+```
+Chatbots hand you a checklist. Agents should leave a PR.
+
+In Bigas, a board card becomes research, a plan, then code with review and autofix—through merge if you allow it.
+
+Don't ask for advice. Ask for a reviewable change. #Productivity #Developers
+```
+
+### tip-05
+
+```
+Wiring a custom API for every AI tool is expensive debt.
+
+Bigas speaks MCP over HTTP, so Cursor, Claude, Grok, or a script can use the same tools.
+
+One protocol. Any agent. #MCP #AIagents
+```
+
+### tip-06
+
+```
+Don't burn cloud keys just to test an agent.
+
+Bigas can run the same MCP tools against local mocks, then point at production when you're ready.
+
+Same prompts. Safer iteration. #Testing #DevOps
+```
+
+### tip-07
+
+```
+Don't give an agent the keys to everything.
+
+In Bigas, outside agents get Look, Propose, or Operate—plus per-project and per-service caps. Deploy still needs your approval.
+
+Least privilege for AI too. #AppSec #AI
+```
+
+### tip-08
+
+```
+Agents ship fast—including the wrong work.
+
+Bigas ties board cards to quarterly OKRs. If a task doesn't move a Key Result, don't run the agent on it.
+
+Direction before speed. #Startup #OKR
+```
+
+### tip-09
+
+```
+Runaway agents hit the credit card first.
+
+Bigas tracks AI and cloud spend in the cockpit—by project and agent—with budgets and alerts beside delivery.
+
+Cost is part of the ship loop. #FinOps #AI
+```
+
+### tip-10
+
+```
+Solo founders don't have time for glue code between tools.
+
+Bigas is one open-source HQ: board, agent gateway, and MCP. Docker or Cloud Run, one LLM key, minutes to first run.
+
+#OpenSource #SoloFounder
+```
 
 ## JSON schema (catalog files)
 
@@ -35,4 +139,5 @@ Runtime queue rows add `scheduled_at`, `status`, and X post ids after publish.
 ## Ops
 
 - **Seed:** `POST /api/social-posts/seed` with body `{ "series": "ai-team-tips" }` (idempotent).
+- **Refresh copy after catalog edits:** seed with `force: true`, or edit each row in `/social-posts` (catalog seed skips an already-loaded series).
 - **Publish due:** Cloud Scheduler calls `POST /mcp/tools/post_scheduled_social` (same access key as other cron jobs). Only rows with a valid `scheduled_at` at or before now are sent. Each row is marked `publishing` before the X call so a retry does not post it twice.
