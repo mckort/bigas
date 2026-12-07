@@ -180,7 +180,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
 
             <Card
               title="Spend over time"
-              hint="Daily list-price distribution. Switch the stack below."
+              hint="Daily spend distribution (list-price or invoice). Switch the stack below."
             >
               <div className="flex flex-wrap gap-1.5 mb-3" role="tablist" aria-label="Time series dimension">
                 {[
