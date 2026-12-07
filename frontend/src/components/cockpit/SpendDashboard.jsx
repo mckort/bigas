@@ -147,8 +147,8 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
 
             <p className="text-[11px] text-muted">
               AI costs are the internal estimate for Cursor, LLM logs, and Tavily. GCP invoice is Cloud Billing
-              (about one day lag). Do not add Gemini invoice lines to llm_logs Gemini. Shared VM and AuraLearn
-              bill on a separate Cloud Billing account — export that account too or SHARED_VM / AURA stay empty.
+              (about one day lag). Do not add Gemini invoice lines to llm_logs Gemini. Shared VM invoice rows
+              come from multiple-websites-491407.gcp_billing (first rows can take a few hours after export).
             </p>
 
             <div className="grid gap-4 lg:grid-cols-2">
@@ -168,7 +168,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
                 <DonutChart
                   rows={breakdown.invoice?.projects}
                   total={breakdown.invoice?.amount}
-                  empty="No invoice project totals yet. Shared VM needs billing export on My Billing Account."
+                  empty="No invoice project totals yet. Shared VM appears after the first export rows land."
                 />
               </Card>
               <Card title="GCP invoice by GCP project id" hint="Raw billing project.id">
@@ -246,7 +246,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
                     {formatUsd(breakdown.invoice.amount)} this window
                     {(breakdown.invoice.projects || []).some((p) => p.name === 'SHARED_VM')
                       ? ' · includes Shared VM'
-                      : ' · Shared VM missing until My Billing Account is exported'}
+                      : ' · Shared VM pending first billing-export rows'}
                   </p>
                   <BarChart rows={breakdown.invoice.lines} empty="No invoice lines." />
                 </>

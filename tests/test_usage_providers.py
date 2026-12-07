@@ -1172,6 +1172,7 @@ class GcpBillingTests(unittest.TestCase):
             "GOOGLE_CLOUD_PROJECT": "demo-proj",
             "BIGAS_USAGE_PROVIDERS": "gcp_billing",
             "BIGAS_GCP_BILLING_DATASET": "gcp_billing",
+            "BIGAS_GCP_BILLING_PROJECTS": "demo-proj",
             "BIGAS_BILLING_ACCOUNT": "011097-9C6611-22F8ED",
         },
         clear=False,
@@ -1180,7 +1181,7 @@ class GcpBillingTests(unittest.TestCase):
         from bigas.providers.usage.gcp_billing import GcpBillingUsageProvider
 
         provider = GcpBillingUsageProvider()
-        with patch.object(provider, "_list_table_ids", side_effect=lambda ds: (
+        with patch.object(provider, "_list_table_ids", side_effect=lambda ds, project=None: (
             [] if ds == "gcp_billing" else ["gcp_billing_export_v1_011097_9C6611_22F8ED"]
         )), patch.object(
             provider, "_list_dataset_ids", return_value=["gcp_billing", "billing_export"]
@@ -1197,6 +1198,7 @@ class GcpBillingTests(unittest.TestCase):
             "GOOGLE_CLOUD_PROJECT": "demo-proj",
             "BIGAS_USAGE_PROVIDERS": "gcp_billing",
             "BIGAS_GCP_BILLING_DATASET": "gcp_billing",
+            "BIGAS_GCP_BILLING_PROJECTS": "demo-proj",
             "BIGAS_BILLING_ACCOUNT": "",
         },
         clear=False,
@@ -1219,6 +1221,41 @@ class GcpBillingTests(unittest.TestCase):
             [
                 "demo-proj.gcp_billing.gcp_billing_export_v1_011097_9C6611_22F8ED",
                 "demo-proj.gcp_billing.gcp_billing_export_v1_015106_B9A502_8317B4",
+            ],
+        )
+
+    @patch.dict(
+        "os.environ",
+        {
+            "GOOGLE_CLOUD_PROJECT": "demo-proj",
+            "BIGAS_USAGE_PROVIDERS": "gcp_billing",
+            "BIGAS_GCP_BILLING_DATASET": "gcp_billing",
+            "BIGAS_GCP_BILLING_PROJECTS": "",
+            "BIGAS_BILLING_ACCOUNT": "",
+        },
+        clear=False,
+    )
+    def test_resolve_tables_includes_shared_vm_export_project(self):
+        from bigas.providers.usage.gcp_billing import GcpBillingUsageProvider
+
+        provider = GcpBillingUsageProvider()
+
+        def tables_for(dataset, project=None):
+            if project == "multiple-websites-491407" and dataset == "gcp_billing":
+                return ["gcp_billing_export_v1_015106_B9A502_8317B4"]
+            if (project in (None, "demo-proj")) and dataset == "gcp_billing":
+                return ["gcp_billing_export_v1_011097_9C6611_22F8ED"]
+            return []
+
+        with patch.object(provider, "_list_table_ids", side_effect=tables_for), patch.object(
+            provider, "_list_dataset_ids", return_value=["gcp_billing"]
+        ):
+            tables = provider._resolve_tables()
+        self.assertEqual(
+            tables,
+            [
+                "demo-proj.gcp_billing.gcp_billing_export_v1_011097_9C6611_22F8ED",
+                "multiple-websites-491407.gcp_billing.gcp_billing_export_v1_015106_B9A502_8317B4",
             ],
         )
 

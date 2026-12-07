@@ -60,17 +60,43 @@ _SERVICE_FEATURES: Tuple[Tuple[str, str], ...] = (
 )
 
 
+# Shared VM / AuraLearn bill here; export lands in this project's BigQuery.
+_SHARED_VM_BILLING_EXPORT_PROJECT = "multiple-websites-491407"
+
+
 def _dataset_id() -> str:
     return (os.environ.get("BIGAS_GCP_BILLING_DATASET") or "gcp_billing").strip()
+
+
+def _billing_export_projects(home_project: str) -> List[str]:
+    """GCP projects whose ``gcp_billing`` datasets may hold export tables.
+
+    Default: home project (Firebase Payment export) + ``multiple-websites-491407``
+    (My Billing Account / Shared VM export). Override with
+    ``BIGAS_GCP_BILLING_PROJECTS`` (CSV).
+    """
+    raw = (os.environ.get("BIGAS_GCP_BILLING_PROJECTS") or "").strip()
+    if raw:
+        out: List[str] = []
+        for part in raw.split(","):
+            pid = part.strip()
+            if pid and pid not in out:
+                out.append(pid)
+        return out
+    out = []
+    for pid in (home_project, _SHARED_VM_BILLING_EXPORT_PROJECT):
+        p = (pid or "").strip()
+        if p and p not in out:
+            out.append(p)
+    return out
 
 
 def _billing_account_table_suffixes() -> List[str]:
     """Optional ``BIGAS_BILLING_ACCOUNT`` / CSV of account ids → table suffixes.
 
-    Unset means every ``gcp_billing_export_v1_*`` table in the dataset. Shared VM
-    (``multiple-websites-491407``) and AuraLearn bill on a second account
-    (``015106-B9A502-8317B4``); that account needs its own Standard usage cost
-    export into the same BigQuery dataset or SHARED_VM / AURA stay empty.
+    Unset means every ``gcp_billing_export_v1_*`` table in each scanned dataset.
+    Shared VM and AuraLearn bill on ``015106-B9A502-8317B4``; that export is in
+    ``multiple-websites-491407.gcp_billing`` (see ``BIGAS_GCP_BILLING_PROJECTS``).
     """
     raw = (os.environ.get("BIGAS_BILLING_ACCOUNT") or "").strip()
     if not raw:
@@ -274,37 +300,52 @@ class GcpBillingUsageProvider(UsageProvider):
         """All Cloud Billing export tables to query (UNION ALL).
 
         ``BIGAS_GCP_BILLING_TABLE`` forces a single table. Otherwise every
-        ``gcp_billing_export_*`` table in the preferred dataset (and fallback
-        datasets) is used. Optional ``BIGAS_BILLING_ACCOUNT`` CSV limits which
-        account suffixes are included.
+        ``gcp_billing_export_*`` table in the preferred dataset is collected from
+        each project in ``BIGAS_GCP_BILLING_PROJECTS`` (default: home + Shared VM
+        project). Optional ``BIGAS_BILLING_ACCOUNT`` CSV limits account suffixes.
         """
         explicit = (os.environ.get("BIGAS_GCP_BILLING_TABLE") or "").strip()
         if explicit:
             return [explicit.replace(":", ".")]
         dataset = _dataset_id()
         suffixes = _billing_account_table_suffixes()
-        found = self._find_export_tables(dataset, suffixes=suffixes)
-        if found:
-            return found
-        # Export may have been pointed at another dataset in the same project.
-        for other in self._list_dataset_ids():
-            if other == dataset:
-                continue
-            found = self._find_export_tables(other, suffixes=suffixes)
-            if found:
-                logger.info(
-                    "Using Cloud Billing export tables %s (preferred dataset %s empty)",
-                    found,
-                    dataset,
-                )
-                return found
+        matched: List[str] = []
+        seen: set[str] = set()
+        for project in _billing_export_projects(self._project):
+            found = self._find_export_tables(
+                dataset, suffixes=suffixes, project=project
+            )
+            if not found:
+                # Export may have been pointed at another dataset in that project.
+                for other in self._list_dataset_ids(project=project):
+                    if other == dataset:
+                        continue
+                    found = self._find_export_tables(
+                        other, suffixes=suffixes, project=project
+                    )
+                    if found:
+                        logger.info(
+                            "Using Cloud Billing export tables %s "
+                            "(preferred dataset %s.%s empty)",
+                            found,
+                            project,
+                            dataset,
+                        )
+                        break
+            for table in found:
+                if table not in seen:
+                    seen.add(table)
+                    matched.append(table)
+        if matched:
+            return matched
         raise RuntimeError(
-            f"Cloud Billing export table not found in {self._project}.{dataset}. "
-            "Enable Standard usage cost export to that dataset in Cloud Console "
-            "(Billing → Billing export). Shared VM / AuraLearn use billing account "
-            "015106-B9A502-8317B4 — export that account too or those projects stay "
-            "empty. First rows can take a few hours; EU datasets backfill the "
-            "current and previous month."
+            f"Cloud Billing export table not found in "
+            f"{', '.join(_billing_export_projects(self._project))} "
+            f"(dataset {dataset}). Enable Standard usage cost export in Cloud "
+            "Console (Billing → Billing export). Shared VM / AuraLearn use "
+            "billing account 015106-B9A502-8317B4 → "
+            f"{_SHARED_VM_BILLING_EXPORT_PROJECT}.{dataset}. First rows can take "
+            "a few hours; EU datasets backfill the current and previous month."
         )
 
     def _find_export_table(
@@ -315,14 +356,19 @@ class GcpBillingUsageProvider(UsageProvider):
         return tables[0] if tables else None
 
     def _find_export_tables(
-        self, dataset: str, *, suffixes: Sequence[str]
+        self,
+        dataset: str,
+        *,
+        suffixes: Sequence[str],
+        project: Optional[str] = None,
     ) -> List[str]:
+        project_id = (project or self._project).strip()
         try:
-            names = self._list_table_ids(dataset)
+            names = self._list_table_ids(dataset, project=project_id)
         except Exception as e:
             logger.info(
                 "Could not list BigQuery dataset %s.%s: %s",
-                self._project,
+                project_id,
                 dataset,
                 e,
             )
@@ -335,20 +381,21 @@ class GcpBillingUsageProvider(UsageProvider):
                 )
                 for name in preferred:
                     if name in names:
-                        matched.append(f"{self._project}.{dataset}.{name}")
+                        matched.append(f"{project_id}.{dataset}.{name}")
                         break
             return matched
         for name in names:
             if any(name.startswith(prefix) for prefix in _EXPORT_TABLE_PREFIXES):
-                matched.append(f"{self._project}.{dataset}.{name}")
+                matched.append(f"{project_id}.{dataset}.{name}")
         return matched
 
-    def _list_dataset_ids(self) -> List[str]:
-        url = _BQ_DATASETS_URL.format(project=self._project)
+    def _list_dataset_ids(self, *, project: Optional[str] = None) -> List[str]:
+        project_id = (project or self._project).strip()
+        url = _BQ_DATASETS_URL.format(project=project_id)
         try:
             payload = self._get_json(url)
         except Exception as e:
-            logger.info("Could not list BigQuery datasets in %s: %s", self._project, e)
+            logger.info("Could not list BigQuery datasets in %s: %s", project_id, e)
             return []
         ids: List[str] = []
         for ds in payload.get("datasets") or []:
@@ -357,13 +404,16 @@ class GcpBillingUsageProvider(UsageProvider):
                 ids.append(str(ref))
         return ids
 
-    def _list_table_ids(self, dataset: str) -> List[str]:
-        url = _BQ_TABLES_URL.format(project=self._project, dataset=dataset)
+    def _list_table_ids(
+        self, dataset: str, *, project: Optional[str] = None
+    ) -> List[str]:
+        project_id = (project or self._project).strip()
+        url = _BQ_TABLES_URL.format(project=project_id, dataset=dataset)
         try:
             payload = self._get_json(url)
         except Exception as e:
             raise RuntimeError(
-                f"Could not list BigQuery dataset {self._project}.{dataset}: {e}"
+                f"Could not list BigQuery dataset {project_id}.{dataset}: {e}"
             ) from e
         ids: List[str] = []
         for table in payload.get("tables") or []:
