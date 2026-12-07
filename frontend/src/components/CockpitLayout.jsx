@@ -1037,6 +1037,19 @@ function SpendBreakdown({ money }) {
       <p className="text-xs text-muted mt-2 mb-4">
         This total is list price for AI tools. The cloud invoice is separate and is not added in.
       </p>
+      <p className="text-xs text-muted mb-4">
+        Prefer the full charts on the spend page — this list is a compact fallback.
+      </p>
+      {breakdown.projects?.length > 0 && (
+        <BreakdownSection title="By board project">
+          <AmountRows rows={breakdown.projects} currency="USD" total={ai.week} />
+        </BreakdownSection>
+      )}
+      {breakdown.areas?.length > 0 && (
+        <BreakdownSection title="By area">
+          <AmountRows rows={breakdown.areas} currency="USD" total={ai.week} />
+        </BreakdownSection>
+      )}
       <BreakdownSection title="By provider">
         <AmountRows rows={providers} currency="USD" total={ai.week} empty="No provider totals." />
       </BreakdownSection>
@@ -1302,7 +1315,7 @@ function WeekBreakdown({ kind, companyLabel, week, money, release, onOpenCard, o
   return null
 }
 
-function WeekTiles({ week, money, moneyError, onOpen }) {
+function WeekTiles({ week, money, moneyError, onOpen, onOpenSpend }) {
   const tiles = []
   if (week) {
     const top = Object.entries(week.shipped_by_project || {})
@@ -1358,7 +1371,7 @@ function WeekTiles({ week, money, moneyError, onOpen }) {
               ? (ai.top || []).map((t) => t.name).join(' · ')
               : `${ai.change_pct > 0 ? '+' : ''}${ai.change_pct}% vs the week before`
         }
-        onClick={() => onOpen('ai')}
+        onClick={() => (onOpenSpend ? onOpenSpend() : onOpen('ai'))}
       />,
     )
   }
@@ -1789,7 +1802,15 @@ function CommandProgress({ prompt, run }) {
   )
 }
 
-export default function CockpitLayout({ user, onSwitchView, onOpenSettings, onOpenChat, onDiscussTicket, onLogout }) {
+export default function CockpitLayout({
+  user,
+  onNavigate,
+  onSwitchView,
+  onOpenSettings,
+  onOpenChat,
+  onDiscussTicket,
+  onLogout,
+}) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [tab, setTab] = useState('week')
@@ -2831,6 +2852,7 @@ export default function CockpitLayout({ user, onSwitchView, onOpenSettings, onOp
               money={money}
               moneyError={moneyError}
               onOpen={(kind, company) => setDrawer({ type: 'breakdown', kind, company })}
+              onOpenSpend={() => (onNavigate ? onNavigate('/cockpit/spend') : setDrawer({ type: 'breakdown', kind: 'ai' }))}
             />
           </Section>
 

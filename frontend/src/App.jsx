@@ -6,6 +6,7 @@ import BoardLayout, { BOARD_URL_SYNC_EVENT } from './components/BoardLayout'
 import ObjectivesLayout from './components/ObjectivesLayout'
 import LearningsLayout from './components/LearningsLayout'
 import CockpitLayout from './components/CockpitLayout'
+import SpendDashboard from './components/cockpit/SpendDashboard'
 import AgentSettings from './components/AgentSettings'
 import MobileNav from './components/MobileNav'
 import { initAuth, subscribeAuth, logout } from './lib/auth'
@@ -240,14 +241,23 @@ export default function App() {
   return (
     <>
       {view === 'cockpit' || (view === 'objectives' && !featureEnabled('objectives')) ? (
-        <CockpitLayout
-          user={user}
-          onLogout={handleLogout}
-          onSwitchView={switchView}
-          onOpenSettings={openSettings}
-          onOpenChat={handleOpenChat}
-          onDiscussTicket={handleDiscussTicket}
-        />
+        locationPath === '/cockpit/spend' || locationPath.startsWith('/cockpit/spend/') ? (
+          <SpendDashboard
+            onBack={() => navigateTo('/cockpit')}
+            onOpenSettings={openSettings}
+            onLogout={handleLogout}
+          />
+        ) : (
+          <CockpitLayout
+            user={user}
+            onNavigate={navigateTo}
+            onLogout={handleLogout}
+            onSwitchView={switchView}
+            onOpenSettings={openSettings}
+            onOpenChat={handleOpenChat}
+            onDiscussTicket={handleDiscussTicket}
+          />
+        )
       ) : view === 'objectives' ? (
         <ObjectivesLayout
           user={user}

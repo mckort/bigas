@@ -1555,6 +1555,11 @@ def test_money_summary_keeps_cloud_invoice_out_of_the_list_price_breakdown(monke
     assert breakdown["providers"] == [{"name": "cursor", "label": "Cursor", "amount": 18.0}]
     assert breakdown["features"] == [{"name": "cto_pr_review", "label": "PR review", "amount": 18.0, "calls": 3}]
     assert breakdown["apps"] == [{"name": "bigas", "label": "Bigas", "amount": 18.0}]
+    assert breakdown["projects"][0]["name"] == "BIG"
+    assert breakdown["projects"][0]["amount"] == 18.0
+    assert breakdown["areas"] == [
+        {"name": "Engineering (PR + autofix)", "label": "Engineering (PR + autofix)", "amount": 18.0}
+    ]
     assert breakdown["model_tiers"] == [{"name": "judgment", "label": "Pro", "amount": 18.0}]
     assert breakdown["invoice"]["amount"] == 40.0
     assert breakdown["invoice"]["lines"] == [
@@ -1563,11 +1568,90 @@ def test_money_summary_keeps_cloud_invoice_out_of_the_list_price_breakdown(monke
     assert breakdown["pull_requests"] == [
         {"url": "https://github.com/mckort/bigas/pull/12", "amount": 4.5}
     ]
+    # Events in this fixture omit started_at, so the time series stays empty.
+    assert breakdown["series"] == {"days": []}
     agents = {row["id"]: row for row in out["ai"]["agents"]}
     assert agents["pr_review"]["cost_usd"] == 18.0
     assert agents["pr_review"]["calls"] == 3
     assert agents["pr_review"]["cost_per_call"] == 6.0
     assert agents["implement"]["cost_usd"] is None
+    cockpit_money.reset_cache_for_tests()
+
+
+def test_money_summary_builds_daily_series_for_spend_dashboard(monkeypatch):
+    from bigas import cockpit_money
+
+    cockpit_money.reset_cache_for_tests()
+    monkeypatch.setenv("BIGAS_USAGE_PROVIDERS", "llm_logs,gcp_billing")
+    monkeypatch.delenv("ACCOUNTED_CFO_COMPANIES", raising=False)
+    report = {
+        "days": 7,
+        "start": "2026-11-30T00:00:00+00:00",
+        "end": "2026-12-07T00:00:00+00:00",
+        "totals": {
+            "est_cost_usd": 10.0,
+            "invoice_cost_usd": 4.0,
+            "by_provider": {"llm_logs": 10.0, "gcp_billing": 4.0},
+            "by_feature": {"cto_pr_review": 6.0, "llm.living_analysis": 4.0},
+            "by_app": {"bigas": 6.0, "vcfieldassistant": 4.0},
+            "by_project": {"BIG": 6.0, "VFA": 4.0},
+            "activity_by_feature": {"cto_pr_review": 2, "llm.living_analysis": 1},
+            "activity_by_project": {"BIG": 2, "VFA": 1},
+        },
+        "events": [
+            {
+                "provider": "llm_logs",
+                "feature": "cto_pr_review",
+                "started_at": "2026-12-01T10:00:00Z",
+                "est_cost_usd": 6.0,
+                "cost_estimate": True,
+                "meta": {"app": "bigas"},
+            },
+            {
+                "provider": "llm_logs",
+                "feature": "llm.living_analysis",
+                "started_at": "2026-12-02T11:00:00Z",
+                "est_cost_usd": 4.0,
+                "cost_estimate": True,
+                "meta": {"app": "vcfieldassistant"},
+            },
+            {
+                "provider": "gcp_billing",
+                "feature": "gcp.gemini_invoice",
+                "started_at": "2026-12-02T12:00:00Z",
+                "est_cost_usd": 4.0,
+                "cost_estimate": False,
+                "meta": {
+                    "cost_kind": "invoice",
+                    "gcp_sku": "Gemini output",
+                    "gcp_project": "vcfieldassistant",
+                    "app": "vcfieldassistant",
+                },
+            },
+        ],
+        "top_prs": [],
+    }
+    monkeypatch.setattr("bigas.resources.cto.usage.service.fetch_ai_usage", lambda days=7: report)
+    monkeypatch.setattr(
+        "bigas.resources.cto.usage.service.enrich_with_prior_period",
+        lambda item: {**item, "prior_period": {"totals": {"est_cost_usd": 5}}},
+    )
+    out = cockpit_money.money_summary()
+    ai = out["ai"]
+    assert ai["days"] == 7
+    assert ai["week"] == 10.0
+    assert {row["name"]: row["amount"] for row in ai["breakdown"]["projects"]} == {"BIG": 6.0, "VFA": 4.0}
+    assert {row["name"]: row["amount"] for row in ai["breakdown"]["areas"]} == {
+        "Engineering (PR + autofix)": 6.0,
+        "VCFA analysis": 4.0,
+    }
+    days = {row["date"]: row for row in ai["breakdown"]["series"]["days"]}
+    assert days["2026-12-01"]["list_price"] == 6.0
+    assert days["2026-12-01"]["invoice"] == 0.0
+    assert days["2026-12-01"]["by_project"] == {"BIG": 6.0}
+    assert days["2026-12-02"]["list_price"] == 4.0
+    assert days["2026-12-02"]["invoice"] == 4.0
+    assert days["2026-12-02"]["by_area"]["VCFA analysis"] == 4.0
     cockpit_money.reset_cache_for_tests()
 
 
