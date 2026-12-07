@@ -51,8 +51,18 @@ function latencyLabel(ms) {
 }
 
 function ago(ts) {
-  if (!ts) return 'never'
-  const s = Math.max(0, Math.round(Date.now() / 1000 - Number(ts)))
+  if (ts == null || ts === '') return 'never'
+  let parsed
+  if (typeof ts === 'number') {
+    parsed = ts < 1e11 ? ts * 1000 : ts
+  } else if (typeof ts === 'string' && /^-?\d+(\.\d+)?$/.test(ts.trim())) {
+    const n = Number(ts.trim())
+    parsed = n < 1e11 ? n * 1000 : n
+  } else {
+    parsed = Date.parse(ts)
+  }
+  if (Number.isNaN(parsed)) return 'never'
+  const s = Math.max(0, Math.round((Date.now() - parsed) / 1000))
   if (s < 60) return 'just now'
   if (s < 3600) return `${Math.round(s / 60)} min ago`
   if (s < 86400) return `${Math.round(s / 3600)} h ago`
@@ -268,7 +278,7 @@ export default function AgentsDashboard({ onBack, onOpenSettings, onLogout }) {
                 <ul className="space-y-2">
                   {mcp.recent_errors.map((row, i) => (
                     <li
-                      key={`${row.timestamp}-${row.tool_name}-${i}`}
+                      key={`${row.timestamp || 'no-time'}-${row.tool_name || 'unknown'}-${row.status || ''}-${row.agent_id || ''}-${i}`}
                       className="flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-3 text-sm min-w-0 border-t border-border first:border-0 pt-2 first:pt-0"
                     >
                       <span className="text-[11px] text-muted tabular-nums flex-none">
