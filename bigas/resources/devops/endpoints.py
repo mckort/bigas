@@ -600,24 +600,7 @@ def get_manifest():
                     "required": ["repo", "new_branch_name", "title", "files_to_change"],
                 },
             },
-            {
-                "name": "github_workflow_run",
-                "description": (
-                    "GitHub webhook endpoint for workflow_run events. Completes chat deploy "
-                    "post-check for matching runs. Failures autonomously open hotfix PRs "
-                    "via the DevOps agent. Configure in GitHub repo Settings → Webhooks."
-                ),
-                "path": "/mcp/tools/github_workflow_run",
-                "method": "POST",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "sync": {
-                            "type": "boolean",
-                            "description": "Run synchronously (default false — returns 202 + job_id)",
-                        },
-                    },
-                },
-            },
+            # github_workflow_run stays as an HTTP webhook route only — not listed
+            # here so MCP agents do not call it and get unauthorized.
         ],
     }

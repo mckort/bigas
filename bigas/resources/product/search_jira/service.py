@@ -71,7 +71,10 @@ def scope_jql_to_portfolio(
     unknown = [key for key in mentioned if key not in set(allowed_keys)]
     if unknown:
         raise SearchJiraError(
-            "JQL references projects outside the portfolio: " + ", ".join(unknown)
+            "JQL references projects outside the portfolio: "
+            + ", ".join(unknown)
+            + ". Allowed: "
+            + ", ".join(allowed_keys)
         )
     clause = ", ".join(allowed_keys)
     order_match = _ORDER_BY_RE.search(query)

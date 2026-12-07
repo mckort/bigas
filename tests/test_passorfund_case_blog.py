@@ -12,6 +12,7 @@ from bigas.resources.marketing.passorfund_case_blog import (
     fetch_case_meta,
     list_published_case_slugs,
     memo_sections_from_payload,
+    passorfund_mcp_configured,
     render_case_entry,
     should_run_pof_blog_cadence,
     update_case_page_copy,
@@ -319,3 +320,14 @@ def test_publish_endpoint_rejects_non_numeric_every_n_weeks():
     body = resp.get_json() or {}
     assert body.get("ok") is False
     assert "every_n_weeks" in (body.get("error") or "")
+
+
+def test_passorfund_mcp_configured(monkeypatch):
+    monkeypatch.delenv("VFA_PASSORFUND_MCP_URL", raising=False)
+    monkeypatch.delenv("VFA_PASSORFUND_MCP_TOKEN", raising=False)
+    monkeypatch.delenv("KOF_VFA_MCP_URL", raising=False)
+    monkeypatch.delenv("KOF_VFA_MCP_TOKEN", raising=False)
+    assert passorfund_mcp_configured() is False
+    monkeypatch.setenv("VFA_PASSORFUND_MCP_URL", "https://example.test/mcp")
+    monkeypatch.setenv("VFA_PASSORFUND_MCP_TOKEN", "tok")
+    assert passorfund_mcp_configured() is True

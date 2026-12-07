@@ -708,6 +708,8 @@ def test_initialize_returns_working_agreement_for_outside_agents():
     assert result["instructions"] == MCP_SERVER_INSTRUCTIONS
     assert "open questions" in result["instructions"].lower()
     assert "ready to merge" in result["instructions"].lower()
+    assert "SHARED" in result["instructions"]
+    assert "project_key" in result["instructions"]
 
     owner_resp = _rpc(
         client,

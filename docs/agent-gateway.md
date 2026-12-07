@@ -92,7 +92,7 @@ On **Outside agents** → open an agent, set **What it does** (`role`) and **Exp
 - `tools/list` shows only the tools its level allows, plus three gateway tools: `gateway_whoami`, `get_approval_status`, `list_my_approvals`. A safety-tagged tool from a higher tier is included only when `allow_tools` names it.
 - A refused call says why in one sentence (for example: "create_ticket is a Propose tool and grok-growth has Look access. The owner can raise it to Propose in the cockpit.").
 - Agent tokens work only on `POST /mcp`, in the `Authorization` header. They are refused on `/mcp/tools/*`, the cockpit API and in the URL.
-- MCP `initialize` returns **`instructions`**: a short working agreement (also repeated in `gateway_whoami` tips). Outside agents should **claim** a card, **answer open questions** they can decide (or escalate only true owner decisions), and **progress** Research → Design → Implement (Cursor) → review/autofix until ready to merge. Final approval stays manual. Prefer `run_up_next` to start a queue.
+- MCP `initialize` returns **`instructions`**: a short working agreement (also repeated in `gateway_whoami` tips). Outside agents should **claim** a card, **answer open questions** they can decide (or escalate only true owner decisions), and **progress** Research → Design → Implement (Cursor) → review/autofix until ready to merge. Final approval stays manual. Prefer `run_up_next` to start a queue. Use portfolio board keys only (never invent `SHARED` / `SHARED_VM`). Pass `project_key`, an issue key, or `repo` on project-scoped tools. Deploy helpers need their required fields (`repo`+`run_id`, `url`); do not call GitHub webhook endpoints as tools.
 
 ## Your own clients
 

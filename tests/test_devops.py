@@ -165,9 +165,6 @@ class _FakeGitHubClient:
     def get_job_logs(self, owner, repo, job_id):
         return "error during build:\n    Tsconfig not found expo/tsconfig.base\n"
 
-    def get_run_logs_zip_size(self, owner, repo, run_id):
-        return None
-
     def download_run_logs_zip(self, owner, repo, run_id, *, max_bytes, dest_path):
         raise NotImplementedError("zip download not used in legacy fake client")
 

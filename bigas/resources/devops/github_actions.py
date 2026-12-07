@@ -366,28 +366,6 @@ class GitHubActionsClient:
         resp.raise_for_status()
         return resp.text or ""
 
-    def get_run_logs_zip_size(self, owner: str, repo: str, run_id: int) -> Optional[int]:
-        """Return Content-Length for the workflow run logs zip, or None if unknown."""
-        url = f"https://api.github.com/repos/{owner}/{repo}/actions/runs/{int(run_id)}/logs"
-        resp = requests.head(
-            url,
-            headers=self._headers,
-            timeout=30,
-            allow_redirects=True,
-        )
-        if resp.status_code == 404:
-            return None
-        if resp.status_code in (401, 403):
-            raise GitHubActionsError(
-                f"GitHub auth failed ({resp.status_code}): {_github_error_detail(resp)}"
-            )
-        resp.raise_for_status()
-        length = resp.headers.get("Content-Length")
-        try:
-            return int(length) if length is not None else None
-        except (TypeError, ValueError):
-            return None
-
     def download_run_logs_zip(
         self,
         owner: str,

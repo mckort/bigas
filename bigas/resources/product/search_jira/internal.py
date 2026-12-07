@@ -276,7 +276,10 @@ def search_internal_board(
         unknown = [k for k in mentioned if k not in set(allowed)]
         if unknown:
             raise SearchJiraError(
-                "JQL references projects outside the portfolio: " + ", ".join(unknown)
+                "JQL references projects outside the portfolio: "
+                + ", ".join(unknown)
+                + ". Allowed: "
+                + ", ".join(allowed)
             )
         projects = mentioned
     else:

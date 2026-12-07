@@ -73,8 +73,9 @@ def test_scope_jql_keeps_allowed_project():
 
 
 def test_scope_jql_rejects_unknown_project():
-    with pytest.raises(SearchJiraError, match="outside the portfolio"):
+    with pytest.raises(SearchJiraError, match=r"outside the portfolio.*Allowed: VFA") as exc:
         scope_jql_to_portfolio("project = SECRET AND type = Bug", allowed=["VFA"])
+    assert "SECRET" in str(exc.value)
 
 
 def test_scope_jql_requires_query():

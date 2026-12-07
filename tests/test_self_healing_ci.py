@@ -76,9 +76,6 @@ class _FakeGitHubClient:
             {"id": 100, "name": "lint", "conclusion": "success"},
         ]
 
-    def get_run_logs_zip_size(self, owner, repo, run_id):
-        return 1024
-
     def download_run_logs_zip(self, owner, repo, run_id, *, max_bytes, dest_path):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
@@ -401,4 +398,5 @@ def test_devops_manifest_includes_new_tools(client):
     tool_names = {t.get("name") for t in resp.get_json().get("tools") or []}
     assert "fetch_github_action_logs" in tool_names
     assert "create_github_pr" in tool_names
-    assert "github_workflow_run" in tool_names
+    # Webhook stays as HTTP route only — not listed for MCP agents.
+    assert "github_workflow_run" not in tool_names
