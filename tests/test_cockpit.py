@@ -1655,6 +1655,76 @@ def test_money_summary_builds_daily_series_for_spend_dashboard(monkeypatch):
     cockpit_money.reset_cache_for_tests()
 
 
+def test_daily_series_adds_tail_spend_to_existing_other_feature():
+    """A top-ranked feature named other must keep its cost when tails roll up."""
+    from bigas import cockpit_money
+
+    limit = cockpit_money._SERIES_FEATURE_LIMIT
+    events = []
+    for index in range(max(limit - 1, 0)):
+        events.append(
+            {
+                "provider": "llm_logs",
+                "feature": f"feat_{index}",
+                "started_at": "2026-12-03T10:00:00Z",
+                "est_cost_usd": 20 - index,
+                "cost_estimate": True,
+                "meta": {"app": "bigas"},
+            }
+        )
+    events.extend(
+        [
+            {
+                "provider": "llm_logs",
+                "feature": "other",
+                "started_at": "2026-12-03T10:00:00Z",
+                "est_cost_usd": 5,
+                "cost_estimate": True,
+                "meta": {"app": "bigas"},
+            },
+            {
+                "provider": "llm_logs",
+                "feature": "tail_a",
+                "started_at": "2026-12-03T10:00:00Z",
+                "est_cost_usd": 1.5,
+                "cost_estimate": True,
+                "meta": {"app": "bigas"},
+            },
+            {
+                "provider": "llm_logs",
+                "feature": "tail_b",
+                "started_at": "2026-12-03T10:00:00Z",
+                "est_cost_usd": 0.5,
+                "cost_estimate": True,
+                "meta": {"app": "bigas"},
+            },
+        ]
+    )
+    day = cockpit_money._daily_series(events)["days"][0]
+    assert day["by_feature"]["other"] == 7.0
+    assert "tail_a" not in day["by_feature"]
+    assert "tail_b" not in day["by_feature"]
+    assert round(sum(day["by_feature"].values()), 2) == day["list_price"]
+
+
+def test_spend_breakdown_skips_non_dict_feature_totals():
+    from bigas.cockpit_money import _spend_breakdown
+
+    out = _spend_breakdown(
+        {
+            "totals": {
+                "by_feature": ["not-a-map"],
+                "by_provider": {},
+                "invoice_cost_usd": None,
+            },
+            "events": [],
+        }
+    )
+    assert out["areas"] == []
+    assert out["features"] == []
+    assert out["series"] == {"days": []}
+
+
 def test_money_agent_status_uses_full_feature_totals(monkeypatch):
     """Implement cost must come from totals.by_feature, not the top-N drawer."""
     from bigas import cockpit_money

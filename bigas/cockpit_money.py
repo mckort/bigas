@@ -79,7 +79,9 @@ _FEATURE_BUCKET_RULES = (
 _TAVILY_BUCKET = "Search (Tavily)"
 _OTHER_BUCKET = "Ops / chat / other"
 _FEATURE_LIMIT = 12
-_SERIES_FEATURE_LIMIT = 8
+# Named feature series per day before the rest roll into "other".
+# SpendCharts.jsx uses the same cap (STACKED_SERIES_LIMIT).
+_SERIES_FEATURE_LIMIT = 6
 
 
 def _feature_area(feature: str) -> str:
@@ -278,7 +280,9 @@ def _daily_series(events: list) -> Dict[str, Any]:
             kept = {k: v for k, v in by_feature.items() if k in top_features}
             other = sum(v for k, v in by_feature.items() if k not in top_features)
             if other:
-                kept["other"] = round(other, 4)
+                # Events often use feature "other". Add the tail to that bucket
+                # instead of replacing spend that already ranked in the top.
+                kept["other"] = round(float(kept.get("other") or 0.0) + other, 4)
             by_feature = kept
         rows.append(
             {
@@ -371,7 +375,9 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
         tiers, _ = _rows(totals.get("by_model_tier"), known=_TIER_LABELS)
         projects, _ = _rows(totals.get("by_project"), known={}, calls=project_calls)
         area_map: Dict[str, float] = {}
-        for name, amount in (totals.get("by_feature") or {}).items():
+        raw_features = totals.get("by_feature")
+        feature_totals = raw_features if isinstance(raw_features, dict) else {}
+        for name, amount in feature_totals.items():
             value = _num(amount)
             if value is None:
                 continue
