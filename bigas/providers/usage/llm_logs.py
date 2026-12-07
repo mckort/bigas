@@ -33,16 +33,16 @@ def _project_id() -> str:
 
 # Extra GCP projects scanned when ``BIGAS_LLM_USAGE_PROJECTS`` is unset.
 # Runtime SA needs logging.viewer (and BigQuery read for billing) on each.
+SHARED_VM_GCP_PROJECT = "multiple-websites-491407"
 _DEFAULT_EXTRA_USAGE_PROJECTS = (
     "vcfieldassistant",
     "auralearn-491309",
-    "multiple-websites-491407",
+    SHARED_VM_GCP_PROJECT,
 )
 
 # Always scanned for Cloud Billing / logs even when BIGAS_LLM_USAGE_PROJECTS
 # overrides the default list (VFA, AURA, SHARED_VM).
 _ALWAYS_USAGE_PROJECTS = _DEFAULT_EXTRA_USAGE_PROJECTS
-SHARED_VM_GCP_PROJECT = "multiple-websites-491407"
 
 
 def _usage_project_ids(home_project: str) -> List[str]:
