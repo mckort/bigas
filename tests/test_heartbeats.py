@@ -12,6 +12,7 @@ os.environ.setdefault("CHAT_ENABLED", "true")
 
 from bigas.heartbeats import (
     JOB_MANIFEST,
+    _cron_matches,
     cron_interval_seconds,
     cron_next_after,
     execute_scheduled_job,
@@ -38,6 +39,42 @@ def test_weekly_monday_cron_next_run():
     nxt = cron_next_after("0 9 * * 1", tz, after)
     assert nxt.weekday() == 0  # Monday in Python (0=Mon when using weekday())
     assert nxt.hour == 9 and nxt.minute == 0
+
+
+def test_cron_dom_and_dow_use_or_when_both_restricted():
+    tz = ZoneInfo("Europe/Stockholm")
+    # Tuesday the 1st: day-of-month matches, Monday does not.
+    dec1 = datetime(2026, 12, 1, 9, 0, tzinfo=tz)
+    assert dec1.weekday() == 1
+    assert _cron_matches("0 9 1 * 1", dec1) is True
+    # Monday the 7th: day-of-week matches, the 1st does not.
+    dec7 = datetime(2026, 12, 7, 9, 0, tzinfo=tz)
+    assert dec7.weekday() == 0
+    assert _cron_matches("0 9 1 * 1", dec7) is True
+    # Tuesday the 8th: neither field matches.
+    dec8 = datetime(2026, 12, 8, 9, 0, tzinfo=tz)
+    assert _cron_matches("0 9 1 * 1", dec8) is False
+    # A star in either field stays AND.
+    assert _cron_matches("0 9 * * 1", dec8) is False
+    assert _cron_matches("0 9 * * 1", dec7) is True
+    assert _cron_matches("0 9 1 * *", dec1) is True
+    assert _cron_matches("0 9 1 * *", dec7) is False
+    # Review example: days 1-7 or Monday. Sunday is 0 and 7.
+    assert _cron_matches("0 9 1-7 * 1", datetime(2026, 12, 2, 9, 0, tzinfo=tz)) is True
+    assert _cron_matches("0 9 1-7 * 1", dec8) is False
+    sunday = datetime(2026, 12, 6, 9, 0, tzinfo=tz)
+    assert sunday.weekday() == 6
+    assert _cron_matches("0 9 15 * 0", sunday) is True
+    assert _cron_matches("0 9 15 * 7", sunday) is True
+    fifteenth = datetime(2026, 12, 15, 9, 0, tzinfo=tz)
+    assert _cron_matches("0 9 15 * 0", fifteenth) is True
+
+
+def test_cron_next_respects_dom_or_dow():
+    tz = ZoneInfo("Europe/Stockholm")
+    after = datetime(2026, 12, 8, 9, 0, tzinfo=tz)
+    nxt = cron_next_after("0 9 1 * 1", tz, after)
+    assert nxt == datetime(2026, 12, 14, 9, 0, tzinfo=tz)
 
 
 def test_cron_interval_weekly():

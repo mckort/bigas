@@ -813,10 +813,7 @@ def _cockpit_owner_error():
 @tickets_bp.route("/api/cockpit/heartbeats", methods=["GET"])
 @require_chat_auth
 def cockpit_heartbeats():
-    """Scheduled jobs and monitored outside agents (owner session)."""
-    err = _cockpit_owner_error()
-    if err:
-        return err
+    """Scheduled jobs and monitored outside agents (any signed-in chat user)."""
     from bigas.heartbeats import list_heartbeats
 
     return jsonify({"heartbeats": list_heartbeats()})

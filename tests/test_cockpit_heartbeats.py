@@ -68,6 +68,24 @@ def test_list_heartbeats_includes_manifest_jobs(client):
     assert sample["interval_sec"] > 0
 
 
+def test_non_admin_can_read_heartbeats_but_not_toggle(client, monkeypatch):
+    from bigas.heartbeats_store import safe_is_job_enabled
+
+    monkeypatch.setenv("CHAT_ADMIN_EMAILS", "admin@example.com")
+    resp = client.get("/api/cockpit/heartbeats", headers=_auth())
+    assert resp.status_code == 200
+    rows = (resp.get_json() or {}).get("heartbeats") or []
+    assert any(row.get("id") == "bigas-evaluate-goals" for row in rows)
+
+    denied = client.post(
+        "/api/cockpit/heartbeats/bigas-evaluate-goals/toggle",
+        headers=_auth(),
+        data=json.dumps({"enabled": False}),
+    )
+    assert denied.status_code == 403
+    assert safe_is_job_enabled("bigas-evaluate-goals") is True
+
+
 def test_toggle_disables_scheduled_job(client):
     from bigas.heartbeats import execute_scheduled_job
     from bigas.heartbeats_store import safe_is_job_enabled

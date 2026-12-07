@@ -46,6 +46,7 @@ from bigas.eval.runner import EvalRunner
 from bigas.eval.signing import verify_report_token
 from bigas.eval.storage import EvalStorage
 from bigas.heartbeats import execute_scheduled_job, job_for_path
+from bigas.heartbeats_store import record_job_run
 
 # Register use-case adapters on import.
 import bigas.eval.use_cases.okr_goal_loop  # noqa: F401
@@ -117,6 +118,9 @@ def run_eval_task(use_case: str):
     if every_n_weeks < 1:
         return jsonify({"error": "every_n_weeks must be >= 1"}), 400
     if not should_run_cadence(every_n_weeks):
+        job = job_for_path(f"/tasks/eval/{use_case}")
+        if job:
+            record_job_run(job.id, "skipped")
         return jsonify(
             {
                 "status": "skipped",

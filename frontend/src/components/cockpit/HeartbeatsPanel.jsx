@@ -54,24 +54,24 @@ function HeartbeatCard({ row, now, busy, onToggle }) {
           </label>
         ) : null}
       </div>
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 mt-3 text-xs">
-        <div>
+      <dl className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-x-3 gap-y-1.5 mt-3 text-xs">
+        <div className="min-w-0">
           <dt className="text-muted">Cadence</dt>
-          <dd className="truncate" title={row.schedule_label || row.schedule}>
+          <dd className="break-words" title={row.schedule_label || row.schedule}>
             {row.interval_label || row.schedule}
           </dd>
         </div>
-        <div>
+        <div className="min-w-0">
           <dt className="text-muted">Last run</dt>
-          <dd className="truncate">{formatWhen(row.last_run_at, now)}</dd>
+          <dd className="break-words">{formatWhen(row.last_run_at, now)}</dd>
         </div>
-        <div>
+        <div className="min-w-0">
           <dt className="text-muted">Next run</dt>
-          <dd className="truncate">{row.next_run_at ? formatWhen(row.next_run_at, now) : '—'}</dd>
+          <dd className="break-words">{row.next_run_at ? formatWhen(row.next_run_at, now) : '—'}</dd>
         </div>
-        <div>
+        <div className="min-w-0">
           <dt className="text-muted">Type</dt>
-          <dd className="truncate">{row.type === 'external_agent' ? 'Outside agent' : 'Scheduler'}</dd>
+          <dd className="break-words">{row.type === 'external_agent' ? 'Outside agent' : 'Scheduler'}</dd>
         </div>
       </dl>
       {row.last_error ? (

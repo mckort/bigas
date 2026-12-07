@@ -121,24 +121,34 @@ def _parse_cron_field(part: str, minimum: int, maximum: int) -> Callable[[int], 
     return lambda value: value in allowed
 
 
+def _field_is_star(part: str) -> bool:
+    return (part or "*").strip() == "*"
+
+
+def _dow_matches(dow_ok: Callable[[int], bool], cron_dow: int) -> bool:
+    # Cloud Scheduler / standard cron: 0 and 7 are both Sunday.
+    return dow_ok(cron_dow) or (cron_dow == 0 and dow_ok(7))
+
+
 def _cron_matches(cron: str, stamp: datetime) -> bool:
-    minute, hour, dom, month, dow_part = cron.split()
+    minute, hour, dom_part, month, dow_part = cron.split()
     minute_ok = _parse_cron_field(minute, 0, 59)
     hour_ok = _parse_cron_field(hour, 0, 23)
-    dom_ok = _parse_cron_field(dom, 1, 31)
+    dom_ok = _parse_cron_field(dom_part, 1, 31)
     month_ok = _parse_cron_field(month, 1, 12)
-    # Cloud Scheduler / standard: 0 or 7 = Sunday
     dow_ok = _parse_cron_field(dow_part, 0, 7)
 
     cron_dow = (stamp.weekday() + 1) % 7  # Monday=1 … Sunday=0 in cron
-    dom = stamp.day
-    return (
-        minute_ok(stamp.minute)
-        and hour_ok(stamp.hour)
-        and dom_ok(dom)
-        and month_ok(stamp.month)
-        and (dow_ok(cron_dow) or (cron_dow == 0 and dow_ok(7)))
-    )
+    dom_hit = dom_ok(stamp.day)
+    dow_hit = _dow_matches(dow_ok, cron_dow)
+    # When both day-of-month and day-of-week are restricted (neither is *),
+    # standard cron and Cloud Scheduler match if either field matches.
+    # A * in either field keeps the usual AND.
+    if not _field_is_star(dom_part) and not _field_is_star(dow_part):
+        day_ok = dom_hit or dow_hit
+    else:
+        day_ok = dom_hit and dow_hit
+    return minute_ok(stamp.minute) and hour_ok(stamp.hour) and month_ok(stamp.month) and day_ok
 
 
 def cron_next_after(cron: str, tz: ZoneInfo, after: datetime) -> datetime:

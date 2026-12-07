@@ -56,7 +56,8 @@ If GPWW OKR cards appear **every Monday at 08:00 UTC** but monthly research was 
 The cockpit **Heartbeats** panel lists every job in `bigas/heartbeats.py` (code-defined registry, not GCP discovery). Each run records `last_run_at`, `last_status` (`success`, `failed`, or `skipped`), and optional `last_error` in the `heartbeats` Firestore collection (memory fallback locally).
 
 - **Next run** is computed from the cron expression and `Europe/Stockholm` when you open the panel.
-- **Soft disable:** turn a job off in the cockpit toggle. The HTTP handler returns `{"skipped":"disabled"}` and records `skipped`; the Cloud Scheduler job in GCP is unchanged.
+- **Soft disable:** turn a job off in the cockpit toggle. The HTTP handler returns `{"skipped":"disabled"}` and records `skipped`; the Cloud Scheduler job in GCP is unchanged. Any signed-in user can read the list. When `CHAT_ADMIN_EMAILS` is set, only those admins can turn a job on or off.
+- **Day fields:** when a cron expression restricts both day-of-month and day-of-week (neither is `*`), the next run matches if either field matches, the same rule Cloud Scheduler uses. A `*` in either field still requires the other field.
 - **Needs you:** when an enabled job has run at least once and misses more than **2×** its interval, the cockpit shows an informational heartbeat warning until the next successful run.
 
 Outside agents that poll the gateway appear here when you set `heartbeat_interval_sec` and an optional `role` on the agent (cockpit → Outside agents → open agent).
