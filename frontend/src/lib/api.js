@@ -460,8 +460,8 @@ export async function signOffTickets(ticketIds) {
   })
 }
 
-export async function fetchCockpitMoney({ refresh = false } = {}) {
-  return apiFetch(`/api/cockpit/money${refresh ? '?refresh=1' : ''}`)
+export async function fetchCockpitMoney({ refresh = false, signal } = {}) {
+  return apiFetch(`/api/cockpit/money${refresh ? '?refresh=1' : ''}`, { signal })
 }
 
 export async function fetchProductionPlan(projectKey, version = '') {

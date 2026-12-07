@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchCockpitMoney } from '../../lib/api'
 import { SettingsButton } from '../AgentSettings'
 import ThemeToggle from '../ThemeToggle'
@@ -46,22 +46,33 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [seriesDim, setSeriesDim] = useState('by_project')
+  const abortRef = useRef(null)
 
   const load = useCallback(async (refresh = false) => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const { signal } = controller
     setError('')
     if (!refresh) setLoading(true)
     try {
-      const res = await fetchCockpitMoney({ refresh })
+      const res = await fetchCockpitMoney({ refresh, signal })
+      if (signal.aborted) return null
       setMoney(res)
+      return res
     } catch (err) {
+      if (signal.aborted || err?.name === 'AbortError') return null
       setError(err.message || 'Could not load spend')
+      return null
     } finally {
-      setLoading(false)
+      if (!signal.aborted) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    load()
+    // The API rebuilds snapshots that omit projects, areas, or series.
+    load(false)
+    return () => abortRef.current?.abort()
   }, [load])
 
   const ai = money?.ai
