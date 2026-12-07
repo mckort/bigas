@@ -1200,7 +1200,7 @@ Epic **evaluate-goals** stays weekly on Sunday; it is not OKR automation.
 
 Cadence: Cloud Scheduler every **Friday 09:00 Europe/Stockholm**; body `every_n_weeks: 2` with epoch **2026-12-04** (first run before the 2026-12-07 newsletter, then every other Friday). Off-weeks return `skipped_cadence`. Use `force: true` for a one-off.
 
-Secrets: `VFA_PASSORFUND_MCP_URL`, `VFA_PASSORFUND_MCP_TOKEN`, `GITHUB_TOKEN`, `DISCORD_WEBHOOK_URL_MARKETING`. Standing tickets: BIG-220 (job), VFA-359 (VFA PRs), POF-52 (allowlist PRs).
+Secrets: `VFA_PASSORFUND_MCP_URL`, `VFA_PASSORFUND_MCP_TOKEN`, `GITHUB_TOKEN`, `DISCORD_WEBHOOK_URL_MARKETING`. Add the two `VFA_PASSORFUND_*` names to `SECRET_MANAGER_SECRET_NAMES`, put values in `.env`, then `python scripts/sync_env_to_secret_manager.py` and redeploy so Cloud Run loads them (without this the Friday job fails with “Set VFA_PASSORFUND_MCP_URL…”). Standing tickets: BIG-220 (job), VFA-359 (VFA PRs), POF-52 (allowlist PRs).
 
 ```bash
 gcloud scheduler jobs create http bigas-pof-case-blog \
