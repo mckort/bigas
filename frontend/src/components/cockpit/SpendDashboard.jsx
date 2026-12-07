@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchCockpitMoney } from '../../lib/api'
 import { SettingsButton } from '../AgentSettings'
 import ThemeToggle from '../ThemeToggle'
@@ -46,22 +46,29 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [seriesDim, setSeriesDim] = useState('by_project')
+  const didLoad = useRef(false)
 
   const load = useCallback(async (refresh = false) => {
     setError('')
-    if (!refresh) setLoading(true)
+    setLoading(true)
     try {
       const res = await fetchCockpitMoney({ refresh })
       setMoney(res)
+      return res
     } catch (err) {
       setError(err.message || 'Could not load spend')
+      return null
     } finally {
       setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    load()
+    if (didLoad.current) return
+    didLoad.current = true
+    // Always bypass the 24h money cache on this page so project/area/series
+    // are rebuilt from current usage totals (stale snapshots omit them).
+    load(true)
   }, [load])
 
   const ai = money?.ai

@@ -349,14 +349,66 @@ def _pull_requests(report: Dict[str, Any]) -> list:
 def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
     """List-price lines that add up to the tile, plus the cloud invoice kept apart.
 
-    Provider totals in the usage report mix list price and invoice. The tile
-    shows list price only, so the drawer rebuilds that split from events.
+    Prefer ``totals.list_price_by_*`` / ``totals.daily`` from fetch_ai_usage so the
+    dashboard does not depend on re-scanning (or truncating) the raw event list.
+    Fall back to events, then to mixed totals.
     """
     totals = report.get("totals") if isinstance(report.get("totals"), dict) else {}
     events = report.get("events") if isinstance(report.get("events"), list) else []
     calls = _call_counts(totals.get("activity_by_feature"))
     project_calls = _call_counts(totals.get("activity_by_project"))
-    if events:
+
+    list_providers = totals.get("list_price_by_provider")
+    list_features = totals.get("list_price_by_feature")
+    list_apps = totals.get("list_price_by_app")
+    list_projects = totals.get("list_price_by_project")
+    list_areas = totals.get("list_price_by_area")
+    list_tiers = totals.get("list_price_by_model_tier")
+    daily = totals.get("daily")
+
+    if isinstance(list_providers, dict) or isinstance(list_features, dict):
+        providers, _ = _rows(list_providers, known=_PROVIDER_LABELS)
+        features, more = _rows(list_features, known=_FEATURE_LABELS, calls=calls, limit=_FEATURE_LIMIT)
+        apps, _ = _rows(list_apps, known=_APP_LABELS)
+        tiers, _ = _rows(list_tiers, known=_TIER_LABELS)
+        projects, _ = _rows(list_projects, known={}, calls=project_calls)
+        areas, _ = _rows(list_areas, known=_AREA_LABELS)
+        if isinstance(daily, list):
+            series = {
+                "days": [
+                    {
+                        "date": str(row.get("date") or ""),
+                        "list_price": _num(row.get("list_price")),
+                        "invoice": _num(row.get("invoice")),
+                        "by_project": {
+                            str(k): _num(v)
+                            for k, v in (row.get("by_project") or {}).items()
+                            if _num(v) is not None
+                        },
+                        "by_area": {
+                            str(k): _num(v)
+                            for k, v in (row.get("by_area") or {}).items()
+                            if _num(v) is not None
+                        },
+                        "by_feature": {
+                            str(k): _num(v)
+                            for k, v in (row.get("by_feature") or {}).items()
+                            if _num(v) is not None
+                        },
+                        "by_app": {
+                            str(k): _num(v)
+                            for k, v in (row.get("by_app") or {}).items()
+                            if _num(v) is not None
+                        },
+                    }
+                    for row in daily
+                    if isinstance(row, dict) and row.get("date")
+                ]
+            }
+        else:
+            series = _daily_series(events) if events else {"days": []}
+        lines = _invoice_lines(events) if events else []
+    elif events:
         grouped = _sum_events(events, invoice=False)
         providers, _ = _rows(grouped["providers"], known=_PROVIDER_LABELS)
         features, more = _rows(grouped["features"], known=_FEATURE_LABELS, calls=calls, limit=_FEATURE_LIMIT)
@@ -514,9 +566,15 @@ def _ai_spend() -> Dict[str, Any]:
     if not (os.environ.get("BIGAS_USAGE_PROVIDERS") or "").strip():
         return {"configured": False}
     try:
-        report = enrich_with_prior_period(fetch_ai_usage(days=7))
+        # Prior-period enrichment is optional for WoW %. Do not fail the whole
+        # dashboard if the second usage fetch times out.
+        report = fetch_ai_usage(days=7)
         if not isinstance(report, dict):
             raise TypeError("AI spend report was empty")
+        try:
+            report = enrich_with_prior_period(report)
+        except Exception:
+            logger.warning("Cockpit AI spend prior-period enrich failed", exc_info=True)
         raw_totals = report.get("totals")
         totals = raw_totals if isinstance(raw_totals, dict) else {}
         raw_prior_period = report.get("prior_period")
@@ -528,7 +586,8 @@ def _ai_spend() -> Dict[str, Any]:
         change = None
         if week is not None and before:
             change = round((week - before) / before * 100)
-        raw_by_provider = totals.get("by_provider")
+        # Prefer list-price provider ranks for the tile (invoice is separate).
+        raw_by_provider = totals.get("list_price_by_provider") or totals.get("by_provider")
         by_provider = raw_by_provider if isinstance(raw_by_provider, dict) else {}
         ranked = sorted(
             by_provider.items(),
@@ -686,19 +745,41 @@ def clear_l1_for_tests() -> None:
         _cache.update(at=0.0, value=None)
 
 
+def _ai_breakdown_has_dashboard(value: Dict[str, Any]) -> bool:
+    """True when the money snapshot includes spend-dashboard fields.
+
+    Pre-BIG-271 cache rows still have feature/provider totals but omit
+    projects, areas, and daily series — the dashboard would look empty.
+    """
+    ai = value.get("ai") if isinstance(value.get("ai"), dict) else {}
+    if not ai.get("configured") or ai.get("error"):
+        return True
+    breakdown = ai.get("breakdown") if isinstance(ai.get("breakdown"), dict) else {}
+    return (
+        isinstance(breakdown.get("projects"), list)
+        and isinstance(breakdown.get("areas"), list)
+        and isinstance((breakdown.get("series") or {}).get("days"), list)
+    )
+
+
 def money_summary(*, refresh: bool = False, today: Optional[date] = None) -> Dict[str, Any]:
     now = time.time()
     with _lock:
         cached = _cache["value"]
         cached_at = _cache["at"]
-        if cached is not None and not refresh and now - cached_at < CACHE_SECONDS:
+        if (
+            cached is not None
+            and not refresh
+            and now - cached_at < CACHE_SECONDS
+            and _ai_breakdown_has_dashboard(cached)
+        ):
             return cached
 
     if not refresh:
         persisted = _load_persisted()
         if persisted is not None:
             at, value = persisted
-            if now - at < CACHE_SECONDS:
+            if now - at < CACHE_SECONDS and _ai_breakdown_has_dashboard(value):
                 _set_l1(at, value)
                 return value
 

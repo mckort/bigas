@@ -1351,6 +1351,67 @@ def test_money_summary_persisted_cache_survives_l1_cold_start(monkeypatch):
     cockpit_money.reset_cache_for_tests()
 
 
+def test_money_summary_rebuilds_cache_missing_spend_dashboard_fields(monkeypatch):
+    """Pre-BIG-271 snapshots lack projects/areas/series — do not serve them as-is."""
+    import time
+
+    from bigas import cockpit_money
+
+    cockpit_money.reset_cache_for_tests()
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    monkeypatch.setenv("BIGAS_USAGE_PROVIDERS", "cursor")
+    monkeypatch.delenv("ACCOUNTED_CFO_COMPANIES", raising=False)
+    calls = {"ai": 0}
+
+    def fake_ai(days=7):
+        calls["ai"] += 1
+        return {
+            "totals": {
+                "est_cost_usd": 12.0,
+                "by_provider": {"cursor": 12.0},
+                "by_feature": {"cto_pr_review": 12.0},
+                "by_project": {"BIG": 12.0},
+            },
+            "events": [
+                {
+                    "provider": "cursor",
+                    "feature": "cto_pr_review",
+                    "started_at": "2026-12-01T10:00:00Z",
+                    "est_cost_usd": 12.0,
+                    "cost_estimate": True,
+                    "meta": {"app": "bigas"},
+                }
+            ],
+        }
+
+    monkeypatch.setattr("bigas.resources.cto.usage.service.fetch_ai_usage", fake_ai)
+    monkeypatch.setattr(
+        "bigas.resources.cto.usage.service.enrich_with_prior_period",
+        lambda report: {**report, "prior_period": {"totals": {"est_cost_usd": 10.0}}},
+    )
+
+    stale = {
+        "books": {"configured": False, "companies": []},
+        "ai": {
+            "configured": True,
+            "week": 12.0,
+            "breakdown": {
+                "providers": [{"name": "cursor", "label": "Cursor", "amount": 12.0}],
+                "features": [{"name": "cto_pr_review", "label": "PR review", "amount": 12.0}],
+            },
+        },
+        "fetched_at": "2026-12-07T00:00:00+00:00",
+    }
+    cockpit_money.get_money_cache_store().save(at=time.time(), value=stale)
+
+    out = cockpit_money.money_summary()
+    assert calls["ai"] == 1
+    assert out["ai"]["breakdown"]["projects"]
+    assert out["ai"]["breakdown"]["areas"]
+    assert out["ai"]["breakdown"]["series"]["days"]
+    cockpit_money.reset_cache_for_tests()
+
+
 def test_firestore_money_cache_save_converts_dates_and_load_roundtrips(monkeypatch):
     from datetime import date
 
@@ -1595,26 +1656,38 @@ def test_money_summary_builds_daily_series_for_spend_dashboard(monkeypatch):
             "by_feature": {"cto_pr_review": 6.0, "llm.living_analysis": 4.0},
             "by_app": {"bigas": 6.0, "vcfieldassistant": 4.0},
             "by_project": {"BIG": 6.0, "VFA": 4.0},
+            "list_price_by_provider": {"llm_logs": 10.0},
+            "list_price_by_feature": {"cto_pr_review": 6.0, "llm.living_analysis": 4.0},
+            "list_price_by_app": {"bigas": 6.0, "vcfieldassistant": 4.0},
+            "list_price_by_project": {"BIG": 6.0, "VFA": 4.0},
+            "list_price_by_area": {
+                "Engineering (PR + autofix)": 6.0,
+                "VCFA analysis": 4.0,
+            },
+            "daily": [
+                {
+                    "date": "2026-12-01",
+                    "list_price": 6.0,
+                    "invoice": 0.0,
+                    "by_project": {"BIG": 6.0},
+                    "by_area": {"Engineering (PR + autofix)": 6.0},
+                    "by_feature": {"cto_pr_review": 6.0},
+                    "by_app": {"bigas": 6.0},
+                },
+                {
+                    "date": "2026-12-02",
+                    "list_price": 4.0,
+                    "invoice": 4.0,
+                    "by_project": {"VFA": 4.0},
+                    "by_area": {"VCFA analysis": 4.0},
+                    "by_feature": {"llm.living_analysis": 4.0},
+                    "by_app": {"vcfieldassistant": 4.0},
+                },
+            ],
             "activity_by_feature": {"cto_pr_review": 2, "llm.living_analysis": 1},
             "activity_by_project": {"BIG": 2, "VFA": 1},
         },
         "events": [
-            {
-                "provider": "llm_logs",
-                "feature": "cto_pr_review",
-                "started_at": "2026-12-01T10:00:00Z",
-                "est_cost_usd": 6.0,
-                "cost_estimate": True,
-                "meta": {"app": "bigas"},
-            },
-            {
-                "provider": "llm_logs",
-                "feature": "llm.living_analysis",
-                "started_at": "2026-12-02T11:00:00Z",
-                "est_cost_usd": 4.0,
-                "cost_estimate": True,
-                "meta": {"app": "vcfieldassistant"},
-            },
             {
                 "provider": "gcp_billing",
                 "feature": "gcp.gemini_invoice",

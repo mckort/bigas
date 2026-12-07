@@ -238,6 +238,13 @@ def fetch_ai_usage(
     by_app: Dict[str, float] = defaultdict(float)
     by_project: Dict[str, float] = defaultdict(float)
     by_model_tier: Dict[str, float] = defaultdict(float)
+    list_price_by_provider: Dict[str, float] = defaultdict(float)
+    list_price_by_feature: Dict[str, float] = defaultdict(float)
+    list_price_by_app: Dict[str, float] = defaultdict(float)
+    list_price_by_project: Dict[str, float] = defaultdict(float)
+    list_price_by_area: Dict[str, float] = defaultdict(float)
+    list_price_by_model_tier: Dict[str, float] = defaultdict(float)
+    daily: Dict[str, Dict[str, Any]] = {}
     activity_by_feature: Dict[str, int] = defaultdict(int)
     activity_by_project: Dict[str, int] = defaultdict(int)
     duration_ms_by_feature: Dict[str, List[float]] = defaultdict(list)
@@ -279,13 +286,53 @@ def fetch_ai_usage(
         by_app[app] += usd
         kind = str(meta.get("cost_kind") or "").strip()
         is_invoice = kind == "invoice" or ev.cost_estimate is False
+        feature_name = ev.feature or "unknown"
+        area = _feature_bucket(feature_name)
+        day_key = ""
+        raw_started = str(getattr(ev, "started_at", "") or "").strip()
+        if raw_started:
+            try:
+                when = datetime.fromisoformat(raw_started.replace("Z", "+00:00"))
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=timezone.utc)
+                day_key = when.astimezone(timezone.utc).date().isoformat()
+            except ValueError:
+                day_key = raw_started[:10] if len(raw_started) >= 10 and raw_started[4:5] == "-" else ""
+        if day_key:
+            bucket = daily.setdefault(
+                day_key,
+                {
+                    "date": day_key,
+                    "list_price": 0.0,
+                    "invoice": 0.0,
+                    "by_project": defaultdict(float),
+                    "by_area": defaultdict(float),
+                    "by_feature": defaultdict(float),
+                    "by_app": defaultdict(float),
+                },
+            )
         if is_invoice:
             invoice_total += usd
+            if day_key:
+                bucket["invoice"] = float(bucket["invoice"]) + usd
         else:
             list_price_total += usd
+            list_price_by_provider[ev.provider] += usd
+            list_price_by_feature[feature_name] += usd
+            list_price_by_app[app] += usd
+            list_price_by_project[board] += usd
+            list_price_by_area[area] += usd
+            if day_key:
+                bucket["list_price"] = float(bucket["list_price"]) + usd
+                bucket["by_project"][board] += usd
+                bucket["by_area"][area] += usd
+                bucket["by_feature"][feature_name] += usd
+                bucket["by_app"][app] += usd
         tier = str(meta.get("model_tier") or "").strip()
         if tier:
             by_model_tier[tier] += usd
+            if not is_invoice:
+                list_price_by_model_tier[tier] += usd
 
     # Top PRs by estimated cost (cursor meta.pr_url).
     pr_costs: Dict[str, float] = defaultdict(float)
@@ -296,6 +343,35 @@ def fetch_ai_usage(
         if pr_url and ev.est_cost_usd is not None:
             pr_costs[pr_url] += float(ev.est_cost_usd)
     top_prs = sorted(pr_costs.items(), key=lambda kv: kv[1], reverse=True)[:10]
+
+    top_feature_names = {
+        name
+        for name, _ in sorted(list_price_by_feature.items(), key=lambda kv: -kv[1])[:8]
+    }
+    daily_rows = []
+    for day_key in sorted(daily):
+        bucket = daily[day_key]
+        by_feature_day = {
+            k: round(float(v), 6) for k, v in bucket["by_feature"].items() if k in top_feature_names
+        }
+        other = sum(
+            float(v) for k, v in bucket["by_feature"].items() if k not in top_feature_names
+        )
+        if other:
+            by_feature_day["other"] = round(
+                float(by_feature_day.get("other") or 0.0) + other, 6
+            )
+        daily_rows.append(
+            {
+                "date": day_key,
+                "list_price": round(float(bucket["list_price"]), 6),
+                "invoice": round(float(bucket["invoice"]), 6),
+                "by_project": {k: round(float(v), 6) for k, v in bucket["by_project"].items()},
+                "by_area": {k: round(float(v), 6) for k, v in bucket["by_area"].items()},
+                "by_feature": by_feature_day,
+                "by_app": {k: round(float(v), 6) for k, v in bucket["by_app"].items()},
+            }
+        )
 
     return {
         "success": True,
@@ -314,6 +390,23 @@ def fetch_ai_usage(
             "by_app": {k: round(v, 6) for k, v in sorted(by_app.items())},
             "by_project": {k: round(v, 6) for k, v in sorted(by_project.items())},
             "by_model_tier": {k: round(v, 6) for k, v in sorted(by_model_tier.items())},
+            "list_price_by_provider": {
+                k: round(v, 6) for k, v in sorted(list_price_by_provider.items())
+            },
+            "list_price_by_feature": {
+                k: round(v, 6) for k, v in sorted(list_price_by_feature.items())
+            },
+            "list_price_by_app": {k: round(v, 6) for k, v in sorted(list_price_by_app.items())},
+            "list_price_by_project": {
+                k: round(v, 6) for k, v in sorted(list_price_by_project.items())
+            },
+            "list_price_by_area": {
+                k: round(v, 6) for k, v in sorted(list_price_by_area.items())
+            },
+            "list_price_by_model_tier": {
+                k: round(v, 6) for k, v in sorted(list_price_by_model_tier.items())
+            },
+            "daily": daily_rows,
             "activity_by_feature": dict(sorted(activity_by_feature.items())),
             "activity_by_project": dict(sorted(activity_by_project.items())),
             "avg_duration_hours_by_feature": {
