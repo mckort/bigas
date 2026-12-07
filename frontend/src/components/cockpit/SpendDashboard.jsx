@@ -46,29 +46,33 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [seriesDim, setSeriesDim] = useState('by_project')
-  const didLoad = useRef(false)
+  const abortRef = useRef(null)
 
   const load = useCallback(async (refresh = false) => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const { signal } = controller
     setError('')
-    setLoading(true)
+    if (!refresh) setLoading(true)
     try {
-      const res = await fetchCockpitMoney({ refresh })
+      const res = await fetchCockpitMoney({ refresh, signal })
+      if (signal.aborted) return null
       setMoney(res)
       return res
     } catch (err) {
+      if (signal.aborted || err?.name === 'AbortError') return null
       setError(err.message || 'Could not load spend')
       return null
     } finally {
-      setLoading(false)
+      if (!signal.aborted) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    if (didLoad.current) return
-    didLoad.current = true
-    // Always bypass the 24h money cache on this page so project/area/series
-    // are rebuilt from current usage totals (stale snapshots omit them).
-    load(true)
+    // The API rebuilds snapshots that omit projects, areas, or series.
+    load(false)
+    return () => abortRef.current?.abort()
   }, [load])
 
   const ai = money?.ai
