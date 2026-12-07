@@ -48,6 +48,19 @@ def _day_key(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).date().isoformat()
 
 
+def _finite_latency(value: Any) -> Optional[float]:
+    """Latency in ms, or None when the stored value is missing or not a finite number."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return number
+
+
 def _pctile(sorted_vals: List[float], p: float) -> Optional[float]:
     if not sorted_vals:
         return None
@@ -80,7 +93,7 @@ def _tool_rows(stats: Dict[str, Dict[str, Any]], limit: int = TOP_N) -> List[Dic
         calls = int(st.get("calls") or 0)
         if calls <= 0:
             continue
-        latencies = st.get("latencies") or []
+        latencies = [n for n in (st.get("latencies") or []) if _finite_latency(n) is not None]
         avg = round(sum(latencies) / len(latencies), 2) if latencies else None
         rows.append(
             {
@@ -151,11 +164,7 @@ def summarize_mcp_events(
         agent_id = str(raw.get("agent_id") or "anonymous").strip() or "anonymous"
         harness = raw.get("client_harness") if isinstance(raw.get("client_harness"), dict) else {}
         harness_name = str(harness.get("name") or "unknown").strip() or "unknown"
-        latency = raw.get("latency_ms")
-        try:
-            latency_f = float(latency) if latency is not None else None
-        except (TypeError, ValueError):
-            latency_f = None
+        latency_f = _finite_latency(raw.get("latency_ms"))
 
         by_event_type[event_type] += 1
         by_status[status] += 1
@@ -203,6 +212,7 @@ def summarize_mcp_events(
                 }
             )
 
+    latencies = [n for n in latencies if _finite_latency(n) is not None]
     latencies.sort()
     avg_latency = round(sum(latencies) / len(latencies), 2) if latencies else None
     recent_errors.sort(key=lambda row: row.get("timestamp") or "", reverse=True)

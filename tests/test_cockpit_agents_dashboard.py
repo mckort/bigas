@@ -114,6 +114,37 @@ def test_summarize_mcp_events_counts_and_series():
     assert summary["recent_errors"]
 
 
+def test_summarize_ignores_non_numeric_latencies():
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+    stamp = now.isoformat().replace("+00:00", "Z")
+
+    def ev(latency):
+        return {
+            "event_type": "tool_call",
+            "timestamp": stamp,
+            "agent_id": "grok",
+            "client_harness": {"name": "cursor"},
+            "tool_name": "lookup_ticket",
+            "status": "success",
+            "latency_ms": latency,
+        }
+
+    summary = summarize_mcp_events(
+        [ev("n/a"), ev(float("nan")), ev(float("inf")), ev({"ms": 1}), ev(True), ev(10)],
+        days=1,
+        now=now,
+    )
+    assert summary["totals"]["tool_calls"] == 6
+    assert summary["totals"]["avg_latency_ms"] == 10
+    assert summary["totals"]["p95_latency_ms"] == 10
+    assert summary["by_tool"][0]["avg_latency_ms"] == 10
+
+    empty = summarize_mcp_events([ev("nope")], days=1, now=now)
+    assert empty["totals"]["avg_latency_ms"] is None
+    assert empty["totals"]["p95_latency_ms"] is None
+    assert empty["by_tool"][0]["avg_latency_ms"] is None
+
+
 def test_memory_store_lists_events_for_dashboard(monkeypatch):
     monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
     ma.reset_mcp_analytics_for_tests()

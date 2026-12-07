@@ -182,6 +182,19 @@ def get_client_harness(connection: str, user_agent: str) -> Dict[str, Any]:
     }
 
 
+def format_utc_iso(dt: datetime) -> str:
+    """UTC timestamp with fixed-width microseconds and a Z suffix.
+
+    Firestore compares ``timestamp`` as a string. ``+00:00`` versus ``Z``, or a
+    value with no fractional seconds, does not sort with the other form.
+    """
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        dt = dt.astimezone(timezone.utc)
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 def session_id_from_request(request: Any) -> str:
     for header in ("Mcp-Session-Id", "X-Mcp-Session-Id", "MCP-Session-Id"):
         value = request.headers.get(header) if request else None
@@ -219,7 +232,7 @@ def record_event(
 
         event: Dict[str, Any] = {
             "event_type": event_type,
-            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "timestamp": format_utc_iso(datetime.now(timezone.utc)),
             "agent_id": agent_alias(agent),
             "connection_id": conn,
             "client_harness": harness,
@@ -313,6 +326,16 @@ def _event_ts(event: dict) -> Optional[datetime]:
     return dt.astimezone(timezone.utc)
 
 
+def canonical_utc_iso(value: Any) -> Optional[str]:
+    """Normalize a stored timestamp to :func:`format_utc_iso`, or None if unparseable."""
+    if isinstance(value, datetime):
+        return format_utc_iso(value)
+    parsed = _event_ts({"timestamp": value})
+    if parsed is None:
+        return None
+    return format_utc_iso(parsed)
+
+
 class MemoryMcpAnalyticsStore:
     """Ring buffer used in tests and when Firestore is unavailable."""
 
@@ -363,6 +386,9 @@ class FirestoreMcpAnalyticsStore:
 
     def add_event(self, event: dict) -> None:
         row = dict(event)
+        stamped = canonical_utc_iso(row.get("timestamp"))
+        if stamped is not None:
+            row["timestamp"] = stamped
         row.setdefault("expire_at", _ts(time.time() + 30 * 24 * 3600))
         self._events.add(row)
 
@@ -370,8 +396,9 @@ class FirestoreMcpAnalyticsStore:
         from google.cloud import firestore
 
         limit = max(1, min(int(limit or 5000), 20000))
-        since_iso = since.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-        # timestamp is stored as an ISO string; lexicographic order matches time order.
+        # Same fixed-width Z form as writes. Range and order both use timestamp,
+        # so the automatic single-field index applies (this is not a collection group).
+        since_iso = format_utc_iso(since)
         query = (
             self._events.where("timestamp", ">=", since_iso)
             .order_by("timestamp", direction=firestore.Query.DESCENDING)

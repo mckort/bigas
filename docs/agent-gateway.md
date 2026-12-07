@@ -191,7 +191,7 @@ Sensitive values are never stored. Header names containing `authorization`, `coo
 
 - `BIGAS_MCP_ANALYTICS_ENABLED` — default **on**; set `off` to disable emission.
 - `BIGAS_MCP_ANALYTICS_LOG_ARGS` — `sanitized` (default) or `off` / `none` to omit arguments.
-- `BIGAS_MCP_ANALYTICS_PERSIST` — when unset and Firestore is available, events are also written to `mcp_analytics_events` with a 30-day `expire_at` (enable a Firestore TTL on that field). Set `off` to log to stdout only.
+- `BIGAS_MCP_ANALYTICS_PERSIST` — when unset and Firestore is available, events are also written to `mcp_analytics_events` with a 30-day `expire_at` (enable a Firestore TTL on that field). Each `timestamp` is a fixed-width UTC string ending in `Z` (microseconds included) so the dashboard range query stays in lexicographic order. Set `off` to log to stdout only.
 
 Events are written as JSON on the logger `bigas.mcp.analytics` (visible in Cloud Logging). When persist is on, the cockpit **Agents** page (`/cockpit/agents`, from the This week tile) rolls them up via `GET /api/cockpit/agents` (tool calls, latency, errors, missing capabilities, harness). They complement per-agent `gateway_audit` rows, which stay policy-focused and key-only for arguments.
 
