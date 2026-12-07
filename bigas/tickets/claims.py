@@ -1,11 +1,14 @@
 """Atomic ticket checkout (claim locks) for board cards."""
 from __future__ import annotations
 
+import logging
 import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 from bigas.tickets.actors import (
     ACTOR_HEADER,
@@ -160,15 +163,17 @@ def compute_claim_updates(
         )
 
     prev_holder = ""
+    detail = ""
     if active and holder.lower() == claimer:
         event = "claim_refresh"
+        detail = f"ttl={ttl_seconds}s"
     elif holder and expires and moment >= expires:
         prev_holder = holder
         event = "expired_claim_overtake"
         detail = f"previous={prev_holder}"
     else:
         event = "claim"
-        detail = ""
+        detail = f"ttl={ttl_seconds}s"
 
     new_expires = moment + timedelta(seconds=max(1, int(ttl_seconds)))
     version = int(ticket.get("claim_lock_version") or 0) + 1
@@ -176,7 +181,7 @@ def compute_claim_updates(
         ticket,
         event,
         claimer,
-        detail=detail or (f"ttl={ttl_seconds}s" if event == "claim" else ""),
+        detail=detail,
     )
     updates = {
         "claimed_by": claimer,
@@ -416,6 +421,10 @@ def try_automation_claim(
         return False, str(exc)
     except TicketClaimError as exc:
         return False, str(exc)
+    except Exception as exc:
+        # Never let claim plumbing crash the AI column (no agent + no comment).
+        logger.exception("Automation claim failed for %s", issue_key)
+        return False, f"claim error: {exc}"
 
 
 def finish_automation_claim(

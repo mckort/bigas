@@ -116,12 +116,31 @@ def run_ticket_status_automation(
             )
         elif new_status == "Done" and not ticket.get("done_processed"):
             service._handle_done(ticket, project_key=project_key)
-    except Exception:
+    except Exception as exc:
         logger.exception(
             "Ticket automation failed for %s → %s",
             ticket.get("key"),
             new_status,
         )
+        # Safety net: claim/handler bugs used to leave AI columns silent.
+        key = (ticket.get("key") or "").strip()
+        if key and new_status in AI_TRIGGER_STATUSES:
+            try:
+                from bigas.resources.product.jira_automation.config import (
+                    BIGAS_COMMENT_MARKER,
+                )
+                from bigas.tickets.jira_adapter import TicketJiraAdapter
+
+                TicketJiraAdapter().add_comment(
+                    key,
+                    f"{BIGAS_COMMENT_MARKER} Automation error: {exc}",
+                )
+            except Exception:
+                logger.warning(
+                    "Failed to post automation error comment on %s",
+                    key,
+                    exc_info=True,
+                )
 
 
 def dispatch_ticket_status_automation(

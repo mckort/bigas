@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from bigas.resources.product.jira_automation.config import (
     BIGAS_COMMENT_MARKER,
@@ -109,6 +109,14 @@ class InternalTicketAutomation:
 
         from bigas.tickets.claims import finish_automation_claim, try_automation_claim
 
+        jira = self._adapter
+        # Up next gate must run AFTER finish_automation_claim. Otherwise Design
+        # still holds the worker claim when Implement tries to claim again, and
+        # a nested In Progress (AI) run can crash before launching Cursor.
+        # Claim itself stays outside try/finally so a failed acquire does not
+        # release a lock this invocation never held.
+        pending_gate: Optional[str] = None
+        result: Dict[str, Any] = {}
         ok_claim, claim_reason = try_automation_claim(issue_key)
         if not ok_claim:
             quota.release()
@@ -124,7 +132,6 @@ class InternalTicketAutomation:
                 "detail": claim_reason,
             }
 
-        jira = self._adapter
         try:
             if handler == HANDLER_RESEARCH:
                 result = ResearchDescribeHandler(jira=jira).run(
@@ -133,12 +140,7 @@ class InternalTicketAutomation:
                     approval_status=self._config.status_description_approval,
                 )
                 self._notify_pm(issue_key, result, self._config.status_description_approval)
-                gate = self._maybe_up_next_auto_advance(
-                    issue_key,
-                    approval_status=self._config.status_description_approval,
-                )
-                if gate:
-                    result = {**(result or {}), "up_next_gate": gate}
+                pending_gate = self._config.status_description_approval
             elif handler == HANDLER_DESIGN:
                 result = DesignPlanHandler(jira=jira).run(
                     issue_key=issue_key,
@@ -146,12 +148,7 @@ class InternalTicketAutomation:
                     approval_status=self._config.status_design_approval,
                 )
                 self._notify_cto(issue_key, result, self._config.status_design_approval)
-                gate = self._maybe_up_next_auto_advance(
-                    issue_key,
-                    approval_status=self._config.status_design_approval,
-                )
-                if gate:
-                    result = {**(result or {}), "up_next_gate": gate}
+                pending_gate = self._config.status_design_approval
             else:
                 ticket = self._adapter._ticket(issue_key)
                 labels = []
@@ -169,7 +166,7 @@ class InternalTicketAutomation:
                     ),
                 )
                 self._notify_cto_implement(issue_key, result, repo)
-            return {"ok": True, "handler": handler, "issue_key": issue_key, **(result or {})}
+            out = {"ok": True, "handler": handler, "issue_key": issue_key, **(result or {})}
         except Exception as exc:
             logger.exception("Internal ticket automation failed for %s", issue_key)
             quota.release()
@@ -181,6 +178,19 @@ class InternalTicketAutomation:
             return {"ok": False, "error": str(exc), "issue_key": issue_key}
         finally:
             finish_automation_claim(issue_key)
+
+        if pending_gate:
+            try:
+                gate = self._maybe_up_next_auto_advance(
+                    issue_key,
+                    approval_status=pending_gate,
+                )
+                if gate:
+                    out = {**out, "up_next_gate": gate}
+            except Exception as exc:
+                logger.exception("Up next auto-advance failed for %s", issue_key)
+                out["up_next_gate_error"] = str(exc)
+        return out
 
     def _maybe_up_next_auto_advance(
         self,
