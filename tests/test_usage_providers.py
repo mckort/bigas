@@ -779,9 +779,15 @@ class LlmLogsParseTests(unittest.TestCase):
                 '"est_cost_usd": 0.009694}'
             ),
         }
-        with patch.object(
-            provider, "_list_entries", return_value={"entries": [entry]}
-        ):
+
+        def list_entries(body):
+            # Portfolio projects are always scanned. The fixture belongs to home.
+            project = body["resourceNames"][0]
+            if project != "projects/bigas-503008":
+                return {"entries": []}
+            return {"entries": [entry]}
+
+        with patch.object(provider, "_list_entries", side_effect=list_entries):
             events = provider.fetch_usage(
                 start=datetime(2026, 8, 17, tzinfo=timezone.utc),
                 end=datetime(2026, 8, 24, tzinfo=timezone.utc),
@@ -819,6 +825,9 @@ class LlmLogsParseTests(unittest.TestCase):
             project = body["resourceNames"][0]
             if project == "projects/vcfieldassistant":
                 raise RuntimeError("403 forbidden")
+            # Other always-scanned portfolio projects have no rows in this window.
+            if project != "projects/bigas-503008":
+                return {"entries": []}
             return {"entries": [good_entry]}
 
         with patch.object(provider, "_list_entries", side_effect=list_entries):
@@ -1321,6 +1330,119 @@ class GcpBillingTests(unittest.TestCase):
             tables,
             ["demo-proj.gcp_billing.gcp_billing_export_v1_011097_9C6611_22F8ED"],
         )
+
+    @patch.dict(
+        "os.environ",
+        {
+            "GOOGLE_CLOUD_PROJECT": "demo-proj",
+            "BIGAS_USAGE_PROVIDERS": "gcp_billing",
+            "BIGAS_GCP_BILLING_DATASET": "gcp_billing",
+            "BIGAS_GCP_BILLING_PROJECTS": "",
+            "BIGAS_BILLING_ACCOUNT": "011097-9C6611-22F8ED",
+        },
+        clear=False,
+    )
+    def test_single_billing_account_keeps_shared_vm_export(self):
+        """A lone home account must not hide the Shared VM billing export."""
+        from bigas.providers.usage.gcp_billing import GcpBillingUsageProvider
+
+        provider = GcpBillingUsageProvider()
+
+        def tables_for(dataset, project=None):
+            if project == "multiple-websites-491407" and dataset == "gcp_billing":
+                return [
+                    "gcp_billing_export_resource_v1_015106_B9A502_8317B4",
+                    "gcp_billing_export_v1_015106_B9A502_8317B4",
+                ]
+            if (project in (None, "demo-proj")) and dataset == "gcp_billing":
+                return [
+                    "gcp_billing_export_v1_011097_9C6611_22F8ED",
+                    "gcp_billing_export_v1_015106_B9A502_8317B4",
+                    "gcp_billing_export_resource_v1_011097_9C6611_22F8ED",
+                ]
+            return []
+
+        with patch.object(provider, "_list_table_ids", side_effect=tables_for), patch.object(
+            provider, "_list_dataset_ids", return_value=["gcp_billing"]
+        ):
+            tables = provider._resolve_tables()
+        self.assertEqual(
+            tables,
+            [
+                "demo-proj.gcp_billing.gcp_billing_export_v1_011097_9C6611_22F8ED",
+                "multiple-websites-491407.gcp_billing.gcp_billing_export_v1_015106_B9A502_8317B4",
+            ],
+        )
+
+    @patch.dict(
+        "os.environ",
+        {
+            "GOOGLE_CLOUD_PROJECT": "demo-proj",
+            "BIGAS_USAGE_PROVIDERS": "gcp_billing",
+            "BIGAS_GCP_BILLING_DATASET": "gcp_billing",
+            "BIGAS_GCP_BILLING_PROJECTS": "",
+            "BIGAS_BILLING_ACCOUNT": "011097-9C6611-22F8ED,015106-B9A502-8317B4",
+        },
+        clear=False,
+    )
+    def test_multiple_billing_accounts_filter_every_export_project(self):
+        from bigas.providers.usage.gcp_billing import GcpBillingUsageProvider
+
+        provider = GcpBillingUsageProvider()
+
+        def tables_for(dataset, project=None):
+            if project == "multiple-websites-491407" and dataset == "gcp_billing":
+                return [
+                    "gcp_billing_export_v1_015106_B9A502_8317B4",
+                    "gcp_billing_export_v1_999999_AAAAAA_BBBBBB",
+                    "gcp_billing_export_resource_v1_015106_B9A502_8317B4",
+                ]
+            if (project in (None, "demo-proj")) and dataset == "gcp_billing":
+                return [
+                    "gcp_billing_export_resource_v1_011097_9C6611_22F8ED",
+                    "gcp_billing_export_v1_011097_9C6611_22F8ED",
+                    "gcp_billing_export_v1_999999_AAAAAA_BBBBBB",
+                ]
+            return []
+
+        with patch.object(provider, "_list_table_ids", side_effect=tables_for), patch.object(
+            provider, "_list_dataset_ids", return_value=["gcp_billing"]
+        ):
+            tables = provider._resolve_tables()
+        self.assertEqual(
+            tables,
+            [
+                "demo-proj.gcp_billing.gcp_billing_export_v1_011097_9C6611_22F8ED",
+                "multiple-websites-491407.gcp_billing.gcp_billing_export_v1_015106_B9A502_8317B4",
+            ],
+        )
+
+    @patch.dict(
+        "os.environ",
+        {
+            "GOOGLE_CLOUD_PROJECT": "demo-proj",
+            "BIGAS_GCP_BILLING_PROJECTS": "demo-proj",
+        },
+        clear=False,
+    )
+    def test_shared_vm_not_monitored_when_billing_projects_omit_it(self):
+        from bigas.providers.usage.gcp_billing import shared_vm_billing_monitored
+
+        self.assertFalse(shared_vm_billing_monitored())
+
+    @patch.dict(
+        "os.environ",
+        {
+            "GOOGLE_CLOUD_PROJECT": "demo-proj",
+            "BIGAS_GCP_BILLING_PROJECTS": "",
+        },
+        clear=False,
+    )
+    def test_shared_vm_monitored_by_default(self):
+        from bigas.providers.usage.gcp_billing import shared_vm_billing_monitored
+
+        self.assertTrue(shared_vm_billing_monitored())
+
 
 class TavilyUsageTests(unittest.TestCase):
     def test_merge_skips_gemini_and_keeps_tavily_features(self):

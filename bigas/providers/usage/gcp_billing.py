@@ -115,13 +115,17 @@ def _preferred_export_name(names: Sequence[str], suffix: str) -> Optional[str]:
 
 
 def _billing_account_table_suffixes() -> List[str]:
-    """Optional ``BIGAS_BILLING_ACCOUNT`` / CSV of account ids → table suffixes.
+    """Optional ``BIGAS_BILLING_ACCOUNT`` ids, as BigQuery table suffixes.
 
-    Unset means one export table per billing account in each scanned dataset
-    (standard ``gcp_billing_export_v1_*`` preferred over the resource-level
-    table). Shared VM and AuraLearn bill on ``015106-B9A502-8317B4``; that
-    export is in ``multiple-websites-491407.gcp_billing`` (see
-    ``BIGAS_GCP_BILLING_PROJECTS``).
+    Unset: one export table per billing account in each scanned dataset
+    (standard ``gcp_billing_export_v1_*`` preferred).
+
+    One account filters only the home project's export (see
+    ``_suffixes_for_export_project``). Shared VM and AuraLearn still bill
+    on ``015106-B9A502-8317B4`` in ``multiple-websites-491407.gcp_billing``.
+
+    Two or more distinct accounts filter every scanned project. Include
+    ``015106-B9A502-8317B4`` in that CSV or the Shared VM export is skipped.
     """
     raw = (os.environ.get("BIGAS_BILLING_ACCOUNT") or "").strip()
     if not raw:
@@ -129,9 +133,43 @@ def _billing_account_table_suffixes() -> List[str]:
     out: List[str] = []
     for part in raw.split(","):
         account = part.strip()
-        if account:
-            out.append(account.replace("-", "_"))
+        if not account:
+            continue
+        suffix = account.replace("-", "_")
+        if suffix not in out:
+            out.append(suffix)
     return out
+
+
+def _suffixes_for_export_project(
+    project: str,
+    home_project: str,
+    suffixes: Sequence[str],
+) -> List[str]:
+    """Account suffixes required when listing tables in ``project``.
+
+    A single ``BIGAS_BILLING_ACCOUNT`` is the historical home-export filter
+    (Firebase Payment). Applying that one suffix to every scanned project
+    drops Shared VM (``015106-B9A502-8317B4``) and raises no error, because
+    the home project still resolves. Two or more accounts are an explicit
+    filter for every project. Unset means one table per account found.
+    """
+    if len(suffixes) != 1:
+        return list(suffixes)
+    if (project or "").strip() == (home_project or "").strip():
+        return list(suffixes)
+    return []
+
+
+def shared_vm_billing_monitored(home_project: str = "") -> bool:
+    """True when this install reads the multi-site VM billing export.
+
+    The default host list includes ``multiple-websites-491407``. An explicit
+    ``BIGAS_GCP_BILLING_PROJECTS`` value that omits it means this deployment
+    does not run that infrastructure.
+    """
+    home = (home_project or _project_id()).strip()
+    return _SHARED_VM_BILLING_EXPORT_PROJECT in _billing_export_projects(home)
 
 
 def _billing_account_table_suffix() -> Optional[str]:
@@ -328,8 +366,9 @@ class GcpBillingUsageProvider(UsageProvider):
         per billing account is collected from each project in
         ``BIGAS_GCP_BILLING_PROJECTS`` (default: home + Shared VM project).
         The standard export wins over ``gcp_billing_export_resource_v1_*`` for
-        the same account so invoice totals are not doubled. Optional
-        ``BIGAS_BILLING_ACCOUNT`` CSV limits account suffixes.
+        the same account so invoice totals are not doubled. A single
+        ``BIGAS_BILLING_ACCOUNT`` filters the home project only. A CSV of
+        two or more accounts filters every scanned project.
         """
         explicit = (os.environ.get("BIGAS_GCP_BILLING_TABLE") or "").strip()
         if explicit:
@@ -339,8 +378,11 @@ class GcpBillingUsageProvider(UsageProvider):
         matched: List[str] = []
         seen: set[str] = set()
         for project in _billing_export_projects(self._project):
+            project_suffixes = _suffixes_for_export_project(
+                project, self._project, suffixes
+            )
             found = self._find_export_tables(
-                dataset, suffixes=suffixes, project=project
+                dataset, suffixes=project_suffixes, project=project
             )
             if not found:
                 # Export may have been pointed at another dataset in that project.
@@ -348,7 +390,7 @@ class GcpBillingUsageProvider(UsageProvider):
                     if other == dataset:
                         continue
                     found = self._find_export_tables(
-                        other, suffixes=suffixes, project=project
+                        other, suffixes=project_suffixes, project=project
                     )
                     if found:
                         logger.info(

@@ -1324,7 +1324,7 @@ flowchart TB
 
 The weekly CFO report (`fetch_ai_usage` / `weekly_cto_ai_report`) is optional. It only includes sources named in `BIGAS_USAGE_PROVIDERS` (comma-separated). Unset that variable and the job still runs, with no cost lines. When `ACCOUNTED_CFO_COMPANIES` is set, the same message appends Accounted books from `ACCOUNTED_API_BASE` (default `https://app.gnubok.se/api/v1`). CFO chat MCP stays on `ACCOUNTED_MCP_URL`. On the 1st, the books block covers the completed prior month.
 
-Built-in names: `cursor` (needs `CURSOR_API_KEY`), `llm_logs` (Cloud Logging `event: llm_usage`), `gcp_billing` (BigQuery billing export), `tavily` (VCFA Firestore). Credentials for a source are still required; listing a name without them skips it.
+Built-in names: `cursor` (needs `CURSOR_API_KEY`), `llm_logs` (Cloud Logging `event: llm_usage`), `gcp_billing` (BigQuery billing export), `tavily` (VCFA Firestore). Credentials for a source are still required; listing a name without them skips it. For `gcp_billing`, one `BIGAS_BILLING_ACCOUNT` filters the home project's export only and still reads Shared VM. A CSV of two or more accounts filters every export project (include `015106-B9A502-8317B4` to keep Shared VM).
 
 To add another system (Stripe, OpenAI invoices, …):
 
