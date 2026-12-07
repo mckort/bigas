@@ -316,6 +316,23 @@ def _daily_series(events: list) -> Dict[str, Any]:
     return {"days": rows}
 
 
+def _invoice_gcp_project_amounts(events: list) -> Dict[str, float]:
+    """Sum invoice cost by raw ``meta.gcp_project`` when totals omit the map."""
+    buckets: Dict[str, float] = {}
+    for event in events:
+        if not isinstance(event, dict) or not _is_invoice(event):
+            continue
+        cost = _event_cost(event)
+        if cost is None:
+            continue
+        meta = event.get("meta") if isinstance(event.get("meta"), dict) else {}
+        project = str(meta.get("gcp_project") or "").strip()
+        if not project:
+            continue
+        buckets[project] = buckets.get(project, 0.0) + cost
+    return buckets
+
+
 def _invoice_lines(events: list) -> list:
     buckets: Dict[tuple, float] = {}
     for event in events:
@@ -484,6 +501,9 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
             known=_PROJECT_LABELS,
             calls=project_calls,
         )
+    invoice_gcp = totals.get("invoice_by_gcp_project")
+    if not isinstance(invoice_gcp, dict) or not invoice_gcp:
+        invoice_gcp = _invoice_gcp_project_amounts(events) if events else {}
     return {
         "providers": providers,
         "features": features,
@@ -499,7 +519,7 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
             "gcp_projects": [
                 {"name": name, "label": name, "amount": _num(amount)}
                 for name, amount in sorted(
-                    (totals.get("invoice_by_gcp_project") or {}).items(),
+                    invoice_gcp.items(),
                     key=lambda kv: -(float(kv[1]) if isinstance(kv[1], (int, float)) else 0),
                 )
                 if _num(amount) is not None and abs(_num(amount) or 0) >= 0.005

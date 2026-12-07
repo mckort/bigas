@@ -1814,6 +1814,68 @@ def test_daily_series_adds_tail_spend_to_existing_other_feature():
     assert round(sum(day["by_feature"].values()), 2) == day["list_price"]
 
 
+def test_spend_breakdown_invoice_gcp_projects_from_events_when_totals_omit_them():
+    """Event-only reports still group invoice cost by meta.gcp_project."""
+    from bigas.cockpit_money import _spend_breakdown
+
+    out = _spend_breakdown(
+        {
+            "events": [
+                {
+                    "provider": "gcp_billing",
+                    "feature": "gcp.compute",
+                    "started_at": "2026-12-02T12:00:00Z",
+                    "est_cost_usd": 3.0,
+                    "cost_estimate": False,
+                    "meta": {
+                        "cost_kind": "invoice",
+                        "gcp_project": "multiple-websites-491407",
+                        "gcp_sku": "VM instance",
+                    },
+                },
+                {
+                    "provider": "gcp_billing",
+                    "feature": "gcp.cloud_run",
+                    "started_at": "2026-12-02T12:00:00Z",
+                    "est_cost_usd": 1.5,
+                    "cost_estimate": False,
+                    "meta": {
+                        "cost_kind": "invoice",
+                        "gcp_project": "multiple-websites-491407",
+                        "gcp_sku": "Cloud Run",
+                    },
+                },
+                {
+                    "provider": "gcp_billing",
+                    "feature": "gcp.firestore",
+                    "started_at": "2026-12-02T12:00:00Z",
+                    "est_cost_usd": 4.0,
+                    "cost_estimate": False,
+                    "meta": {
+                        "cost_kind": "invoice",
+                        "gcp_project": "vcfieldassistant",
+                    },
+                },
+                {
+                    "provider": "llm_logs",
+                    "feature": "cto_pr_review",
+                    "started_at": "2026-12-02T12:00:00Z",
+                    "est_cost_usd": 9.0,
+                    "cost_estimate": True,
+                    "meta": {"gcp_project": "bigas-503008"},
+                },
+            ],
+        }
+    )
+    assert {row["name"]: row["amount"] for row in out["invoice"]["gcp_projects"]} == {
+        "multiple-websites-491407": 4.5,
+        "vcfieldassistant": 4.0,
+    }
+    assert "bigas-503008" not in {
+        row["name"] for row in out["invoice"]["gcp_projects"]
+    }
+
+
 def test_spend_breakdown_skips_non_dict_feature_totals():
     from bigas.cockpit_money import _spend_breakdown
 
