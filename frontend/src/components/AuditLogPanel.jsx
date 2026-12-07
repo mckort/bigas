@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchGatewayAudit } from '../lib/api'
+
+const TEXT_FILTER_DEBOUNCE_MS = 300
 import {
   DECISIONS,
   EXEC_STATUSES,
@@ -64,12 +66,24 @@ export default function AuditLogPanel({ Section, Drawer, mobileTab, agents = [],
   const [agentId, setAgentId] = useState('')
   const [decision, setDecision] = useState('')
   const [execStatus, setExecStatus] = useState('')
+  const [projectKeyInput, setProjectKeyInput] = useState('')
+  const [serviceInput, setServiceInput] = useState('')
   const [projectKey, setProjectKey] = useState('')
   const [service, setService] = useState('')
   const [nextCursor, setNextCursor] = useState(null)
   const [detail, setDetail] = useState(null)
   const requestSeq = useRef(0)
   const abortRef = useRef(null)
+
+  useEffect(() => {
+    const id = setTimeout(() => setProjectKey(projectKeyInput), TEXT_FILTER_DEBOUNCE_MS)
+    return () => clearTimeout(id)
+  }, [projectKeyInput])
+
+  useEffect(() => {
+    const id = setTimeout(() => setService(serviceInput), TEXT_FILTER_DEBOUNCE_MS)
+    return () => clearTimeout(id)
+  }, [serviceInput])
 
   const loadPage = useCallback(
     async (cursor) => {
@@ -193,8 +207,8 @@ export default function AuditLogPanel({ Section, Drawer, mobileTab, agents = [],
         <label className="text-xs block">
           <span className="text-muted">Project</span>
           <input
-            value={projectKey}
-            onChange={(e) => setProjectKey(e.target.value.toUpperCase())}
+            value={projectKeyInput}
+            onChange={(e) => setProjectKeyInput(e.target.value.toUpperCase())}
             placeholder="BIG"
             className="input-field mt-1 min-h-[44px] w-full"
           />
@@ -202,8 +216,8 @@ export default function AuditLogPanel({ Section, Drawer, mobileTab, agents = [],
         <label className="text-xs block sm:col-span-2 lg:col-span-1">
           <span className="text-muted">Service</span>
           <input
-            value={service}
-            onChange={(e) => setService(e.target.value)}
+            value={serviceInput}
+            onChange={(e) => setServiceInput(e.target.value)}
             placeholder="jira"
             className="input-field mt-1 min-h-[44px] w-full"
           />
