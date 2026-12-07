@@ -50,7 +50,10 @@ function Legend({ items }) {
 export function DonutChart({ rows, total, empty = 'No data' }) {
   const data = (rows || []).filter((r) => r && Math.abs(Number(r.amount) || 0) > 0.004)
   if (!data.length) return <p className="text-sm text-muted py-8 text-center">{empty}</p>
-  const sum = total != null ? Number(total) : data.reduce((acc, r) => acc + Number(r.amount || 0), 0)
+  const rowSum = data.reduce((acc, r) => acc + Number(r.amount || 0), 0)
+  const numericTotal = Number(total)
+  // A zero week total must not blank the donut when the rows themselves have spend.
+  const sum = numericTotal > 0 ? numericTotal : rowSum
   const size = 180
   const stroke = 28
   const radius = (size - stroke) / 2
@@ -65,7 +68,7 @@ export function DonutChart({ rows, total, empty = 'No data' }) {
     const slice = {
       ...row,
       color: chartColor(i),
-      dash: `${length} ${circ - length}`,
+      dash: `${length} ${Math.max(0, circ - length)}`,
       offset,
       pct: Math.round(portion * 100),
     }
@@ -122,7 +125,7 @@ export function BarChart({ rows, empty = 'No data', maxBars = 10 }) {
         const amount = Number(row.amount) || 0
         const width = Math.max(2, (Math.abs(amount) / max) * 100)
         return (
-          <li key={row.name || row.label} className="min-w-0">
+          <li key={`${row.name || row.label || i}-${i}`} className="min-w-0">
             <div className="flex items-baseline justify-between gap-2 text-xs mb-1">
               <span className="truncate font-medium">{row.label || row.name}</span>
               <span className="tabular-nums flex-none text-muted">
@@ -140,6 +143,16 @@ export function BarChart({ rows, empty = 'No data', maxBars = 10 }) {
   )
 }
 
+/** Named series before the rest roll into "other". Matches `_SERIES_FEATURE_LIMIT`. */
+const STACKED_SERIES_LIMIT = 6
+
+const OTHER_SERIES_LABEL = {
+  by_project: 'Other projects',
+  by_area: 'Other areas',
+  by_feature: 'Other features',
+  by_app: 'Other apps',
+}
+
 function stackedKeys(days, field) {
   const totals = {}
   for (const day of days || []) {
@@ -150,10 +163,44 @@ function stackedKeys(days, field) {
       totals[key] = (totals[key] || 0) + n
     }
   }
-  return Object.entries(totals)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 6)
-    .map(([key]) => key)
+  const ranked = Object.entries(totals).sort((a, b) => b[1] - a[1])
+  if (ranked.length <= STACKED_SERIES_LIMIT) {
+    return ranked.map(([key]) => key)
+  }
+  const head = []
+  let otherTotal = 0
+  for (const [key, value] of ranked) {
+    if (key === 'other') {
+      otherTotal += value
+      continue
+    }
+    if (head.length < STACKED_SERIES_LIMIT - 1) head.push([key, value])
+    else otherTotal += value
+  }
+  const series = [...head, ['other', otherTotal]]
+  series.sort((a, b) => b[1] - a[1])
+  return series.map(([key]) => key)
+}
+
+function stackDay(day, field, keys) {
+  const map = day?.[field] || {}
+  const shown = new Set(keys)
+  let rolled = 0
+  if (shown.has('other')) {
+    for (const [key, value] of Object.entries(map)) {
+      if (shown.has(key)) continue
+      rolled += Math.max(0, Number(value) || 0)
+    }
+  }
+  let y = 0
+  const parts = keys.map((key) => {
+    let value = Math.max(0, Number(map[key] || 0))
+    if (key === 'other') value += rolled
+    const start = y
+    y += value
+    return { key, value, start, end: y }
+  })
+  return { date: day.date, total: y, parts }
 }
 
 export function StackedAreaChart({ days, field = 'by_project', empty = 'No daily data yet' }) {
@@ -171,17 +218,11 @@ export function StackedAreaChart({ days, field = 'by_project', empty = 'No daily
   const n = rows.length
   const xAt = (i) => pad.left + (n <= 1 ? innerW / 2 : (i / (n - 1)) * innerW)
 
-  const stacks = rows.map((day) => {
-    let y = 0
-    const parts = keys.map((key) => {
-      const value = Number(day?.[field]?.[key] || 0)
-      const start = y
-      y += Math.max(0, value)
-      return { key, value, start, end: y }
-    })
-    return { date: day.date, total: y, parts }
-  })
+  const stacks = rows.map((day) => stackDay(day, field, keys))
   const maxY = Math.max(...stacks.map((s) => s.total), 0.01)
+  // A single point has no width as an area or polyline.
+  const singleDay = n < 2
+  const barWidth = 36
 
   const yAt = (v) => pad.top + innerH - (v / maxY) * innerH
 
@@ -240,10 +281,31 @@ export function StackedAreaChart({ days, field = 'by_project', empty = 'No daily
               </text>
             </g>
           ))}
-          {keys.map((key, i) => (
-            <path key={key} d={areaPath(i)} fill={chartColor(i)} fillOpacity={0.55} />
-          ))}
-          <path d={linePath} fill="none" stroke="rgb(var(--color-text-rgb))" strokeWidth="1.5" />
+          {singleDay
+            ? keys.map((key, i) => {
+                const part = stacks[0]?.parts.find((p) => p.key === key)
+                const yTop = yAt(part?.end || 0)
+                const yBot = yAt(part?.start || 0)
+                const barHeight = Math.max(0, yBot - yTop)
+                if (barHeight <= 0) return null
+                return (
+                  <rect
+                    key={key}
+                    x={xAt(0) - barWidth / 2}
+                    y={yTop}
+                    width={barWidth}
+                    height={barHeight}
+                    fill={chartColor(i)}
+                    fillOpacity={0.85}
+                  />
+                )
+              })
+            : keys.map((key, i) => (
+                <path key={key} d={areaPath(i)} fill={chartColor(i)} fillOpacity={0.55} />
+              ))}
+          {!singleDay && (
+            <path d={linePath} fill="none" stroke="rgb(var(--color-text-rgb))" strokeWidth="1.5" />
+          )}
           {stacks.map((s, i) => (
             <g key={s.date}>
               <circle cx={xAt(i)} cy={yAt(s.total)} r="2.5" fill="rgb(var(--color-text-rgb))" />
@@ -264,7 +326,7 @@ export function StackedAreaChart({ days, field = 'by_project', empty = 'No daily
       <Legend
         items={keys.map((key, i) => ({
           key,
-          label: key === 'other' ? 'Other features' : key,
+          label: key === 'other' ? OTHER_SERIES_LABEL[field] || 'Other' : key,
           color: chartColor(i),
         }))}
       />
