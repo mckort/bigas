@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from bigas.gateway.store import as_epoch, get_gateway_store
+from bigas.gateway.store import format_audit_cursor, get_gateway_store
 
 VALID_DECISIONS = frozenset({"held", "denied", "allowed", "denied_by_owner", "approved"})
 VALID_EXEC_STATUSES = frozenset(
@@ -40,5 +40,5 @@ def list_audit_page(
     next_cursor = None
     if has_more and items:
         last = items[-1]
-        next_cursor = f"{as_epoch(last.get('ts')):.6f}:{last.get('id')}"
+        next_cursor = format_audit_cursor(last)
     return items, next_cursor

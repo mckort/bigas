@@ -1,15 +1,25 @@
 """Gateway audit log API and pagination."""
 from __future__ import annotations
 
+import json
 import os
 import time
+from pathlib import Path
+from unittest import mock
 
 import pytest
 
 os.environ.setdefault("CHAT_STORAGE_MODE", "memory")
 
 from bigas.gateway import audit_api, service as gw
-from bigas.gateway.store import get_gateway_store, reset_gateway_store_for_tests
+from bigas.gateway.store import (
+    _AUDIT_QUERY_BATCH,
+    _audit_read_bounds,
+    _parse_audit_cursor,
+    format_audit_cursor,
+    get_gateway_store,
+    reset_gateway_store_for_tests,
+)
 from bigas.oauth.store import reset_oauth_store_for_tests
 
 OWNER_KEY = "owner-key-123"
@@ -103,3 +113,325 @@ def test_audit_api_rejects_unknown_filter(full_app):
     auth = {"Authorization": "Bearer dev-token"}
     resp = full_app.test_client().get("/api/gateway/audit?decision=nope", headers=auth)
     assert resp.status_code == 400
+
+
+def _rounding_boundary() -> float:
+    """A recent timestamp that ``:.6f`` rounds upward."""
+    ts = float(int(time.time())) + 0.1234567
+    assert float(f"{ts:.6f}") > ts
+    return ts
+
+
+def _walk_page(limit=50, **kwargs):
+    seen = []
+    cursor = None
+    for _ in range(100):
+        page, cursor = audit_api.list_audit_page(limit=limit, cursor=cursor, **kwargs)
+        seen.extend(row["id"] for row in page)
+        if not cursor:
+            return seen
+    raise AssertionError(f"pagination did not finish after {len(seen)} rows")
+
+
+def test_format_audit_cursor_preserves_float_precision():
+    ts = _rounding_boundary()
+    cursor = format_audit_cursor({"ts": ts, "id": "edge"})
+    assert _parse_audit_cursor(cursor) == (ts, "edge")
+    assert cursor.split(":", 1)[0] != f"{ts:.6f}"
+
+
+def test_cursor_upper_bound_includes_same_timestamp():
+    lower, upper, after_ts, after_id = _audit_read_bounds(
+        since=None, until=50, cursor="40.5:abc"
+    )
+    assert upper == 40.5
+    assert after_ts == 40.5
+    assert after_id == "abc"
+    assert lower <= time.time()
+    _, tighter, _, _ = _audit_read_bounds(since=None, until=10, cursor="40:abc")
+    assert tighter == 10
+    _, open_ended, _, _ = _audit_read_bounds(since=None, until=None, cursor=None)
+    assert open_ended is None
+
+
+def test_page_boundary_does_not_repeat_rounded_timestamp():
+    gw.connect_agent("alpha", "propose")
+    boundary = _rounding_boundary()
+    _seed_audit("alpha", "older", boundary - 10)
+    _seed_audit("alpha", "edge", boundary)
+    _seed_audit("alpha", "newer", boundary + 10)
+
+    page1, cur1 = audit_api.list_audit_page(limit=1)
+    assert page1[0]["id"] == "newer"
+    page2, cur2 = audit_api.list_audit_page(limit=1, cursor=cur1)
+    assert page2[0]["id"] == "edge"
+    assert float(cur2.split(":", 1)[0]) == boundary
+    page3, _ = audit_api.list_audit_page(limit=1, cursor=cur2)
+    assert [row["id"] for row in page3] == ["older"]
+
+
+def test_same_timestamp_pages_by_id():
+    gw.connect_agent("alpha", "propose")
+    ts = time.time()
+    for audit_id in ("a", "c", "b"):
+        _seed_audit("alpha", audit_id, ts)
+    assert _walk_page(limit=1, agent_id="alpha") == ["c", "b", "a"]
+
+
+def test_pagination_reaches_rows_past_the_first_window():
+    gw.connect_agent("alpha", "propose")
+    total = 600
+    base = time.time()
+    for i in range(total):
+        _seed_audit("alpha", f"r{i:04d}", base - (total - 1 - i))
+    assert _walk_page(limit=50, agent_id="alpha") == [f"r{i:04d}" for i in range(total - 1, -1, -1)]
+
+
+def test_all_agents_pagination_is_not_capped_per_agent():
+    base = time.time()
+    expected = []
+    for agent, offset in (("alpha", 0), ("beta", 1)):
+        gw.connect_agent(agent, "look")
+        for i in range(250):
+            ts = base - (i * 2 + offset)
+            audit_id = f"{agent}-{i:04d}"
+            _seed_audit(agent, audit_id, ts)
+            expected.append((ts, audit_id))
+    expected.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    assert _walk_page(limit=40) == [audit_id for _, audit_id in expected]
+
+
+def test_filters_reach_rows_behind_a_non_matching_prefix():
+    gw.connect_agent("alpha", "propose")
+    base = time.time()
+    _seed_audit(
+        "alpha",
+        "denied-old",
+        base - 800,
+        decision="denied",
+        exec_status="aborted",
+        project_key="gpw",
+        service="Gmail",
+    )
+    for i in range(550):
+        _seed_audit("alpha", f"ok{i:04d}", base - 700 + i, decision="allowed", service="jira")
+
+    denied, cursor = audit_api.list_audit_page(decision="denied")
+    assert [row["id"] for row in denied] == ["denied-old"]
+    assert cursor is None
+    assert [row["id"] for row in audit_api.list_audit_page(service="gmail")[0]] == ["denied-old"]
+    assert [row["id"] for row in audit_api.list_audit_page(project_key="gpw")[0]] == ["denied-old"]
+    assert [row["id"] for row in audit_api.list_audit_page(exec_status="aborted")[0]] == ["denied-old"]
+
+
+def test_since_and_until_bound_the_page():
+    gw.connect_agent("alpha", "propose")
+    base = time.time()
+    stamps = [base - (9 - i) for i in range(10)]
+    for i, ts in enumerate(stamps):
+        _seed_audit("alpha", f"r{i}", ts)
+    rows, cursor = audit_api.list_audit_page(since=stamps[3], until=stamps[5], limit=10)
+    assert [row["id"] for row in rows] == ["r5", "r4", "r3"]
+    assert cursor is None
+    page, next_cursor = audit_api.list_audit_page(since=stamps[0], until=stamps[9], limit=2)
+    assert [row["id"] for row in page] == ["r9", "r8"]
+    rest, _ = audit_api.list_audit_page(since=stamps[0], until=stamps[9], limit=2, cursor=next_cursor)
+    assert [row["id"] for row in rest] == ["r7", "r6"]
+
+
+def test_gateway_audit_indexes_cover_ts_and_id():
+    data = json.loads((Path(__file__).resolve().parents[1] / "firestore.indexes.json").read_text())
+    scopes = {
+        idx.get("queryScope")
+        for idx in data["indexes"]
+        if idx.get("collectionGroup") == "gateway_audit"
+        and [(field["fieldPath"], field["order"]) for field in idx["fields"]]
+        == [("ts", "DESCENDING"), ("id", "DESCENDING")]
+    }
+    assert scopes == {"COLLECTION", "COLLECTION_GROUP"}
+
+
+class _Snap:
+    def __init__(self, row):
+        self._row = dict(row)
+
+    def to_dict(self):
+        return dict(self._row)
+
+
+class _Query:
+    def __init__(self, rows, log):
+        self._rows = rows
+        self._log = log
+        self._lower = None
+        self._upper = None
+        self._start = None
+        self._limit = None
+
+    def _copy(self):
+        copied = _Query(self._rows, self._log)
+        copied._lower = self._lower
+        copied._upper = self._upper
+        copied._start = self._start
+        copied._limit = self._limit
+        return copied
+
+    def order_by(self, field, direction=None):
+        self._log.append(("order_by", field, direction))
+        return self
+
+    def where(self, field, op, value):
+        copied = self._copy()
+        if field == "ts" and op == ">=":
+            copied._lower = value
+        elif field == "ts" and op == "<=":
+            copied._upper = value
+        else:
+            raise AssertionError((field, op, value))
+        return copied
+
+    def start_after(self, position):
+        copied = self._copy()
+        if isinstance(position, dict):
+            copied._start = (float(position["ts"]), str(position["id"]))
+        else:
+            row = position.to_dict()
+            copied._start = (float(row["ts"]), str(row["id"]))
+        return copied
+
+    def limit(self, count):
+        copied = self._copy()
+        copied._limit = count
+        return copied
+
+    def stream(self):
+        rows = sorted(self._rows, key=lambda row: (float(row["ts"]), str(row["id"])), reverse=True)
+        if self._lower is not None:
+            rows = [row for row in rows if row["ts"] >= self._lower]
+        if self._upper is not None:
+            rows = [row for row in rows if row["ts"] <= self._upper]
+        if self._start is not None:
+            start_ts, start_id = self._start
+            rows = [
+                row
+                for row in rows
+                if row["ts"] < start_ts or (row["ts"] == start_ts and str(row["id"]) < start_id)
+            ]
+        if self._limit is not None:
+            rows = rows[: self._limit]
+        return [_Snap(row) for row in rows]
+
+
+def _firestore_store(rows):
+    from bigas.gateway.store import FirestoreGatewayStore
+
+    store = object.__new__(FirestoreGatewayStore)
+    log = []
+    group = _Query(rows, log)
+    sub = _Query(rows, log)
+    doc = mock.Mock()
+    doc.collection.return_value = sub
+    store._db = mock.Mock()
+    store._db.collection_group.return_value = group
+    store._agents = mock.Mock()
+    store._agents.document.return_value = doc
+    store._firestore = mock.Mock()
+    store._firestore.Query.DESCENDING = "DESCENDING"
+    store.list_agents = mock.Mock(side_effect=AssertionError("list_agents"))
+    store._log = log
+    return store
+
+
+def _audit_row(audit_id, ts, **extra):
+    row = {
+        "id": audit_id,
+        "ts": ts,
+        "agent_id": "alpha",
+        "decision": "allowed",
+        "exec_status": "success",
+        "project_key": "BIG",
+        "service": "jira",
+        "expire_at": "drop-me",
+    }
+    row.update(extra)
+    return row
+
+
+def _walk_store(store, limit=50, **kwargs):
+    seen = []
+    cursor = None
+    for _ in range(100):
+        page = store.list_audits(limit=limit, cursor=cursor, **kwargs)
+        chunk = page[:limit]
+        seen.extend(row["id"] for row in chunk)
+        if len(page) <= limit:
+            return seen
+        cursor = format_audit_cursor(chunk[-1])
+    raise AssertionError(f"pagination did not finish after {len(seen)} rows")
+
+
+def test_firestore_list_audits_uses_one_collection_group_query():
+    base = time.time()
+    total = _AUDIT_QUERY_BATCH + 40
+    rows = [
+        _audit_row(f"r{i:04d}", base - (total - 1 - i))
+        for i in range(total)
+    ]
+    store = _firestore_store(rows)
+    seen = _walk_store(store, limit=50)
+    assert seen == [f"r{i:04d}" for i in range(total - 1, -1, -1)]
+    assert len(seen) == len(set(seen))
+    store._db.collection_group.assert_called_with("gateway_audit")
+    store._agents.document.assert_not_called()
+    orders = [entry for entry in store._log if entry[0] == "order_by"]
+    assert ("order_by", "ts", "DESCENDING") in orders
+    assert ("order_by", "id", "DESCENDING") in orders
+    assert "expire_at" not in store.list_audits(limit=1)[0]
+
+
+@pytest.mark.parametrize("agent_id", [None, "alpha"])
+def test_firestore_filter_scans_past_non_matching_batch(agent_id):
+    base = time.time()
+    width = _AUDIT_QUERY_BATCH + 15
+    rows = [_audit_row(f"a{i:04d}", base - (width - i)) for i in range(width)]
+    rows.append(
+        _audit_row(
+            "denied-old",
+            base - (width + 5),
+            decision="denied",
+            exec_status="aborted",
+            project_key="gpw",
+            service="Gmail",
+        )
+    )
+    store = _firestore_store(rows)
+    found = store.list_audits(agent_id=agent_id, decision="denied", limit=10)
+    assert [row["id"] for row in found] == ["denied-old"]
+    assert [row["id"] for row in store.list_audits(agent_id=agent_id, service="gmail", limit=10)] == [
+        "denied-old"
+    ]
+    # Two filtered reads, each one query — not one query per agent, even when
+    # the match sits past the first batch.
+    if agent_id:
+        assert store._db.collection_group.call_count == 0
+        assert store._agents.document.call_count == 2
+        store._agents.document.return_value.collection.assert_called_with("gateway_audit")
+    else:
+        assert store._agents.document.call_count == 0
+        assert store._db.collection_group.call_count == 2
+
+
+def test_firestore_cursor_does_not_repeat_boundary_row():
+    boundary = _rounding_boundary()
+    rows = [
+        _audit_row("older", boundary - 10),
+        _audit_row("edge", boundary),
+        _audit_row("newer", boundary + 10),
+    ]
+    store = _firestore_store(rows)
+    page = store.list_audits(limit=1)
+    assert [row["id"] for row in page[:1]] == ["newer"]
+    cursor = format_audit_cursor(page[0])
+    assert store.list_audits(limit=1, cursor=cursor)[0]["id"] == "edge"
+    edge_cursor = format_audit_cursor({"ts": boundary, "id": "edge"})
+    assert [row["id"] for row in store.list_audits(limit=2, cursor=edge_cursor)] == ["older"]

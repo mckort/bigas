@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 
 AUDIT_RETENTION_SECONDS = 30 * 24 * 3600
 RECEIPT_RETENTION_SECONDS = 365 * 24 * 3600
+# Ordered audit reads walk the log in batches. A filter or cursor must be able
+# to move past the newest rows instead of stopping on one fixed window.
+_AUDIT_QUERY_BATCH = 300
 
 
 def _now() -> float:
@@ -97,18 +100,17 @@ def _filter_audit_rows(
     project_key: Optional[str] = None,
     service: Optional[str] = None,
 ) -> List[dict]:
-    out = rows
-    if decision:
-        out = [r for r in out if r.get("decision") == decision]
-    if exec_status:
-        out = [r for r in out if r.get("exec_status") == exec_status]
-    if project_key:
-        key = project_key.strip().upper()
-        out = [r for r in out if (r.get("project_key") or "").upper() == key]
-    if service:
-        svc = service.strip().lower()
-        out = [r for r in out if (r.get("service") or "").lower() == svc]
-    return out
+    return [
+        row
+        for row in rows
+        if _audit_row_matches(
+            row,
+            decision=decision,
+            exec_status=exec_status,
+            project_key=project_key,
+            service=service,
+        )
+    ]
 
 
 def _page_audit_rows(
@@ -122,6 +124,65 @@ def _page_audit_rows(
     if cursor:
         rows = [r for r in rows if _audit_before_cursor(r, after_ts, after_id)]
     return rows[:limit]
+
+
+def format_audit_cursor(row: dict) -> str:
+    """Build a ``ts:id`` cursor without rounding the timestamp.
+
+    ``time.time()`` values can sit between microseconds. Formatting with six
+    decimal places rounds those up, and the next page then treats the boundary
+    row as strictly older and returns it again.
+    """
+    return f"{as_epoch(row.get('ts'))!r}:{row.get('id')}"
+
+
+def _audit_read_bounds(
+    *,
+    since: Optional[float],
+    until: Optional[float],
+    cursor: Optional[str],
+) -> tuple[float, Optional[float], float, str]:
+    """Return ``(lower, upper, cursor_ts, cursor_id)`` for an audit read.
+
+    ``upper`` includes the cursor timestamp so rows that share that timestamp
+    and sort earlier by id stay reachable. The id half is applied separately.
+    """
+    lower = _now() - AUDIT_RETENTION_SECONDS
+    if since is not None:
+        lower = max(lower, float(since))
+    after_ts, after_id = _parse_audit_cursor(cursor)
+    upper = None if until is None else float(until)
+    if cursor:
+        upper = after_ts if upper is None else min(upper, after_ts)
+    return lower, upper, after_ts, after_id
+
+
+def _audit_row_in_window(row: dict, lower: float, upper: Optional[float]) -> bool:
+    ts = as_epoch(row.get("ts"))
+    if ts < lower:
+        return False
+    if upper is not None and ts > upper:
+        return False
+    return True
+
+
+def _audit_row_matches(
+    row: dict,
+    *,
+    decision: Optional[str] = None,
+    exec_status: Optional[str] = None,
+    project_key: Optional[str] = None,
+    service: Optional[str] = None,
+) -> bool:
+    if decision and row.get("decision") != decision:
+        return False
+    if exec_status and row.get("exec_status") != exec_status:
+        return False
+    if project_key and (row.get("project_key") or "").upper() != project_key.strip().upper():
+        return False
+    if service and (row.get("service") or "").lower() != service.strip().lower():
+        return False
+    return True
 
 
 def _normalize_receipt_row(row: Optional[dict]) -> Optional[dict]:
@@ -268,13 +329,18 @@ class MemoryGatewayStore:
         until: Optional[float] = None,
     ) -> List[dict]:
         cap = max(1, min(int(limit), 100))
-        fetch_each = min(max(cap * 3, 50), 200)
-        rows: List[dict] = []
-        if agent_id:
-            rows.extend(self.list_audit(agent_id, limit=500, since=since, until=until))
-        else:
-            for agent in self.list_agents():
-                rows.extend(self.list_audit(agent["id"], limit=fetch_each, since=since, until=until))
+        # Cursor timestamp is the upper bound of this read. Memory keeps the
+        # retained log in process, so the whole window is scanned and filters
+        # are not applied to a truncated prefix.
+        lower, upper, _, _ = _audit_read_bounds(since=since, until=until, cursor=cursor)
+        with self._lock:
+            buckets = [self._audit.get(agent_id, [])] if agent_id else list(self._audit.values())
+            rows: List[dict] = []
+            for bucket in buckets:
+                for raw in bucket:
+                    if not _audit_row_in_window(raw, lower, upper):
+                        continue
+                    rows.append(copy.deepcopy(raw))
         rows = _filter_audit_rows(
             rows,
             decision=decision,
@@ -503,6 +569,33 @@ class FirestoreGatewayStore:
                 rows.append(row)
         return rows
 
+    def _audit_collection(self, agent_id: Optional[str]):
+        if agent_id:
+            return self._agents.document(agent_id).collection("gateway_audit")
+        return self._db.collection_group("gateway_audit")
+
+    def _audit_search_query(
+        self,
+        agent_id: Optional[str],
+        *,
+        lower: float,
+        upper: Optional[float],
+        cursor: Optional[str],
+        after_ts: float,
+        after_id: str,
+    ):
+        desc = self._firestore.Query.DESCENDING
+        query = self._audit_collection(agent_id)
+        query = query.order_by("ts", direction=desc).order_by("id", direction=desc)
+        query = query.where("ts", ">=", lower)
+        if upper is not None:
+            query = query.where("ts", "<=", upper)
+        if cursor:
+            # Exclusive on (ts, id). ``upper`` still includes this timestamp so
+            # same-timestamp rows with a smaller id remain in the query.
+            query = query.start_after({"ts": after_ts, "id": after_id})
+        return query
+
     def list_audits(
         self,
         *,
@@ -517,21 +610,53 @@ class FirestoreGatewayStore:
         until: Optional[float] = None,
     ) -> List[dict]:
         cap = max(1, min(int(limit), 100))
-        fetch_each = min(max(cap * 3, 50), 200)
-        rows: List[dict] = []
-        if agent_id:
-            rows.extend(self.list_audit(agent_id, limit=500, since=since, until=until))
-        else:
-            for agent in self.list_agents():
-                rows.extend(self.list_audit(agent["id"], limit=fetch_each, since=since, until=until))
-        rows = _filter_audit_rows(
-            rows,
-            decision=decision,
-            exec_status=exec_status,
-            project_key=project_key,
-            service=service,
+        target = cap + 1
+        lower, upper, after_ts, after_id = _audit_read_bounds(since=since, until=until, cursor=cursor)
+        query = self._audit_search_query(
+            agent_id,
+            lower=lower,
+            upper=upper,
+            cursor=cursor,
+            after_ts=after_ts,
+            after_id=after_id,
         )
-        return _page_audit_rows(rows, cursor=cursor, limit=cap + 1)
+        matched: List[dict] = []
+        previous_tail = None
+        # One collection-group query when every agent is included. Keep
+        # scanning ordered batches until the page is full or the log ends, so
+        # a filter cannot stop on a block of newer non-matching rows.
+        while len(matched) < target:
+            snaps = list(query.limit(_AUDIT_QUERY_BATCH).stream())
+            if not snaps:
+                break
+            for snap in snaps:
+                row = dict(snap.to_dict() or {})
+                row.pop("expire_at", None)
+                if not _audit_row_in_window(row, lower, upper):
+                    continue
+                if cursor and not _audit_before_cursor(row, after_ts, after_id):
+                    continue
+                if not _audit_row_matches(
+                    row,
+                    decision=decision,
+                    exec_status=exec_status,
+                    project_key=project_key,
+                    service=service,
+                ):
+                    continue
+                matched.append(row)
+                if len(matched) >= target:
+                    break
+            if len(matched) >= target or len(snaps) < _AUDIT_QUERY_BATCH:
+                break
+            tail = snaps[-1]
+            tail_row = tail.to_dict() or {}
+            tail_key = (as_epoch(tail_row.get("ts")), str(tail_row.get("id") or ""))
+            if tail_key == previous_tail:
+                break
+            previous_tail = tail_key
+            query = query.start_after(tail)
+        return _page_audit_rows(matched, cursor=cursor, limit=target)
 
     def get_settings(self) -> dict:
         return fc.cached_firestore_read(
