@@ -298,11 +298,17 @@ class FetchAiUsageTests(unittest.TestCase):
         )
 
     @patch.dict("os.environ", {"BIGAS_LLM_USAGE_PROJECTS": "a, b"}, clear=False)
-    def test_usage_projects_env_override_keeps_shared_vm(self):
-        # Override replaces the default portfolio list, but SHARED_VM is always kept.
+    def test_usage_projects_env_override_keeps_portfolio_extras(self):
+        # Override replaces the default home list, but VFA/AURA/SHARED_VM stay.
         self.assertEqual(
             _usage_project_ids("ignored"),
-            ["a", "b", "multiple-websites-491407"],
+            [
+                "a",
+                "b",
+                "vcfieldassistant",
+                "auralearn-491309",
+                "multiple-websites-491407",
+            ],
         )
 
     def test_aggregates_by_board_project(self):

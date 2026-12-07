@@ -46,7 +46,7 @@ Weekly CFO text lists cost + event counts per key. Cursor rows with missing toke
 
 Optional: `BIGAS_USAGE_PROVIDERS` — comma-separated names to enable (`cursor,llm_logs,gcp_billing,tavily`). Unset = none.
 `BIGAS_CTO_USAGE_LOG_FILTER` — extra Cloud Logging filter clause ANDed into the query.
-`BIGAS_LLM_USAGE_PROJECTS` — comma-separated GCP project IDs (default: current project + `vcfieldassistant` + `auralearn-491309` + `multiple-websites-491407`). `multiple-websites-491407` (board `SHARED_VM`) is always appended so single-VM invoice lines are not dropped by an incomplete override.
+`BIGAS_LLM_USAGE_PROJECTS` — comma-separated GCP project IDs (default: current project + `vcfieldassistant` + `auralearn-491309` + `multiple-websites-491407`). Portfolio extras (`vcfieldassistant`→VFA, `auralearn-491309`→AURA, `multiple-websites-491407`→SHARED_VM) are always appended so invoice/list-price lines are not dropped by an incomplete override.
 
 The cockpit spend page shows **list-price by board project** and a separate **GCP invoice by board project** donut (plus raw `project.id` bars). Invoice is never added into the list-price total.
 `BIGAS_USAGE_GCP_PROJECT_MAP` — optional `gcpProjectId:BOARD_KEY` CSV overlay for attribution.
