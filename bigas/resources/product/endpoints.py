@@ -884,6 +884,7 @@ def update_ticket():
     is_valid, error_msg = validate_request_data(
         data,
         required_fields=["issue_key"],
+        max_chars=100_000,
     )
     if not is_valid:
         return jsonify({"error": error_msg}), 400
@@ -2009,7 +2010,10 @@ def get_manifest():
                 "description": (
                     "Search the internal board (or Jira) with JQL when the user described a "
                     "filter instead of issue keys (status, type, text, assignee, labels, up_next). "
-                    "Write the JQL yourself. Results are limited to portfolio projects. "
+                    "Write the JQL yourself. Results are limited to portfolio projects "
+                    "(VFA, BIG, AURA, WAYW, GPWW, GPW-PROD, FYDA, MYL, FRI, REM, POF, …). "
+                    "Never use SHARED or SHARED_VM as a board project key. "
+                    "Outside agents: include project_key, an issue key, or repo in the call. "
                     "Use lookup_ticket when the user named keys or a range (BIG-15 to BIG-18). "
                     "For starting the Up next queue, prefer run_up_next over manually walking columns. "
                     "After search, answer in your own words — do not paste this dump as the reply."

@@ -686,6 +686,23 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
                 return jsonify(_jsonrpc_result(request_id, {}))
             return "", 204
 
+        # Cursor and other clients probe notification methods and discovery.
+        # ACK quietly — do not record missing_capability noise in analytics.
+        if isinstance(method, str) and method.startswith("notifications/"):
+            if request_id is not None:
+                return jsonify(_jsonrpc_result(request_id, {}))
+            return "", 204
+
+        if method == "server/discover":
+            return jsonify(
+                _jsonrpc_result(
+                    request_id,
+                    {
+                        "servers": [],
+                    },
+                )
+            )
+
         if method == "tools/list":
             manifest = get_manifest_json() or {}
             tools = []

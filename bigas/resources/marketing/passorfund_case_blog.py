@@ -184,6 +184,13 @@ def fetch_case_meta(slug: str, *, html: Optional[str] = None) -> PofCaseMeta:
     )
 
 
+def passorfund_mcp_configured() -> bool:
+    """True when Pass or Fund VFA MCP URL and token are both set."""
+    url = (os.environ.get("VFA_PASSORFUND_MCP_URL") or os.environ.get("KOF_VFA_MCP_URL") or "").strip()
+    token = (os.environ.get("VFA_PASSORFUND_MCP_TOKEN") or os.environ.get("KOF_VFA_MCP_TOKEN") or "").strip()
+    return bool(url and token)
+
+
 def _vfa_mcp_credentials() -> Tuple[str, str]:
     url = (os.environ.get("VFA_PASSORFUND_MCP_URL") or os.environ.get("KOF_VFA_MCP_URL") or "").strip()
     token = (os.environ.get("VFA_PASSORFUND_MCP_TOKEN") or os.environ.get("KOF_VFA_MCP_TOKEN") or "").strip()

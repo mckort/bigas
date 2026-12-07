@@ -17,6 +17,8 @@ Bigas outside-agent working agreement (board cards):
 3. Progress the pipeline end-to-end: Research → Design → Implement (In Progress (AI) / Cursor cloud opens the PR — do not implement those yourself in chat) → review/autofix until ready to merge. Do not stop after research or a single comment. Final approval stays manual for the owner.
 4. Prefer run_up_next to start a project's Up next queue instead of walking columns by hand.
 5. Call gateway_whoami first if unsure what you may do. Add _intent (one sentence) on calls that need owner approval.
+6. Board/JQL project keys are portfolio keys only (VFA, BIG, AURA, WAYW, GPWW, GPW-PROD, FYDA, MYL, FRI, REM, POF, …). Never invent SHARED or SHARED_VM as a board project. Pass project_key, an issue key, or repo on project-scoped tools (including search_tickets).
+7. Deploy helpers: get_deployment_status needs repo + run_id; check_website_health needs url; use fetch_github_action_logs for failed-run logs. Do not call GitHub webhook endpoints as tools.
 """
 
 
@@ -32,6 +34,8 @@ def working_agreement_tips(*, intent_arg: str = "_intent") -> List[str]:
             "Progress Research → Design → Implement (Cursor) → review/autofix until ready to merge; "
             "Final approval stays manual. Prefer run_up_next to start a queue."
         ),
+        "Portfolio project keys only (VFA, BIG, …); never SHARED/SHARED_VM. Pass project_key, issue key, or repo on scoped tools.",
+        "Deploy: get_deployment_status needs repo+run_id; check_website_health needs url; use fetch_github_action_logs — not webhooks.",
         f"Add an '{intent_arg}' argument (one sentence) to any call to tell the owner why.",
         "Tools that need approval return an approval_id at once; poll get_approval_status.",
     ]

@@ -1510,10 +1510,9 @@ def publish_passorfund_case_blog_endpoint():
 
 def get_manifest():
     """Returns the manifest for the marketing tools."""
-    return {
-        "name": "Marketing Tools",
-        "description": "Tools for Google Analytics reporting, natural language queries, trend analysis, and report storage.",
-        "tools": [
+    from bigas.resources.marketing.passorfund_case_blog import passorfund_mcp_configured
+
+    tools = [
             {
                 "name": "lookup_board_releases",
                 "description": (
@@ -1619,6 +1618,12 @@ def get_manifest():
             {"name": "run_cross_platform_marketing_analysis_async", "description": "Async cross-platform report. Returns job_id immediately; poll with get_job_status and get_job_result. Use when sync would time out.", "path": "/mcp/tools/run_cross_platform_marketing_analysis_async", "method": "POST", "parameters": {"type": "object", "properties": {"relative_range": {"type": "string", "enum": ["LAST_7_DAYS", "LAST_30_DAYS", "LAST_90_DAYS"], "default": "LAST_30_DAYS"}, "account_urn": {"type": "string"}, "account_id": {"type": "string"}, "customer_id": {"type": "string"}, "meta_account_id": {"type": "string"}, "llm_model": {"type": "string"}, "timeout_seconds": {"type": "integer", "default": 900, "minimum": 60, "maximum": 3600}}}},
             {"name": "reddit_ads_health_check", "description": "Smoke test Reddit Ads API and list ad accounts (verify REDDIT_AD_ACCOUNT_ID).", "path": "/mcp/tools/reddit_ads_health_check", "method": "GET"},
         ]
+    if not passorfund_mcp_configured():
+        tools = [t for t in tools if t.get("name") != "publish_passorfund_case_blog"]
+    return {
+        "name": "Marketing Tools",
+        "description": "Tools for Google Analytics reporting, natural language queries, trend analysis, and report storage.",
+        "tools": tools,
     }
 
 @marketing_bp.route('/mcp/tools/linkedin_exchange_code', methods=['POST'])

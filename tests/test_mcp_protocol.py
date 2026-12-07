@@ -268,3 +268,40 @@ def test_tools_call_error_records_status_and_message(monkeypatch):
     assert events[-1]["error_code"] == 404
     assert "ticket missing" in (events[-1]["error_message"] or "")
     assert events[-1]["arguments"]["author"] == "Ada"
+
+
+def test_notifications_are_acked_without_missing_capability(monkeypatch):
+    from bigas.gateway import mcp_analytics
+
+    mcp_analytics.reset_mcp_analytics_for_tests()
+    client = _client(monkeypatch)
+    headers = {"Authorization": "Bearer test-key"}
+    for method in ("notifications/cancelled", "notifications/roots/list_changed"):
+        resp = client.post(
+            "/mcp",
+            headers=headers,
+            json={"jsonrpc": "2.0", "method": method, "params": {}},
+        )
+        assert resp.status_code == 204
+    events = mcp_analytics.get_mcp_analytics_events_for_tests()
+    assert not any(e.get("status") == "missing_capability" for e in events)
+
+
+def test_server_discover_returns_empty_without_missing_capability(monkeypatch):
+    from bigas.gateway import mcp_analytics
+
+    mcp_analytics.reset_mcp_analytics_for_tests()
+    client = _client(monkeypatch)
+    resp = client.post(
+        "/mcp",
+        headers={"Authorization": "Bearer test-key"},
+        json={"jsonrpc": "2.0", "id": 9, "method": "server/discover", "params": {}},
+    )
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["result"]["servers"] == []
+    events = mcp_analytics.get_mcp_analytics_events_for_tests()
+    assert not any(
+        e.get("status") == "missing_capability" and e.get("tool_name") == "server/discover"
+        for e in events
+    )

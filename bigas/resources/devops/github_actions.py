@@ -367,21 +367,28 @@ class GitHubActionsClient:
         return resp.text or ""
 
     def get_run_logs_zip_size(self, owner: str, repo: str, run_id: int) -> Optional[int]:
-        """Return Content-Length for the workflow run logs zip, or None if unknown."""
+        """Return Content-Length for the workflow run logs zip, or None if unknown.
+
+        Does not follow redirects: GitHub's logs endpoint redirects to
+        results-receiver, which rejects HEAD with 405. Unknown size is fine —
+        callers fall back to downloading or per-job logs.
+        """
         url = f"https://api.github.com/repos/{owner}/{repo}/actions/runs/{int(run_id)}/logs"
-        resp = requests.head(
-            url,
-            headers=self._headers,
-            timeout=30,
-            allow_redirects=True,
-        )
-        if resp.status_code == 404:
+        try:
+            resp = requests.head(
+                url,
+                headers=self._headers,
+                timeout=30,
+                allow_redirects=False,
+            )
+        except requests.RequestException:
             return None
         if resp.status_code in (401, 403):
             raise GitHubActionsError(
                 f"GitHub auth failed ({resp.status_code}): {_github_error_detail(resp)}"
             )
-        resp.raise_for_status()
+        if resp.status_code != 200:
+            return None
         length = resp.headers.get("Content-Length")
         try:
             return int(length) if length is not None else None

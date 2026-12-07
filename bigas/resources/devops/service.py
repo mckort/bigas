@@ -1164,7 +1164,8 @@ def fetch_github_action_logs(
     zip_path: Optional[str] = None
     try:
         zip_size = client.get_run_logs_zip_size(owner, name, int(run_id))
-    except GitHubActionsError:
+    except Exception:
+        # Size probe is best-effort; auth or network issues mean "unknown size".
         zip_size = None
 
     use_zip = zip_size is None or zip_size <= max_bytes
