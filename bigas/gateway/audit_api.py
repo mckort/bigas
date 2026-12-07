@@ -1,12 +1,9 @@
 """Paginated gateway audit log for the cockpit."""
 from __future__ import annotations
 
-import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from bigas.gateway.store import as_epoch, get_gateway_store
-
-logger = logging.getLogger(__name__)
 
 VALID_DECISIONS = frozenset({"held", "denied", "allowed", "denied_by_owner", "approved"})
 VALID_EXEC_STATUSES = frozenset(
