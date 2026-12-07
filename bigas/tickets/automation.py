@@ -113,24 +113,26 @@ class InternalTicketAutomation:
         # Up next gate must run AFTER finish_automation_claim. Otherwise Design
         # still holds the worker claim when Implement tries to claim again, and
         # a nested In Progress (AI) run can crash before launching Cursor.
+        # Claim itself stays outside try/finally so a failed acquire does not
+        # release a lock this invocation never held.
         pending_gate: Optional[str] = None
         result: Dict[str, Any] = {}
-        try:
-            ok_claim, claim_reason = try_automation_claim(issue_key)
-            if not ok_claim:
-                quota.release()
-                _IDEMPOTENCY.clear(cache_key)
-                self._adapter.add_comment(
-                    issue_key,
-                    f"{BIGAS_COMMENT_MARKER} Skipped AI run: {claim_reason}",
-                )
-                return {
-                    "ok": True,
-                    "skipped": True,
-                    "reason": "claim_held",
-                    "detail": claim_reason,
-                }
+        ok_claim, claim_reason = try_automation_claim(issue_key)
+        if not ok_claim:
+            quota.release()
+            _IDEMPOTENCY.clear(cache_key)
+            self._adapter.add_comment(
+                issue_key,
+                f"{BIGAS_COMMENT_MARKER} Skipped AI run: {claim_reason}",
+            )
+            return {
+                "ok": True,
+                "skipped": True,
+                "reason": "claim_held",
+                "detail": claim_reason,
+            }
 
+        try:
             if handler == HANDLER_RESEARCH:
                 result = ResearchDescribeHandler(jira=jira).run(
                     issue_key=issue_key,
@@ -178,12 +180,16 @@ class InternalTicketAutomation:
             finish_automation_claim(issue_key)
 
         if pending_gate:
-            gate = self._maybe_up_next_auto_advance(
-                issue_key,
-                approval_status=pending_gate,
-            )
-            if gate:
-                out = {**out, "up_next_gate": gate}
+            try:
+                gate = self._maybe_up_next_auto_advance(
+                    issue_key,
+                    approval_status=pending_gate,
+                )
+                if gate:
+                    out = {**out, "up_next_gate": gate}
+            except Exception as exc:
+                logger.exception("Up next auto-advance failed for %s", issue_key)
+                out["up_next_gate_error"] = str(exc)
         return out
 
     def _maybe_up_next_auto_advance(
