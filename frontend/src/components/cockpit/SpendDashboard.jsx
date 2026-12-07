@@ -77,6 +77,10 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
 
   const ai = money?.ai
   const breakdown = ai?.breakdown || {}
+  const invoice = breakdown.invoice || {}
+  const sharedVmInInvoice =
+    (invoice.projects || []).some((p) => p.name === 'SHARED_VM') ||
+    (invoice.gcp_projects || []).some((p) => p.name === 'multiple-websites-491407')
   const seriesDays = breakdown.series?.days || []
   const change =
     ai?.change_pct == null
@@ -244,9 +248,9 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
                 <>
                   <p className="text-sm mb-3">
                     {formatUsd(breakdown.invoice.amount)} this window
-                    {(breakdown.invoice.projects || []).some((p) => p.name === 'SHARED_VM')
+                    {sharedVmInInvoice
                       ? ' · includes Shared VM'
-                      : ' · Shared VM pending first billing-export rows'}
+                      : ' · no Shared VM spend in this window (first export rows can take a few hours)'}
                   </p>
                   <BarChart rows={breakdown.invoice.lines} empty="No invoice lines." />
                 </>
