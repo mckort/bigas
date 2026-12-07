@@ -67,6 +67,63 @@ def as_epoch(value: Any, default: float = 0.0) -> float:
         return default
 
 
+def _parse_audit_cursor(cursor: Optional[str]) -> tuple[float, str]:
+    if not cursor:
+        return 0.0, ""
+    parts = str(cursor).split(":", 1)
+    try:
+        after_ts = float(parts[0])
+    except (TypeError, ValueError):
+        after_ts = 0.0
+    after_id = parts[1] if len(parts) > 1 else ""
+    return after_ts, after_id
+
+
+def _audit_sort_key(row: dict) -> tuple[float, str]:
+    return (as_epoch(row.get("ts")), str(row.get("id") or ""))
+
+
+def _audit_before_cursor(row: dict, after_ts: float, after_id: str) -> bool:
+    ts = as_epoch(row.get("ts"))
+    rid = str(row.get("id") or "")
+    return ts < after_ts or (ts == after_ts and rid < after_id)
+
+
+def _filter_audit_rows(
+    rows: List[dict],
+    *,
+    decision: Optional[str] = None,
+    exec_status: Optional[str] = None,
+    project_key: Optional[str] = None,
+    service: Optional[str] = None,
+) -> List[dict]:
+    out = rows
+    if decision:
+        out = [r for r in out if r.get("decision") == decision]
+    if exec_status:
+        out = [r for r in out if r.get("exec_status") == exec_status]
+    if project_key:
+        key = project_key.strip().upper()
+        out = [r for r in out if (r.get("project_key") or "").upper() == key]
+    if service:
+        svc = service.strip().lower()
+        out = [r for r in out if (r.get("service") or "").lower() == svc]
+    return out
+
+
+def _page_audit_rows(
+    rows: List[dict],
+    *,
+    cursor: Optional[str],
+    limit: int,
+) -> List[dict]:
+    after_ts, after_id = _parse_audit_cursor(cursor)
+    rows = sorted(rows, key=_audit_sort_key, reverse=True)
+    if cursor:
+        rows = [r for r in rows if _audit_before_cursor(r, after_ts, after_id)]
+    return rows[:limit]
+
+
 def _normalize_receipt_row(row: Optional[dict]) -> Optional[dict]:
     if not row:
         return None
@@ -196,6 +253,36 @@ class MemoryGatewayStore:
             rows = [r for r in rows if (r.get("ts") or 0) <= until]
         rows.sort(key=lambda r: r.get("ts") or 0, reverse=True)
         return rows[:limit]
+
+    def list_audits(
+        self,
+        *,
+        agent_id: Optional[str] = None,
+        limit: int = 50,
+        cursor: Optional[str] = None,
+        decision: Optional[str] = None,
+        exec_status: Optional[str] = None,
+        project_key: Optional[str] = None,
+        service: Optional[str] = None,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+    ) -> List[dict]:
+        cap = max(1, min(int(limit), 100))
+        fetch_each = min(max(cap * 3, 50), 200)
+        rows: List[dict] = []
+        if agent_id:
+            rows.extend(self.list_audit(agent_id, limit=500, since=since, until=until))
+        else:
+            for agent in self.list_agents():
+                rows.extend(self.list_audit(agent["id"], limit=fetch_each, since=since, until=until))
+        rows = _filter_audit_rows(
+            rows,
+            decision=decision,
+            exec_status=exec_status,
+            project_key=project_key,
+            service=service,
+        )
+        return _page_audit_rows(rows, cursor=cursor, limit=cap + 1)
 
     # Settings
     def get_settings(self) -> dict:
@@ -415,6 +502,36 @@ class FirestoreGatewayStore:
             if (row.get("ts") or 0) >= cutoff:
                 rows.append(row)
         return rows
+
+    def list_audits(
+        self,
+        *,
+        agent_id: Optional[str] = None,
+        limit: int = 50,
+        cursor: Optional[str] = None,
+        decision: Optional[str] = None,
+        exec_status: Optional[str] = None,
+        project_key: Optional[str] = None,
+        service: Optional[str] = None,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+    ) -> List[dict]:
+        cap = max(1, min(int(limit), 100))
+        fetch_each = min(max(cap * 3, 50), 200)
+        rows: List[dict] = []
+        if agent_id:
+            rows.extend(self.list_audit(agent_id, limit=500, since=since, until=until))
+        else:
+            for agent in self.list_agents():
+                rows.extend(self.list_audit(agent["id"], limit=fetch_each, since=since, until=until))
+        rows = _filter_audit_rows(
+            rows,
+            decision=decision,
+            exec_status=exec_status,
+            project_key=project_key,
+            service=service,
+        )
+        return _page_audit_rows(rows, cursor=cursor, limit=cap + 1)
 
     def get_settings(self) -> dict:
         return fc.cached_firestore_read(

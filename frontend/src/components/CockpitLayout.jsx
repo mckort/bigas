@@ -34,6 +34,7 @@ import { linkify } from '../lib/linkify'
 import { SettingsButton } from './AgentSettings'
 import ThemeToggle from './ThemeToggle'
 import AgentRunsPanel from './AgentRunsPanel'
+import AuditLogPanel from './AuditLogPanel'
 import OutsideAgents, { GatewayApprovals, useGateway } from './OutsideAgents'
 import TicketAgentRuns from './TicketAgentRuns'
 import GoalsStrip from './cockpit/GoalsStrip'
@@ -3088,6 +3089,19 @@ export default function CockpitLayout({
           </Section>
 
           <OutsideAgents gateway={gateway} Section={Section} Drawer={Drawer} mobileTab={tab} showToast={showToast} />
+
+          <AuditLogPanel
+            gatewayEnabled={gateway.enabled}
+            agents={gateway.data?.agents || []}
+            Section={Section}
+            Drawer={Drawer}
+            mobileTab={tab}
+            showToast={showToast}
+          />
+
+          {gateway.enabled && (
+            <AgentRunsPanel Section={Section} mobileTab={tab} agents={gateway.data?.agents || []} />
+          )}
 
           <HeartbeatsPanel Section={Section} mobileTab={tab} showToast={showToast} />
 
