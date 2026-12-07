@@ -8,9 +8,22 @@ const GITHUB_PR_PATTERN =
 export const GITHUB_PR_RE = new RegExp(GITHUB_PR_PATTERN, 'gi')
 
 const BIGAS_PUBLIC_PR_RE =
-  /^https:\/\/github\.com\/mckort\/bigas\/pull\/\d+$/i
+  /^https:\/\/(?:www\.)?github\.com\/mckort\/bigas\/pull\/\d+$/i
 
-const BLOCKED_STATUSES = new Set(['in_progress', 'error', 'failed'])
+const BLOCKED_STATUSES = new Set([
+  'in_progress',
+  'error',
+  'failed',
+  'rejected',
+  'cancelled',
+  'canceled',
+])
+
+const BARE_URL_RE = /^https?:\/\/\S+$/i
+
+function stripGithubPrUrls(text) {
+  return String(text || '').replace(new RegExp(GITHUB_PR_PATTERN, 'gi'), ' ')
+}
 
 export function findGithubPrUrl(message) {
   const meta = message?.metadata || {}
@@ -37,9 +50,11 @@ export function shareIntentLinkUrl(prUrl) {
 export function stripMarkdownForShareTitle(line) {
   return (line || '')
     .replace(/^#+\s*/, '')
+    .replace(/^\s*[-*+]\s+/, '')
+    .replace(/^\s*\d+[.)]\s+/, '')
     .replace(/\*\*/g, '')
     .replace(/\*/g, '')
-    .replace(/_/g, '')
+    .replace(/(^|[\s([{])_{1,2}([^_\n]+?)_{1,2}(?=$|[\s)\]}.,!?:;])/g, '$1$2')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/^["']|["']$/g, '')
     .replace(/[.!?]+$/, '')
@@ -49,10 +64,13 @@ export function stripMarkdownForShareTitle(line) {
 export function shareTaskTitle(content, maxLen = 90) {
   const lines = String(content || '').split('\n')
   for (const raw of lines) {
-    const line = stripMarkdownForShareTitle(raw.trim())
-    if (line) {
-      return line.length > maxLen ? `${line.slice(0, maxLen - 1).trim()}…` : line
-    }
+    const trimmed = raw.trim()
+    if (!trimmed || BARE_URL_RE.test(trimmed)) continue
+    const line = stripGithubPrUrls(stripMarkdownForShareTitle(trimmed))
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+    if (!line || BARE_URL_RE.test(line)) continue
+    return line.length > maxLen ? `${line.slice(0, maxLen - 1).trim()}…` : line
   }
   return 'my latest update'
 }
@@ -77,12 +95,12 @@ export function isShareablePrMessage(message) {
   if (!message || message.role !== 'assistant') return false
 
   const meta = message.metadata || {}
-  const status = meta.status
+  const status = meta.status || message.status
   if (status && BLOCKED_STATUSES.has(status)) return false
   if (meta.pipeline) return false
   if (meta.source === 'email') return false
   if (meta.type === 'handoff') return false
-  if (meta.type === 'action_proposal' && meta.status === 'pending') return false
+  if (meta.type === 'action_proposal' && meta.status !== 'approved') return false
 
   return Boolean(findGithubPrUrl(message))
 }

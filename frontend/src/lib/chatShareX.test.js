@@ -42,6 +42,11 @@ test('isShareablePrMessage rejects user, in-progress, pipeline, email, handoff, 
     false,
   )
   assert.equal(isShareablePrMessage(assistant({ metadata: { status: 'failed' } })), false)
+  assert.equal(isShareablePrMessage(assistant({ metadata: { status: 'error' } })), false)
+  assert.equal(isShareablePrMessage(assistant({ metadata: { status: 'rejected' } })), false)
+  assert.equal(isShareablePrMessage(assistant({ metadata: { status: 'cancelled' } })), false)
+  assert.equal(isShareablePrMessage(assistant({ metadata: { status: 'canceled' } })), false)
+  assert.equal(isShareablePrMessage(assistant({ status: 'failed', metadata: {} })), false)
   assert.equal(isShareablePrMessage(assistant({ metadata: { pipeline: true } })), false)
   assert.equal(
     isShareablePrMessage(assistant({ metadata: { source: 'email' } })),
@@ -59,6 +64,26 @@ test('isShareablePrMessage rejects user, in-progress, pipeline, email, handoff, 
     ),
     false,
   )
+  assert.equal(
+    isShareablePrMessage(assistant({ metadata: { type: 'action_proposal' } })),
+    false,
+  )
+  assert.equal(
+    isShareablePrMessage(
+      assistant({
+        metadata: { type: 'action_proposal', status: 'rejected' },
+      }),
+    ),
+    false,
+  )
+  assert.equal(
+    isShareablePrMessage(
+      assistant({
+        metadata: { type: 'action_proposal', status: 'approved' },
+      }),
+    ),
+    true,
+  )
   assert.equal(isShareablePrMessage(assistant({ content: 'No PR here.' })), false)
 })
 
@@ -68,7 +93,15 @@ test('shareIntentLinkUrl uses public bigas PR only', () => {
     'https://github.com/mckort/bigas/pull/123',
   )
   assert.equal(
+    shareIntentLinkUrl('https://www.github.com/mckort/bigas/pull/123'),
+    'https://www.github.com/mckort/bigas/pull/123',
+  )
+  assert.equal(
     shareIntentLinkUrl('https://github.com/customer/private/pull/4'),
+    BIGAS_PUBLIC_REPO_URL,
+  )
+  assert.equal(
+    shareIntentLinkUrl('https://www.github.com/customer/private/pull/4'),
     BIGAS_PUBLIC_REPO_URL,
   )
   assert.equal(shareIntentLinkUrl(null), BIGAS_PUBLIC_REPO_URL)
@@ -92,8 +125,32 @@ test('buildXIntentUrl encodes text and url with @bigasmyaiteam', () => {
 
 test('shareTaskTitle strips markdown and truncates', () => {
   assert.equal(shareTaskTitle('**Hello** world'), 'Hello world')
+  assert.equal(shareTaskTitle('fix_user_auth'), 'fix_user_auth')
+  assert.equal(shareTaskTitle('_italic_ and __bold__'), 'italic and bold')
+  assert.equal(shareTaskTitle('- Some task'), 'Some task')
+  assert.equal(shareTaskTitle('1. Numbered task'), 'Numbered task')
   const long = 'a'.repeat(100)
   assert.equal(shareTaskTitle(long).length, 90)
+})
+
+test('shareTaskTitle skips URL lines and strips private PR links', () => {
+  assert.equal(
+    shareTaskTitle(
+      'https://github.com/customer-org/private-repo/pull/12\nShip the auth fix',
+    ),
+    'Ship the auth fix',
+  )
+  assert.equal(
+    shareTaskTitle('Opened https://github.com/customer-org/private-repo/pull/12'),
+    'Opened',
+  )
+  assert.equal(shareTaskTitle('https://example.com/only'), 'my latest update')
+  const text = buildXShareTweetText({
+    content: 'Opened https://github.com/customer-org/private-repo/pull/12',
+  })
+  assert.equal(text.includes('customer-org'), false)
+  assert.equal(text.includes('private-repo'), false)
+  assert.equal(text.includes('pull/12'), false)
 })
 
 test('findGithubPrUrl normalizes trailing slash', () => {
