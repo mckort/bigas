@@ -300,6 +300,8 @@ def connect_agent(
         "created_at": now,
         "created_by": created_by,
         "last_used_at": None,
+        "role": "",
+        "heartbeat_interval_sec": None,
         "monthly_call_limit": None,
         "monthly_operate_limit": None,
         "monthly_spend_limit": None,
@@ -433,6 +435,20 @@ def update_agent(agent_id: str, **changes: Any) -> Dict[str, Any]:
         agent["needs_project_confirmation"] = False
     if changes.get("apply_level_preset"):
         agent["services"] = gw_services.preset_services_for_level(agent.get("level") or "look")
+    if "role" in changes:
+        agent["role"] = str(changes.get("role") or "").strip()
+    if "heartbeat_interval_sec" in changes:
+        raw = changes.get("heartbeat_interval_sec")
+        if raw in (None, ""):
+            agent["heartbeat_interval_sec"] = None
+        else:
+            try:
+                seconds = int(raw)
+            except (TypeError, ValueError) as exc:
+                raise GatewayError("heartbeat_interval_sec must be a whole number.") from exc
+            if seconds < 0:
+                raise GatewayError("heartbeat_interval_sec must be 0 or more.")
+            agent["heartbeat_interval_sec"] = seconds or None
     _save_agent(agent)
     return agent
 
@@ -1070,6 +1086,8 @@ def agent_view(agent: Dict[str, Any], tool_names: Optional[List[str]] = None) ->
         "created_at": agent.get("created_at"),
         "last_used_at": agent.get("last_used_at"),
         "last_tool": agent.get("last_tool") or "",
+        "role": agent.get("role") or "",
+        "heartbeat_interval_sec": agent.get("heartbeat_interval_sec"),
         "limits": [],
     }
     used = _used(agent)

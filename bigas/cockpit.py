@@ -2,8 +2,8 @@
 
 The cockpit is the start page for the daily loop: approve board cards,
 watch AI work, ship releases, and run the weekly update. It reads what
-already exists — board tickets and devops chat-thread state — and adds no
-new storage.
+already exists — board tickets and devops chat-thread state — and reads gateway activity plus optional heartbeat run
+state for scheduled jobs (``heartbeats`` collection).
 
 Needs you
     Tickets waiting for a description or plan approval (they block the AI)
@@ -1022,8 +1022,20 @@ def build_cockpit(
         "signoff": [],
     }
     deploy_items = _deploy_items(threads)
-    # Deploy confirms first (they hold maintenance windows), then oldest cards.
-    needs = deploy_items["needs"] + _sort_by_since(ticket_items["needs"], newest_first=False)
+    heartbeat_needs: List[Dict[str, Any]] = []
+    if tickets_loaded:
+        try:
+            from bigas.heartbeats import missed_heartbeat_needs
+
+            heartbeat_needs = missed_heartbeat_needs(now)
+        except Exception:
+            logger.warning("Cockpit could not evaluate heartbeat warnings", exc_info=True)
+    # Deploy confirms first, then stale heartbeats, then oldest cards.
+    needs = (
+        deploy_items["needs"]
+        + _sort_by_since(heartbeat_needs, newest_first=False)
+        + _sort_by_since(ticket_items["needs"], newest_first=False)
+    )
     working, stuck = _split_stuck(
         deploy_items["working"] + _sort_by_since(ticket_items["working"], newest_first=True), now
     )

@@ -801,6 +801,41 @@ def cockpit():
     return jsonify(load_cockpit(g.chat_user["uid"], refresh_goals=refresh_goals))
 
 
+def _cockpit_owner_error():
+    from bigas.chat.auth import chat_admin_emails, is_chat_admin
+
+    user = getattr(g, "chat_user", None) or {}
+    if chat_admin_emails() and not is_chat_admin(user):
+        return jsonify({"error": "Only an admin can manage cockpit heartbeats."}), 403
+    return None
+
+
+@tickets_bp.route("/api/cockpit/heartbeats", methods=["GET"])
+@require_chat_auth
+def cockpit_heartbeats():
+    """Scheduled jobs and monitored outside agents (any signed-in chat user)."""
+    from bigas.heartbeats import list_heartbeats
+
+    return jsonify({"heartbeats": list_heartbeats()})
+
+
+@tickets_bp.route("/api/cockpit/heartbeats/<job_id>/toggle", methods=["POST"])
+@require_chat_auth
+def cockpit_heartbeats_toggle(job_id: str):
+    err = _cockpit_owner_error()
+    if err:
+        return err
+    body = request.get_json(silent=True) or {}
+    if "enabled" not in body:
+        return jsonify({"error": "enabled is required"}), 400
+    from bigas.heartbeats import toggle_internal_job
+
+    result = toggle_internal_job(job_id, bool(body.get("enabled")))
+    if result is None:
+        return jsonify({"error": "No such scheduled job."}), 404
+    return jsonify(result)
+
+
 @tickets_bp.route("/api/cockpit/money", methods=["GET"])
 @require_chat_auth
 def cockpit_money():

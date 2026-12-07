@@ -464,6 +464,17 @@ export async function fetchCockpitMoney({ refresh = false, signal } = {}) {
   return apiFetch(`/api/cockpit/money${refresh ? '?refresh=1' : ''}`, { signal })
 }
 
+export async function fetchCockpitHeartbeats() {
+  return apiFetch('/api/cockpit/heartbeats')
+}
+
+export async function toggleCockpitHeartbeat(jobId, enabled) {
+  return apiFetch(`/api/cockpit/heartbeats/${encodeURIComponent(jobId)}/toggle`, {
+    method: 'POST',
+    body: JSON.stringify({ enabled }),
+  })
+}
+
 export async function fetchProductionPlan(projectKey, version = '') {
   const qs = version ? `?version=${encodeURIComponent(version)}` : ''
   return apiFetch(`/api/projects/${encodeURIComponent(projectKey)}/production${qs}`)

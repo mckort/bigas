@@ -5,6 +5,7 @@ import threading
 import uuid
 
 from bigas.access import require_bigas_access_key
+from bigas.heartbeats import scheduled_heartbeat
 from bigas.discord_webhook import post_long_to_discord, post_to_discord as post_discord_message
 from bigas.resources.marketing.utils import (
     request_flag,
@@ -326,6 +327,7 @@ def progress_updates():
 
 
 @product_bp.route("/weekly_okr_pulse", methods=["POST"])
+@scheduled_heartbeat("bigas-monday-okr-pulse")
 def weekly_okr_pulse():
     """
     Mechanical Monday OKR pulse from the ticket store → Chief of Staff chat
@@ -391,6 +393,7 @@ def weekly_okr_pulse():
 
 
 @product_bp.route("/weekly_okr_plan", methods=["POST"])
+@scheduled_heartbeat("bigas-monday-okr-plan")
 def weekly_okr_plan():
     """
     Weekly OKR plan only: run the in-progress loop and open To Do cards (card cap).
@@ -463,6 +466,7 @@ def weekly_okr_plan():
 
 
 @product_bp.route("/monthly_okr_impact_review", methods=["POST"])
+@scheduled_heartbeat("bigas-monthly-okr-impact-review")
 def monthly_okr_impact_review():
     """Monthly OKR impact review: verdicts on Done cards after the observation window."""
     from bigas.okr.pulse import publish_weekly_okr_pulse
@@ -519,6 +523,7 @@ def monthly_okr_impact_review():
 
 
 @product_bp.route("/monthly_okr_research", methods=["POST"])
+@scheduled_heartbeat("bigas-monthly-okr-research")
 def monthly_okr_research():
     """Monthly OKR research for Objectives still in Research and describe (AI)."""
     from bigas.okr.scheduled import (
