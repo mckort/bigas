@@ -67,9 +67,26 @@ class MemorySocialPostStore:
             self._posts[post_id] = norm
             return dict(norm)
 
-    def delete_post(self, post_id: str) -> None:
+    def claim_post(
+        self,
+        post_id: str,
+        fields: Dict[str, Any],
+        *,
+        expect_status: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Apply ``fields`` only while the row is still ``expect_status``."""
+        key = (post_id or "").strip()
+        expected = (expect_status or "").strip().lower()
         with self._lock:
-            self._posts.pop((post_id or "").strip(), None)
+            current = self._posts.get(key)
+            if not current or str(current.get("status") or "") != expected:
+                return None
+            merged = {**current, **fields}
+            norm = normalize_post(merged, default_project=current.get("project_key") or "")
+            if not norm or str(norm.get("status") or "") == str(current.get("status") or ""):
+                return None
+            self._posts[key] = norm
+            return dict(norm)
 
     def has_series(self, project_key: str, series: str) -> bool:
         proj = (project_key or "").strip().upper()
@@ -111,6 +128,7 @@ class FirestoreSocialPostStore:
         from google.cloud import firestore
 
         client = firestore.Client(project=project_id or None)
+        self._client = client
         self._posts = client.collection("bigas_social_posts")
         self._schedules = client.collection("bigas_social_schedules")
 
@@ -168,8 +186,38 @@ class FirestoreSocialPostStore:
         merged = {**current, **fields}
         return self.put_post(merged)
 
-    def delete_post(self, post_id: str) -> None:
-        self._posts.document((post_id or "").strip()).delete()
+    def claim_post(
+        self,
+        post_id: str,
+        fields: Dict[str, Any],
+        *,
+        expect_status: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Apply ``fields`` only while the row is still ``expect_status``."""
+        from google.cloud import firestore
+
+        key = (post_id or "").strip()
+        if not key:
+            return None
+        expected = (expect_status or "").strip().lower()
+        doc_ref = self._posts.document(key)
+
+        @firestore.transactional
+        def _claim(transaction):
+            snap = doc_ref.get(transaction=transaction)
+            if not snap.exists:
+                return None
+            current = snap.to_dict() or {}
+            if str(current.get("status") or "") != expected:
+                return None
+            merged = {**current, **fields}
+            norm = normalize_post(merged, default_project=current.get("project_key") or "")
+            if not norm or str(norm.get("status") or "") == str(current.get("status") or ""):
+                return None
+            transaction.set(doc_ref, norm)
+            return norm
+
+        return _claim(self._client.transaction())
 
     def has_series(self, project_key: str, series: str) -> bool:
         proj = (project_key or "").strip().upper()

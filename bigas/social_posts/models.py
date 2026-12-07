@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from bigas.providers.notifications.x import TWEET_MAX_CHARS
 
 _CHANNELS = frozenset({"x"})
-_STATUSES = frozenset({"scheduled", "posted", "paused", "failed", "cancelled"})
+_STATUSES = frozenset({"scheduled", "publishing", "posted", "paused", "failed", "cancelled"})
 
 
 def _utcnow() -> str:
@@ -89,7 +89,3 @@ def normalize_post(raw: Any, *, default_project: str = "") -> Optional[Dict[str,
         "created_at": str(raw.get("created_at") or "").strip() or _utcnow(),
         "updated_at": str(raw.get("updated_at") or "").strip() or _utcnow(),
     }
-
-
-def public_post(row: Dict[str, Any]) -> Dict[str, Any]:
-    return dict(row)

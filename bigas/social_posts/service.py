@@ -47,15 +47,19 @@ class SocialPostsService:
         ensure_catalog: bool = False,
     ) -> List[Dict[str, Any]]:
         rows = self._store.list_posts(project_key=project_key, channel=channel, status=status)
-        if ensure_catalog and not rows and load_catalog("ai-team-tips"):
-            try:
-                self.seed_series("ai-team-tips")
-            except SocialPostsError:
-                logger.debug("Default social catalog seed skipped", exc_info=True)
-            else:
-                rows = self._store.list_posts(
-                    project_key=project_key, channel=channel, status=status
-                )
+        if ensure_catalog and not rows:
+            catalog = load_catalog("ai-team-tips")
+            catalog_key = str((catalog or {}).get("project_key") or "").strip().upper()
+            queried = (project_key or "").strip().upper()
+            if catalog and (not queried or queried == catalog_key):
+                try:
+                    self.seed_series("ai-team-tips")
+                except SocialPostsError:
+                    logger.debug("Default social catalog seed skipped", exc_info=True)
+                else:
+                    rows = self._store.list_posts(
+                        project_key=project_key, channel=channel, status=status
+                    )
         return rows
 
     def get_post(self, post_id: str) -> Dict[str, Any]:
@@ -235,8 +239,22 @@ class SocialPostsService:
         failed: List[Dict[str, Any]] = []
         for row in candidates:
             post_id = str(row.get("post_id") or "")
-            account = str(row.get("account") or account_for_project(row.get("project_key") or "") or "")
-            text = clamp_tweet(str(row.get("text") or ""))
+            try:
+                claimed = self._store.claim_post(
+                    post_id,
+                    {"status": "publishing", "updated_at": _utcnow()},
+                    expect_status="scheduled",
+                )
+            except Exception:
+                logger.error("Could not claim scheduled social post %s", post_id, exc_info=True)
+                failed.append({"post_id": post_id, "error": "Could not claim post"})
+                continue
+            if not claimed:
+                continue
+            account = str(
+                claimed.get("account") or account_for_project(claimed.get("project_key") or "") or ""
+            )
+            text = clamp_tweet(str(claimed.get("text") or ""))
             if not text or not account:
                 self._store.patch_post(
                     post_id,

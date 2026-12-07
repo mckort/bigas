@@ -74,7 +74,7 @@ def due_posts(
         if str(row.get("status") or "") != "scheduled":
             continue
         when = _parse_dt(str(row.get("scheduled_at") or ""))
-        if when is None or when <= current:
+        if when is not None and when <= current:
             ready.append(row)
     ready.sort(key=lambda r: (r.get("scheduled_at") or "", r.get("sort_order") or 0))
     return ready

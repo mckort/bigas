@@ -3,16 +3,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CATALOG_DIR = _REPO_ROOT / "data" / "social_post_catalogs"
-
-
-def list_catalog_series() -> List[str]:
-    if not _CATALOG_DIR.is_dir():
-        return []
-    return sorted(p.stem for p in _CATALOG_DIR.glob("*.json"))
 
 
 def load_catalog(series: str) -> Optional[Dict[str, Any]]:

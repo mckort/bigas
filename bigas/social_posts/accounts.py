@@ -1,17 +1,10 @@
 """Map portfolio project keys to X handles."""
 from __future__ import annotations
 
-import os
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from bigas.portfolio import DEFAULT_PROJECT_ALIASES
 from bigas.resources.product.x_posts.accounts import parse_account_project_map
-
-
-def project_keys_for_account(account: str) -> List[str]:
-    from bigas.resources.product.x_posts.accounts import project_keys_for_x_account
-
-    return project_keys_for_x_account(account)
 
 
 def account_for_project(project_key: str) -> Optional[str]:
@@ -42,17 +35,3 @@ def _accounts_from_env() -> List[str]:
     from bigas.providers.notifications.x import parse_account_names
 
     return parse_account_names()
-
-
-def accounts_by_project() -> Dict[str, str]:
-    out: Dict[str, str] = {}
-    env_map = parse_account_project_map()
-    for account, keys in env_map.items():
-        for k in keys:
-            out[k.upper()] = account
-    from bigas.providers.notifications.x import parse_account_names
-
-    for account in parse_account_names():
-        for k in project_keys_for_account(account):
-            out.setdefault(k.upper(), account)
-    return out

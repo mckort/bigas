@@ -35,4 +35,4 @@ Runtime queue rows add `scheduled_at`, `status`, and X post ids after publish.
 ## Ops
 
 - **Seed:** `POST /api/social-posts/seed` with body `{ "series": "ai-team-tips" }` (idempotent).
-- **Publish due:** Cloud Scheduler calls `POST /mcp/tools/post_scheduled_social` (same access key as other cron jobs).
+- **Publish due:** Cloud Scheduler calls `POST /mcp/tools/post_scheduled_social` (same access key as other cron jobs). Only rows with a valid `scheduled_at` at or before now are sent. Each row is marked `publishing` before the X call so a retry does not post it twice.
