@@ -268,3 +268,117 @@ def test_release_claim_forbidden_when_board_missing(client, memory_ticket_store)
     )
     assert resp.status_code == 403, resp.get_data(as_text=True)
     assert resp.get_json()["error"] == "Forbidden"
+
+
+def _internal_automation(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from bigas.resources.product.jira_automation.config import (
+        HANDLER_RESEARCH,
+        JiraAutomationConfig,
+    )
+    from bigas.tickets.automation import InternalTicketAutomation
+
+    cfg = JiraAutomationConfig(
+        webhook_secret="",
+        allowed_projects=("BIG",),
+        project_repos={"BIG": "mckort/bigas"},
+        status_handlers={"research and describe (ai)": HANDLER_RESEARCH},
+        status_description_approval="Description approval (manual)",
+        status_design_approval="Design approval (manual)",
+        status_final_approval="Final approval (manual)",
+        daily_quota=5,
+        default_base_branch="main",
+        repo_base_branches={"mckort/bigas": "main"},
+        project_branch_map={"DEFAULT": "main"},
+        discord_pm_env="DISCORD_WEBHOOK_URL_PRODUCT",
+        discord_cto_env="DISCORD_WEBHOOK_URL_CTO",
+    )
+    adapter = MagicMock()
+    adapter._ticket.return_value = None
+    auto = InternalTicketAutomation.__new__(InternalTicketAutomation)
+    auto._config = cfg
+    auto._adapter = adapter
+
+    idem = MagicMock()
+    idem.try_claim.return_value = True
+    quota = MagicMock()
+    quota.try_acquire.return_value = (True, 1, 5)
+    monkeypatch.setattr("bigas.tickets.automation._IDEMPOTENCY", idem)
+    monkeypatch.setattr("bigas.tickets.automation._get_quota", lambda _limit: quota)
+    return auto, adapter, idem, quota
+
+
+def test_failed_claim_does_not_release(monkeypatch):
+    """A skipped acquire must not run finish_automation_claim in finally."""
+    from bigas.tickets.claims import TicketClaimError
+
+    auto, adapter, idem, quota = _internal_automation(monkeypatch)
+
+    def _fail_claim(*_args, **_kwargs):
+        return False, "Card already claimed by grok"
+
+    def _finish_must_not_run(*_args, **_kwargs):
+        raise TicketClaimError("released a claim this run did not acquire")
+
+    monkeypatch.setattr("bigas.tickets.claims.try_automation_claim", _fail_claim)
+    monkeypatch.setattr(
+        "bigas.tickets.claims.finish_automation_claim",
+        _finish_must_not_run,
+    )
+
+    result = auto.handle_status_change(
+        issue_key="BIG-276",
+        to_status="Research and describe (AI)",
+        from_status="To Do",
+        project_key="BIG",
+    )
+    assert result == {
+        "ok": True,
+        "skipped": True,
+        "reason": "claim_held",
+        "detail": "Card already claimed by grok",
+    }
+    quota.release.assert_called_once()
+    idem.clear.assert_called_once()
+    adapter.add_comment.assert_called_once()
+
+
+def test_up_next_gate_error_stays_on_result(monkeypatch):
+    """A gate failure after a successful AI run must not escape the handler."""
+    from bigas.tickets.automation import InternalTicketAutomation
+
+    auto, _adapter, _idem, _quota = _internal_automation(monkeypatch)
+    finished = []
+
+    class OkHandler:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def run(self, **kwargs):
+            return {"ok": True, "summary": "Ship claim fix", "model": "test"}
+
+    monkeypatch.setattr("bigas.tickets.claims.try_automation_claim", lambda *_a, **_k: (True, ""))
+    monkeypatch.setattr(
+        "bigas.tickets.claims.finish_automation_claim",
+        lambda *args, **_kwargs: finished.append(args[0] if args else ""),
+    )
+    monkeypatch.setattr("bigas.tickets.automation.ResearchDescribeHandler", OkHandler)
+    monkeypatch.setattr(InternalTicketAutomation, "_notify_pm", lambda self, *_a, **_k: None)
+
+    def boom(self, issue_key, *, approval_status):
+        raise TimeoutError("jira transition timed out")
+
+    monkeypatch.setattr(InternalTicketAutomation, "_maybe_up_next_auto_advance", boom)
+
+    result = auto.handle_status_change(
+        issue_key="BIG-276",
+        to_status="Research and describe (AI)",
+        from_status="To Do",
+        project_key="BIG",
+    )
+    assert result["ok"] is True
+    assert result["handler"] == "research_describe"
+    assert result["up_next_gate_error"] == "jira transition timed out"
+    assert "up_next_gate" not in result
+    assert finished == ["BIG-276"]
