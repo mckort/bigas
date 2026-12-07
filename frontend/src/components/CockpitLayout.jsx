@@ -5,6 +5,7 @@ import {
   addTicketComment,
   fetchCockpit,
   backToDevelopment,
+  fetchCockpitMarketing,
   fetchCockpitMoney,
   fetchProductionPlan,
   fetchMessages,
@@ -1328,7 +1329,7 @@ function WeekBreakdown({ kind, companyLabel, week, money, release, onOpenCard, o
   return null
 }
 
-function WeekTiles({ week, money, moneyError, onOpen, onOpenSpend }) {
+function WeekTiles({ week, money, moneyError, marketing, onOpen, onOpenSocialPosts, onOpenSpend }) {
   const tiles = []
   if (week) {
     const top = Object.entries(week.shipped_by_project || {})
@@ -1385,6 +1386,23 @@ function WeekTiles({ week, money, moneyError, onOpen, onOpenSpend }) {
               : `${ai.change_pct > 0 ? '+' : ''}${ai.change_pct}% vs the week before`
         }
         onClick={() => (onOpenSpend ? onOpenSpend() : onOpen('ai'))}
+      />,
+    )
+  }
+  const social = (marketing?.projects || []).find((p) => p.scheduled_count > 0 || p.posted_count > 0) || marketing?.projects?.[0]
+  if (social) {
+    const next = social.next_post_at ? timeAgo(social.next_post_at) : '—'
+    tiles.push(
+      <Tile
+        key="social"
+        label="Social posts queue"
+        value={social.scheduled_count ?? 0}
+        sub={
+          social.next_preview
+            ? `Next ${next}: ${social.next_preview}`
+            : `${social.posted_count || 0} posted · @${social.account || 'x'}`
+        }
+        onClick={() => (onOpenSocialPosts ? onOpenSocialPosts() : onOpen('social'))}
       />,
     )
   }
@@ -1838,6 +1856,7 @@ export default function CockpitLayout({
   const [showStuck, setShowStuck] = useState(false)
   const [money, setMoney] = useState(null)
   const [moneyError, setMoneyError] = useState('')
+  const [marketing, setMarketing] = useState(null)
   const fullReady = useRef(false)
   const toastTimer = useRef(null)
   const commandRunToken = useRef(0)
@@ -1876,7 +1895,10 @@ export default function CockpitLayout({
     const moneyTask = fetchCockpitMoney({ refresh })
       .then((res) => setMoney(res))
       .catch((err) => setMoneyError(err.message || 'Could not load the numbers'))
-    const tasks = [moneyTask]
+    const marketingTask = fetchCockpitMarketing()
+      .then((res) => setMarketing(res))
+      .catch(() => setMarketing(null))
+    const tasks = [moneyTask, marketingTask]
     if (refresh) tasks.push(load({ refreshGoals: true }))
     await Promise.allSettled(tasks)
   }, [load])
@@ -2878,7 +2900,9 @@ export default function CockpitLayout({
               week={data?.week}
               money={money}
               moneyError={moneyError}
+              marketing={marketing}
               onOpen={(kind, company) => setDrawer({ type: 'breakdown', kind, company })}
+              onOpenSocialPosts={() => (onNavigate ? onNavigate('/social-posts') : onSwitchView?.('social-posts'))}
               onOpenSpend={() => (onNavigate ? onNavigate('/cockpit/spend') : setDrawer({ type: 'breakdown', kind: 'ai' }))}
             />
           </Section>

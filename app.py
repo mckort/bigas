@@ -148,6 +148,7 @@ def create_app():
         from bigas.resources.marketing.endpoints import marketing_bp, get_manifest as get_marketing_manifest
         from bigas.resources.product.endpoints import product_bp, get_manifest as get_product_manifest
         from bigas.resources.product.x_posts.endpoints import x_posts_bp
+        from bigas.social_posts.endpoints import social_posts_bp
         from bigas.resources.product.external_publish.endpoints import external_publish_bp
         from bigas.resources.cto.endpoints import cto_bp, get_manifest as get_cto_manifest
         from bigas.resources.cto.qa_agent.endpoints import qa_proposals_bp
@@ -156,6 +157,7 @@ def create_app():
         app.register_blueprint(marketing_bp)
         app.register_blueprint(product_bp)
         app.register_blueprint(x_posts_bp)
+        app.register_blueprint(social_posts_bp)
         app.register_blueprint(external_publish_bp)
         app.register_blueprint(qa_proposals_bp)
         app.register_blueprint(cto_bp)
@@ -247,6 +249,8 @@ def create_app():
             or path.startswith("/objectives/")
             or path == "/learnings"
             or path.startswith("/learnings/")
+            or path == "/social-posts"
+            or path.startswith("/social-posts/")
             or path == "/cockpit"
             or path.startswith("/cockpit/")
             or path == "/chat"
@@ -254,6 +258,7 @@ def create_app():
             or path == "/api/cockpit"
             or path.startswith("/api/cockpit/")
             or path.startswith("/api/x-posts")
+            or path.startswith("/api/social-posts")
             or path.startswith("/api/external-publish")
             or path.startswith("/api/qa-proposals")
             or path.startswith("/eval/reports/")
@@ -303,6 +308,14 @@ def create_app():
             from bigas.access import verify_evaluate_goals_webhook_auth
 
             err = verify_evaluate_goals_webhook_auth()
+            if err is not None:
+                return err
+            return
+
+        if request.path.rstrip("/") == "/mcp/tools/post_scheduled_social":
+            from bigas.access import verify_scheduled_task_auth
+
+            err = verify_scheduled_task_auth(task_name="Post-scheduled-social")
             if err is not None:
                 return err
             return

@@ -5,6 +5,7 @@ import ChatLayout from './components/ChatLayout'
 import BoardLayout, { BOARD_URL_SYNC_EVENT } from './components/BoardLayout'
 import ObjectivesLayout from './components/ObjectivesLayout'
 import LearningsLayout from './components/LearningsLayout'
+import SocialPostsLayout from './components/SocialPostsLayout'
 import CockpitLayout from './components/CockpitLayout'
 import SpendDashboard from './components/cockpit/SpendDashboard'
 import AgentSettings from './components/AgentSettings'
@@ -31,6 +32,10 @@ function isLearningsPath(path) {
   return path === '/learnings' || path.startsWith('/learnings/')
 }
 
+function isSocialPostsPath(path) {
+  return path === '/social-posts' || path.startsWith('/social-posts/')
+}
+
 function isCockpitPath(path) {
   return path === '/cockpit' || path.startsWith('/cockpit/')
 }
@@ -48,6 +53,7 @@ function isAppPath(path) {
     isBoardPath(path) ||
     isObjectivesPath(path) ||
     isLearningsPath(path) ||
+    isSocialPostsPath(path) ||
     isCockpitPath(path) ||
     isChatPath(path)
   )
@@ -56,6 +62,7 @@ function isAppPath(path) {
 function initialView(path = currentPath()) {
   if (isBoardPath(path)) return 'board'
   if (isLearningsPath(path)) return featureEnabled('objectives') ? 'learnings' : 'cockpit'
+  if (isSocialPostsPath(path)) return 'social-posts'
   if (isObjectivesPath(path)) return featureEnabled('objectives') ? 'objectives' : 'cockpit'
   if (isChatPath(path)) return 'chat'
   // Signed in, `/` and anything unknown open the cockpit (signed out, `/` is the landing page).
@@ -140,7 +147,9 @@ export default function App() {
           ? '/objectives'
           : next === 'learnings'
             ? '/learnings'
-            : next === 'cockpit'
+            : next === 'social-posts'
+              ? '/social-posts'
+              : next === 'cockpit'
               ? '/cockpit'
               : '/chat'
     const search =
@@ -268,6 +277,12 @@ export default function App() {
         />
       ) : view === 'learnings' ? (
         <LearningsLayout
+          onLogout={handleLogout}
+          onSwitchView={switchView}
+          onOpenSettings={openSettings}
+        />
+      ) : view === 'social-posts' ? (
+        <SocialPostsLayout
           onLogout={handleLogout}
           onSwitchView={switchView}
           onOpenSettings={openSettings}

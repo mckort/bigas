@@ -1,0 +1,283 @@
+"""Persistent store for scheduled social posts and per-project cadence."""
+from __future__ import annotations
+
+import os
+import threading
+import uuid
+from typing import Any, Dict, List, Optional
+
+from bigas.social_posts.models import normalize_post, normalize_schedule, schedule_doc_id
+
+
+class MemorySocialPostStore:
+    def __init__(self) -> None:
+        self._posts: Dict[str, Dict[str, Any]] = {}
+        self._schedules: Dict[str, Dict[str, Any]] = {}
+        self._lock = threading.Lock()
+
+    def list_posts(
+        self,
+        *,
+        project_key: Optional[str] = None,
+        channel: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        proj = (project_key or "").strip().upper()
+        ch = (channel or "").strip().lower()
+        st = (status or "").strip().lower()
+        with self._lock:
+            items = [dict(v) for v in self._posts.values()]
+        if proj:
+            items = [i for i in items if i.get("project_key") == proj]
+        if ch:
+            items = [i for i in items if i.get("channel") == ch]
+        if st:
+            items = [i for i in items if i.get("status") == st]
+        return sorted(
+            items,
+            key=lambda r: (
+                r.get("scheduled_at") or "",
+                r.get("sort_order") or 0,
+                r.get("created_at") or "",
+            ),
+        )
+
+    def get_post(self, post_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            row = self._posts.get((post_id or "").strip())
+            return dict(row) if row else None
+
+    def put_post(self, row: Dict[str, Any]) -> Dict[str, Any]:
+        norm = normalize_post(row)
+        if not norm:
+            raise ValueError("invalid social post")
+        with self._lock:
+            self._posts[norm["post_id"]] = norm
+            return dict(norm)
+
+    def patch_post(self, post_id: str, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            current = self._posts.get((post_id or "").strip())
+            if not current:
+                return None
+            merged = {**current, **fields}
+            norm = normalize_post(merged, default_project=current.get("project_key") or "")
+            if not norm:
+                return None
+            self._posts[post_id] = norm
+            return dict(norm)
+
+    def claim_post(
+        self,
+        post_id: str,
+        fields: Dict[str, Any],
+        *,
+        expect_status: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Apply ``fields`` only while the row is still ``expect_status``."""
+        key = (post_id or "").strip()
+        expected = (expect_status or "").strip().lower()
+        with self._lock:
+            current = self._posts.get(key)
+            if not current or str(current.get("status") or "") != expected:
+                return None
+            merged = {**current, **fields}
+            norm = normalize_post(merged, default_project=current.get("project_key") or "")
+            if not norm or str(norm.get("status") or "") == str(current.get("status") or ""):
+                return None
+            self._posts[key] = norm
+            return dict(norm)
+
+    def has_series(self, project_key: str, series: str) -> bool:
+        proj = (project_key or "").strip().upper()
+        name = (series or "").strip()
+        with self._lock:
+            for row in self._posts.values():
+                if row.get("project_key") == proj and row.get("series") == name:
+                    return True
+        return False
+
+    def get_schedule(self, project_key: str, channel: str) -> Dict[str, Any]:
+        doc_id = schedule_doc_id(project_key, channel)
+        with self._lock:
+            row = self._schedules.get(doc_id)
+        if row:
+            return dict(row)
+        return {
+            "project_key": (project_key or "").strip().upper(),
+            "channel": (channel or "x").strip().lower(),
+            **normalize_schedule({}),
+        }
+
+    def put_schedule(self, project_key: str, channel: str, cadence: Dict[str, Any]) -> Dict[str, Any]:
+        doc_id = schedule_doc_id(project_key, channel)
+        payload = {
+            "project_key": (project_key or "").strip().upper(),
+            "channel": (channel or "x").strip().lower(),
+            **normalize_schedule(cadence),
+        }
+        with self._lock:
+            self._schedules[doc_id] = payload
+            return dict(payload)
+
+
+class FirestoreSocialPostStore:
+    """Collections ``bigas_social_posts`` and ``bigas_social_schedules``."""
+
+    def __init__(self, project_id: str) -> None:
+        from google.cloud import firestore
+
+        client = firestore.Client(project=project_id or None)
+        self._client = client
+        self._posts = client.collection("bigas_social_posts")
+        self._schedules = client.collection("bigas_social_schedules")
+
+    def list_posts(
+        self,
+        *,
+        project_key: Optional[str] = None,
+        channel: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        query = self._posts
+        proj = (project_key or "").strip().upper()
+        ch = (channel or "").strip().lower()
+        st = (status or "").strip().lower()
+        if proj:
+            query = query.where("project_key", "==", proj)
+        if ch:
+            query = query.where("channel", "==", ch)
+        if st:
+            query = query.where("status", "==", st)
+        items = []
+        for doc in query.stream():
+            if not doc.exists:
+                continue
+            norm = normalize_post(doc.to_dict())
+            if norm:
+                items.append(norm)
+        return sorted(
+            items,
+            key=lambda r: (
+                r.get("scheduled_at") or "",
+                r.get("sort_order") or 0,
+                r.get("created_at") or "",
+            ),
+        )
+
+    def get_post(self, post_id: str) -> Optional[Dict[str, Any]]:
+        snap = self._posts.document((post_id or "").strip()).get()
+        if not snap.exists:
+            return None
+        return normalize_post(snap.to_dict())
+
+    def put_post(self, row: Dict[str, Any]) -> Dict[str, Any]:
+        norm = normalize_post(row)
+        if not norm:
+            raise ValueError("invalid social post")
+        self._posts.document(norm["post_id"]).set(norm, merge=True)
+        snap = self._posts.document(norm["post_id"]).get()
+        return normalize_post(snap.to_dict()) or norm
+
+    def patch_post(self, post_id: str, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        current = self.get_post(post_id)
+        if not current:
+            return None
+        merged = {**current, **fields}
+        return self.put_post(merged)
+
+    def claim_post(
+        self,
+        post_id: str,
+        fields: Dict[str, Any],
+        *,
+        expect_status: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Apply ``fields`` only while the row is still ``expect_status``."""
+        from google.cloud import firestore
+
+        key = (post_id or "").strip()
+        if not key:
+            return None
+        expected = (expect_status or "").strip().lower()
+        doc_ref = self._posts.document(key)
+
+        @firestore.transactional
+        def _claim(transaction):
+            snap = doc_ref.get(transaction=transaction)
+            if not snap.exists:
+                return None
+            current = snap.to_dict() or {}
+            if str(current.get("status") or "") != expected:
+                return None
+            merged = {**current, **fields}
+            norm = normalize_post(merged, default_project=current.get("project_key") or "")
+            if not norm or str(norm.get("status") or "") == str(current.get("status") or ""):
+                return None
+            transaction.set(doc_ref, norm)
+            return norm
+
+        return _claim(self._client.transaction())
+
+    def has_series(self, project_key: str, series: str) -> bool:
+        proj = (project_key or "").strip().upper()
+        name = (series or "").strip()
+        for doc in self._posts.where("project_key", "==", proj).where("series", "==", name).limit(1).stream():
+            if doc.exists:
+                return True
+        return False
+
+    def get_schedule(self, project_key: str, channel: str) -> Dict[str, Any]:
+        doc_id = schedule_doc_id(project_key, channel)
+        snap = self._schedules.document(doc_id).get()
+        if snap.exists:
+            data = snap.to_dict() or {}
+            return {
+                "project_key": (project_key or "").strip().upper(),
+                "channel": (channel or "x").strip().lower(),
+                **normalize_schedule(data),
+            }
+        return {
+            "project_key": (project_key or "").strip().upper(),
+            "channel": (channel or "x").strip().lower(),
+            **normalize_schedule({}),
+        }
+
+    def put_schedule(self, project_key: str, channel: str, cadence: Dict[str, Any]) -> Dict[str, Any]:
+        doc_id = schedule_doc_id(project_key, channel)
+        payload = {
+            "project_key": (project_key or "").strip().upper(),
+            "channel": (channel or "x").strip().lower(),
+            **normalize_schedule(cadence),
+        }
+        self._schedules.document(doc_id).set(payload, merge=True)
+        return payload
+
+
+_store = None
+_store_lock = threading.Lock()
+
+
+def get_social_post_store():
+    global _store
+    with _store_lock:
+        if _store is not None:
+            return _store
+        storage_mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip().lower()
+        project_id = (
+            os.environ.get("FIREBASE_PROJECT_ID") or os.environ.get("GOOGLE_PROJECT_ID") or ""
+        ).strip()
+        if storage_mode == "memory" or (storage_mode != "firestore" and not project_id):
+            _store = MemorySocialPostStore()
+        else:
+            try:
+                _store = FirestoreSocialPostStore(project_id)
+            except Exception:
+                _store = MemorySocialPostStore()
+        return _store
+
+
+def new_post_id(catalog_id: str, series: str, project_key: str) -> str:
+    base = f"{(project_key or '').upper()}-{(series or '')}-{(catalog_id or '')}"
+    cleaned = "".join(c if c.isalnum() or c in "-_" else "-" for c in base.lower())
+    return cleaned.strip("-") or str(uuid.uuid4())

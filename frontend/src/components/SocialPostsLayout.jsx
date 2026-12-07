@@ -1,0 +1,293 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  fetchSocialPosts,
+  fetchSocialPostsSchedule,
+  fetchSocialPostsSummary,
+  patchSocialPost,
+  seedSocialPosts,
+  updateSocialPostsSchedule,
+} from '../lib/api'
+import { fromDatetimeLocalValue, toDatetimeLocalValue } from '../lib/datetimeLocal'
+import { SettingsButton } from './AgentSettings'
+import ThemeToggle from './ThemeToggle'
+
+const STATUSES = ['scheduled', 'publishing', 'posted', 'paused', 'failed', 'cancelled']
+
+function formatWhen(iso) {
+  if (!iso) return '—'
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  } catch {
+    return iso
+  }
+}
+
+function PostCard({ post, onSaved }) {
+  const [text, setText] = useState(post.text || '')
+  const [status, setStatus] = useState(post.status || 'scheduled')
+  const [scheduledAt, setScheduledAt] = useState(toDatetimeLocalValue(post.scheduled_at))
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    setText(post.text || '')
+    setStatus(post.status || 'scheduled')
+    setScheduledAt(toDatetimeLocalValue(post.scheduled_at))
+  }, [post.post_id, post.text, post.status, post.scheduled_at])
+
+  const save = async () => {
+    setSaving(true)
+    setError('')
+    try {
+      const body = { text, status }
+      const iso = fromDatetimeLocalValue(scheduledAt)
+      if (iso) body.scheduled_at = iso
+      const data = await patchSocialPost(post.post_id, body)
+      onSaved(data.post)
+    } catch (e) {
+      setError(e.message || 'Could not save')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <article className="rounded-xl border border-border bg-elevated p-3 sm:p-4 flex flex-col gap-2 min-w-0">
+      <div className="flex flex-wrap items-start gap-2 justify-between min-w-0">
+        <div className="min-w-0 flex-1">
+          <p className="text-xs text-muted">
+            {post.catalog_id || post.post_id} · {post.pillar || 'Tip'} · {text.length} chars
+          </p>
+          <p className="text-[11px] text-muted">
+            @{post.account || '?'} · {formatWhen(post.scheduled_at)}
+          </p>
+        </div>
+        <span className="shrink-0 px-2 py-1 rounded-md border border-border text-xs uppercase">{status}</span>
+      </div>
+      <textarea
+        className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[120px]"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        maxLength={280}
+      />
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <select
+          className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] flex-1"
+          value={status}
+          onChange={(e) => setStatus(e.target.value)}
+        >
+          {STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+        <input
+          type="datetime-local"
+          className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] flex-1"
+          value={scheduledAt}
+          onChange={(e) => setScheduledAt(e.target.value)}
+        />
+      </div>
+      {post.x_url && (
+        <a href={post.x_url} className="text-sm text-accent break-all" target="_blank" rel="noreferrer">
+          View on X
+        </a>
+      )}
+      {error && <p className="text-xs text-red-600">{error}</p>}
+      <button
+        type="button"
+        onClick={save}
+        disabled={saving}
+        className="self-start px-4 py-2 rounded-lg bg-accent text-white text-sm font-medium min-h-[44px] disabled:opacity-50"
+      >
+        {saving ? 'Saving…' : 'Save post'}
+      </button>
+    </article>
+  )
+}
+
+export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettings }) {
+  const [posts, setPosts] = useState([])
+  const [projectSummaries, setProjectSummaries] = useState([])
+  const [schedule, setSchedule] = useState(null)
+  const [projectKey, setProjectKey] = useState('BIG')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [seeding, setSeeding] = useState(false)
+  const [scheduleHour, setScheduleHour] = useState(14)
+  const [weekdaysOnly, setWeekdaysOnly] = useState(true)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    setNotice('')
+    try {
+      const [list, sched, summary] = await Promise.all([
+        fetchSocialPosts({ projectKey, ensureCatalog: true }),
+        fetchSocialPostsSchedule(projectKey),
+        fetchSocialPostsSummary(),
+      ])
+      setPosts(list.posts || [])
+      setProjectSummaries(summary.projects || [])
+      setSchedule(sched)
+      setScheduleHour(sched.post_hour_utc ?? 14)
+      setWeekdaysOnly(sched.weekdays_only !== false)
+    } catch (e) {
+      setError(e.message || 'Failed to load')
+    } finally {
+      setLoading(false)
+    }
+  }, [projectKey])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const projectOptions = useMemo(() => {
+    const keys = new Set(projectSummaries.map((p) => p.project_key).filter(Boolean))
+    for (const post of posts) {
+      if (post.project_key) keys.add(post.project_key)
+    }
+    keys.add(projectKey)
+    return Array.from(keys).sort()
+  }, [projectSummaries, posts, projectKey])
+
+  const runSeed = async () => {
+    setSeeding(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await seedSocialPosts('ai-team-tips')
+      await load()
+      if (result?.skipped) {
+        setNotice('AI team tips are already loaded.')
+      } else if (result?.seeded) {
+        setNotice(`Loaded ${result.seeded} AI team tips.`)
+      }
+    } catch (e) {
+      setError(e.message || 'Seed failed')
+    } finally {
+      setSeeding(false)
+    }
+  }
+
+  const saveSchedule = async () => {
+    setError('')
+    try {
+      await updateSocialPostsSchedule(projectKey, {
+        post_hour_utc: Number(scheduleHour),
+        weekdays_only: weekdaysOnly,
+      })
+      await load()
+    } catch (e) {
+      setError(e.message || 'Could not save schedule')
+    }
+  }
+
+  const onSaved = (row) => {
+    setPosts((prev) => prev.map((p) => (p.post_id === row.post_id ? row : p)))
+  }
+
+  return (
+    <div className="min-h-screen-safe bg-bg text-text flex flex-col mobile-nav-offset">
+      <header className="header-bar px-4 py-3 flex items-center gap-2">
+        <SettingsButton onClick={onOpenSettings} />
+        <ThemeToggle />
+        <div className="flex-1 min-w-0">
+          <p className="text-[11px] uppercase tracking-wide text-muted">Marketing</p>
+          <h1 className="font-bold truncate">Social posts</h1>
+        </div>
+        <button
+          type="button"
+          onClick={() => onSwitchView?.('cockpit')}
+          className="text-sm btn-secondary px-3 py-2 min-h-[44px]"
+        >
+          Cockpit
+        </button>
+        <button type="button" onClick={onLogout} className="text-sm text-muted px-2 min-h-[44px]">
+          Log out
+        </button>
+      </header>
+      <main className="flex-1 overflow-y-auto">
+        <div className="min-h-0 flex flex-col gap-4 p-4 pb-24 lg:pb-6 max-w-3xl mx-auto w-full">
+          <p className="text-sm text-muted max-w-prose">
+            Queued tips and announcements per project and X account. Edit copy, pause a slot, or adjust cadence before the
+            cron posts.
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
+            <label className="flex flex-col gap-1 text-sm flex-1 min-w-[8rem]">
+              Project
+              <select
+                className="rounded-lg border border-border bg-bg px-3 py-2 min-h-[44px]"
+                value={projectKey}
+                onChange={(e) => setProjectKey(e.target.value)}
+              >
+                {projectOptions.map((k) => (
+                  <option key={k} value={k}>
+                    {k}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={runSeed}
+              disabled={seeding}
+              className="px-4 py-2 rounded-lg btn-secondary text-sm min-h-[44px]"
+            >
+              {seeding ? 'Loading catalog…' : 'Load AI team tips'}
+            </button>
+          </div>
+          {schedule && (
+            <section className="rounded-xl border border-border bg-elevated p-3 sm:p-4 flex flex-col gap-3">
+              <h2 className="text-sm font-semibold">Schedule for @{schedule.account || 'x'}</h2>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:flex-wrap">
+                <label className="flex flex-col gap-1 text-sm">
+                  Post hour (UTC)
+                  <input
+                    type="number"
+                    min={0}
+                    max={23}
+                    className="rounded-lg border border-border bg-bg px-3 py-2 w-full sm:w-24 min-h-[44px]"
+                    value={scheduleHour}
+                    onChange={(e) => setScheduleHour(e.target.value)}
+                  />
+                </label>
+                <label className="flex items-center gap-2 text-sm min-h-[44px]">
+                  <input
+                    type="checkbox"
+                    checked={weekdaysOnly}
+                    onChange={(e) => setWeekdaysOnly(e.target.checked)}
+                  />
+                  Weekdays only
+                </label>
+                <button type="button" onClick={saveSchedule} className="px-4 py-2 rounded-lg bg-accent text-white text-sm min-h-[44px]">
+                  Save cadence
+                </button>
+              </div>
+            </section>
+          )}
+          {loading && <p className="text-sm text-muted">Loading…</p>}
+          {notice && <p className="text-sm text-muted">{notice}</p>}
+          {error && <p className="text-sm text-red-600">{error}</p>}
+          {!loading && !error && posts.length === 0 && (
+            <p className="text-sm text-muted">No posts yet. Load the AI team tips catalog to fill the queue.</p>
+          )}
+          <div className="grid gap-3">
+            {posts.map((post) => (
+              <PostCard key={post.post_id} post={post} onSaved={onSaved} />
+            ))}
+          </div>
+        </div>
+      </main>
+    </div>
+  )
+}
