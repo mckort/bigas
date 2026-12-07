@@ -165,7 +165,7 @@ const FAQ = [
   },
   {
     q: 'What are outside agents?',
-    a: 'Grok, Claude Code, Cursor, or any other MCP client you connect with a limited token. Policies (Look, Propose, Operate), plus per-project and per-service caps, rate limits and tool allowlists are set in the cockpit and enforced on every MCP call. Your own Cursor and Claude keep full access; pause or remove an outside agent without touching them.',
+    a: 'Grok, Claude Code, Cursor, or any other MCP client you connect with a limited token. Policies (Look, Propose, Operate), plus per-project and per-service caps, rate limits and tool allowlists are set in the cockpit and enforced on every MCP call. The cockpit Agents page shows MCP traffic, latency, and missing-tool attempts. Your own Cursor and Claude keep full access; pause or remove an outside agent without touching them.',
   },
   {
     q: 'What is Up next?',
@@ -554,8 +554,8 @@ export default function Landing({ onSignIn }) {
                   decoding="async"
                 />
                 <figcaption className="mt-3 text-xs text-muted">
-                  Per-agent level, projects, services, limits and an audit of every MCP call — allowed or
-                  refused.
+                  Per-agent level, projects, services, limits — plus the cockpit Agents dashboard for MCP
+                  traffic, latency, and missing-tool attempts.
                 </figcaption>
               </figure>
             </div>

@@ -88,6 +88,9 @@ def test_record_event_captures_tool_call_for_tests():
     assert ev["client_harness"]["name"] == "cursor"
     assert ev["arguments"]["nested_token"] == "[REDACTED]"
     assert ev["latency_ms"] == 12.5
+    assert ev["timestamp"].endswith("Z")
+    assert "+00:00" not in ev["timestamp"]
+    assert len(ev["timestamp"]) == len("2026-12-07T12:00:00.000000Z")
     assert "[REDACTED]" not in json.dumps(ev.get("request_headers") or {})
 
 
@@ -218,3 +221,80 @@ def test_firestore_store_omits_empty_project(monkeypatch):
 
     ma.FirestoreMcpAnalyticsStore("demo-project")
     assert captured["project"] == "demo-project"
+
+
+def _install_fake_firestore(monkeypatch, collection):
+    import sys
+    import types
+
+    class _Client:
+        def __init__(self, project=None):
+            self.project = project
+
+        def collection(self, name):
+            return collection
+
+    class _Firestore:
+        class Query:
+            DESCENDING = "DESCENDING"
+
+        @staticmethod
+        def Client(project=None):
+            return _Client(project)
+
+    cloud = sys.modules.get("google.cloud")
+    if cloud is None:
+        google = sys.modules.get("google")
+        if google is None:
+            google = types.ModuleType("google")
+            monkeypatch.setitem(sys.modules, "google", google)
+        cloud = types.ModuleType("google.cloud")
+        monkeypatch.setitem(sys.modules, "google.cloud", cloud)
+    monkeypatch.setattr(cloud, "firestore", _Firestore(), raising=False)
+
+
+def test_firestore_timestamps_use_fixed_width_z(monkeypatch):
+    from datetime import datetime, timezone
+
+    captured = {}
+
+    class _Query:
+        def order_by(self, *args, **kwargs):
+            captured["order_by"] = args
+            return self
+
+        def limit(self, *args, **kwargs):
+            return self
+
+        def stream(self):
+            return []
+
+    class _Coll:
+        def add(self, row):
+            captured["added"] = row
+
+        def where(self, field, op, value):
+            captured["where"] = (field, op, value)
+            return _Query()
+
+    _install_fake_firestore(monkeypatch, _Coll())
+    store = ma.FirestoreMcpAnalyticsStore("demo-project")
+    store.add_event({"timestamp": "2026-03-30T12:00:00+02:00", "tool_name": "lookup_ticket"})
+    assert captured["added"]["timestamp"] == "2026-03-30T10:00:00.000000Z"
+    store.add_event({"timestamp": "2026-03-30T10:00:00Z", "tool_name": "lookup_ticket"})
+    assert captured["added"]["timestamp"] == "2026-03-30T10:00:00.000000Z"
+    store.add_event({"timestamp": "not-a-date", "tool_name": "lookup_ticket"})
+    assert captured["added"]["timestamp"] == "not-a-date"
+    # A bound without fractional seconds sorts after events in that same second.
+    fractional = "2026-03-01T00:00:00.123456Z"
+    assert fractional >= "2026-03-01T00:00:00.000000Z"
+    assert fractional < "2026-03-01T00:00:00Z"
+
+    rows, truncated = store.list_events(
+        since=datetime(2026, 3, 1, tzinfo=timezone.utc),
+        limit=10,
+    )
+    assert rows == []
+    assert truncated is False
+    assert captured["where"] == ("timestamp", ">=", "2026-03-01T00:00:00.000000Z")
+    assert captured["order_by"][0] == "timestamp"

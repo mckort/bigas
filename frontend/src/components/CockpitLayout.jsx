@@ -1329,7 +1329,7 @@ function WeekBreakdown({ kind, companyLabel, week, money, release, onOpenCard, o
   return null
 }
 
-function WeekTiles({ week, money, moneyError, marketing, onOpen, onOpenSocialPosts, onOpenSpend }) {
+function WeekTiles({ week, money, moneyError, marketing, onOpen, onOpenSocialPosts, onOpenSpend, onOpenAgents }) {
   const tiles = []
   if (week) {
     const top = Object.entries(week.shipped_by_project || {})
@@ -1366,7 +1366,7 @@ function WeekTiles({ week, money, moneyError, marketing, onOpen, onOpenSocialPos
         label="Agents, 7 days"
         value={cycleLoading ? '…' : avgMerge || avgPr || '—'}
         sub={cycleLoading ? 'Loading…' : agentTileSummary(agentRows)}
-        onClick={() => onOpen('agents')}
+        onClick={() => (onOpenAgents ? onOpenAgents() : onOpen('agents'))}
       />,
     )
   }
@@ -2904,6 +2904,9 @@ export default function CockpitLayout({
               onOpen={(kind, company) => setDrawer({ type: 'breakdown', kind, company })}
               onOpenSocialPosts={() => (onNavigate ? onNavigate('/social-posts') : onSwitchView?.('social-posts'))}
               onOpenSpend={() => (onNavigate ? onNavigate('/cockpit/spend') : setDrawer({ type: 'breakdown', kind: 'ai' }))}
+              onOpenAgents={() =>
+                onNavigate ? onNavigate('/cockpit/agents') : setDrawer({ type: 'breakdown', kind: 'agents' })
+              }
             />
           </Section>
 

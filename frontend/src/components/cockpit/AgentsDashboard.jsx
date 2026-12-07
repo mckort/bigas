@@ -1,0 +1,386 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { fetchCockpitAgents, fetchCockpitMoney } from '../../lib/api'
+import { agentTimeLabel, mergeAgentStatus } from '../../lib/agentStatus'
+import { SettingsButton } from '../AgentSettings'
+import AgentRunsPanel from '../AgentRunsPanel'
+import ThemeToggle from '../ThemeToggle'
+import {
+  BarChart,
+  DonutChart,
+  StackedAreaChart,
+  formatCount,
+  formatUsd,
+  shortDate,
+} from './SpendCharts'
+
+function Card({ title, hint, children }) {
+  return (
+    <section className="rounded-xl border border-border bg-elevated p-3.5 sm:p-4 min-w-0">
+      <div className="mb-3 min-w-0">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        {hint && <p className="text-[11px] text-muted mt-0.5">{hint}</p>}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function Stat({ label, value, sub, tone = '' }) {
+  return (
+    <div className="rounded-xl border border-border bg-elevated px-3.5 py-3 min-w-0">
+      <p className="text-[11px] text-muted truncate">{label}</p>
+      <p className={`text-xl font-semibold tabular-nums truncate ${tone}`}>{value}</p>
+      {sub && <p className="text-[11px] text-muted truncate mt-0.5">{sub}</p>}
+    </div>
+  )
+}
+
+function rangeLabel(mcp) {
+  if (!mcp?.start || !mcp?.end) return `Last ${mcp?.days || 7} days`
+  const start = shortDate(String(mcp.start).slice(0, 10))
+  const end = shortDate(String(mcp.end).slice(0, 10))
+  if (!start || !end) return `Last ${mcp?.days || 7} days`
+  return `${start} – ${end}`
+}
+
+function latencyLabel(ms) {
+  if (ms == null || Number.isNaN(Number(ms))) return '—'
+  const n = Number(ms)
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}s`
+  return `${Math.round(n)}ms`
+}
+
+function ago(ts) {
+  if (ts == null || ts === '') return 'never'
+  let parsed
+  if (typeof ts === 'number') {
+    parsed = ts < 1e11 ? ts * 1000 : ts
+  } else if (typeof ts === 'string' && /^-?\d+(\.\d+)?$/.test(ts.trim())) {
+    const n = Number(ts.trim())
+    parsed = n < 1e11 ? n * 1000 : n
+  } else {
+    parsed = Date.parse(ts)
+  }
+  if (Number.isNaN(parsed)) return 'never'
+  const s = Math.max(0, Math.round((Date.now() - parsed) / 1000))
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.round(s / 60)} min ago`
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`
+  return `${Math.round(s / 86400)} d ago`
+}
+
+const LEVEL_STYLE = {
+  look: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+  propose: 'bg-violet-500/15 text-violet-700 dark:text-violet-300',
+  operate: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+}
+
+export default function AgentsDashboard({ onBack, onOpenSettings, onLogout }) {
+  const [dash, setDash] = useState(null)
+  const [money, setMoney] = useState(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [seriesDim, setSeriesDim] = useState('by_status')
+  const [runsAgent, setRunsAgent] = useState('')
+  const abortRef = useRef(null)
+
+  const load = useCallback(async () => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const { signal } = controller
+    setError('')
+    setLoading(true)
+    try {
+      const [agentsRes, moneyRes] = await Promise.all([
+        fetchCockpitAgents({ days: 7, signal }),
+        fetchCockpitMoney({ signal }).catch(() => null),
+      ])
+      if (signal.aborted) return null
+      setDash(agentsRes)
+      if (moneyRes) setMoney(moneyRes)
+      return agentsRes
+    } catch (err) {
+      if (signal.aborted || err?.name === 'AbortError') return null
+      setError(err.message || 'Could not load agents dashboard')
+      return null
+    } finally {
+      if (!signal.aborted) setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    load()
+    return () => abortRef.current?.abort()
+  }, [load])
+
+  const mcp = dash?.mcp
+  const gateway = dash?.gateway
+  const totals = mcp?.totals || {}
+  const agentRows = mergeAgentStatus(null, money)
+  const outsideAgents = gateway?.agents || []
+
+  return (
+    <div className="min-h-screen-safe bg-bg text-text flex flex-col mobile-nav-offset">
+      <header className="sticky top-0 z-20 border-b border-border bg-bg/95 backdrop-blur px-3 sm:px-4 py-3">
+        <div className="max-w-6xl mx-auto flex items-start gap-3 min-w-0">
+          <button type="button" onClick={onBack} className="btn-ghost text-sm px-2.5 py-1.5 min-h-[36px] flex-none">
+            ← Cockpit
+          </button>
+          <div className="min-w-0 flex-1">
+            <h1 className="font-bold leading-tight truncate">Agents</h1>
+            <p className="text-[11px] text-muted truncate">{rangeLabel(mcp)}</p>
+          </div>
+          <div className="flex items-center gap-1 flex-none">
+            <button type="button" onClick={() => load()} className="btn-ghost text-xs px-2.5 py-1.5 min-h-[36px]">
+              Refresh
+            </button>
+            <ThemeToggle />
+            {onOpenSettings && <SettingsButton onClick={onOpenSettings} />}
+            {onLogout && (
+              <button type="button" onClick={onLogout} className="btn-ghost text-xs px-2.5 py-1.5 min-h-[36px] hidden sm:inline">
+                Log out
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-4">
+        {loading && !dash && <p className="text-sm text-muted text-center py-16">Loading agents…</p>}
+        {error && <p className="text-sm text-red-600">{error}</p>}
+
+        {dash && (
+          <>
+            <div className="grid gap-2 grid-cols-2 lg:grid-cols-4">
+              <Stat
+                label="MCP tool calls"
+                value={formatCount(totals.tool_calls)}
+                sub={
+                  totals.error_rate_pct == null
+                    ? `${formatCount(totals.initializes)} connects`
+                    : `${totals.error_rate_pct}% error rate`
+                }
+                tone={totals.error_rate_pct > 10 ? 'text-red-600 dark:text-red-400' : ''}
+              />
+              <Stat
+                label="Missing tools"
+                value={formatCount(totals.missing_capability)}
+                sub="Agents asked for tools Bigas does not expose"
+              />
+              <Stat
+                label="Avg latency"
+                value={latencyLabel(totals.avg_latency_ms)}
+                sub={totals.p95_latency_ms != null ? `p95 ${latencyLabel(totals.p95_latency_ms)}` : 'Tool calls only'}
+              />
+              <Stat
+                label="Outside agents"
+                value={gateway?.enabled ? formatCount(outsideAgents.length) : 'Off'}
+                sub={
+                  !gateway?.enabled
+                    ? 'Agent gateway is off'
+                    : gateway.paused
+                      ? 'Gateway paused'
+                      : gateway.pending_approvals
+                        ? `${gateway.pending_approvals} awaiting approval`
+                        : 'Look · Propose · Operate'
+                }
+                tone={gateway?.paused ? 'text-amber-700 dark:text-amber-300' : ''}
+              />
+            </div>
+
+            {mcp?.hint && <p className="text-[11px] text-muted">{mcp.hint}</p>}
+            {mcp?.error && <p className="text-sm text-red-600">{mcp.error}</p>}
+            {mcp?.truncated && (
+              <p className="text-[11px] text-muted">
+                Showing the newest {formatCount(5000)} stored events in this window.
+              </p>
+            )}
+            {!mcp?.enabled && (
+              <p className="text-sm text-muted">MCP analytics is off. Set BIGAS_MCP_ANALYTICS_ENABLED=on.</p>
+            )}
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Card title="MCP calls by status" hint="Success, errors, and missing capabilities">
+                <DonutChart
+                  rows={mcp?.by_status}
+                  total={totals.events}
+                  formatValue={formatCount}
+                  centerLabel="events"
+                  ariaLabel="MCP calls by status"
+                  empty="No MCP events in this window."
+                />
+              </Card>
+              <Card title="By client harness" hint="From MCP initialize clientInfo or User-Agent">
+                <DonutChart
+                  rows={mcp?.by_harness}
+                  total={totals.events}
+                  formatValue={formatCount}
+                  centerLabel="events"
+                  ariaLabel="MCP calls by harness"
+                  empty="No harness breakdown yet."
+                />
+              </Card>
+            </div>
+
+            <Card title="MCP traffic over time" hint="Daily event counts. Switch the stack below.">
+              <div className="flex flex-wrap gap-1.5 mb-3" role="tablist" aria-label="Time series dimension">
+                {[
+                  ['by_status', 'Status'],
+                  ['by_harness', 'Harness'],
+                ].map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={seriesDim === id}
+                    onClick={() => setSeriesDim(id)}
+                    className={`text-xs px-2.5 py-1.5 rounded-lg min-h-[36px] border ${
+                      seriesDim === id
+                        ? 'border-accent bg-accent-muted text-accent'
+                        : 'border-border text-muted hover:bg-surface'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <StackedAreaChart
+                days={mcp?.series?.days}
+                field={seriesDim}
+                formatValue={formatCount}
+                ariaLabel="MCP calls over time"
+                empty="No daily MCP traffic yet."
+              />
+            </Card>
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Card title="Top tools" hint="Most called MCP tools">
+                <BarChart
+                  rows={mcp?.by_tool}
+                  formatValue={formatCount}
+                  showCalls={false}
+                  empty="No tool calls yet."
+                />
+              </Card>
+              <Card title="Missing capabilities" hint="Tools or methods agents tried that Bigas does not expose">
+                <BarChart
+                  rows={mcp?.missing_tools}
+                  formatValue={formatCount}
+                  showCalls={false}
+                  empty="No missing-capability attempts."
+                />
+              </Card>
+            </div>
+
+            {(mcp?.recent_errors || []).length > 0 && (
+              <Card title="Recent errors & missing tools" hint="Newest first">
+                <ul className="space-y-2">
+                  {mcp.recent_errors.map((row, i) => (
+                    <li
+                      key={`${row.timestamp || 'no-time'}-${row.tool_name || 'unknown'}-${row.status || ''}-${row.agent_id || ''}-${i}`}
+                      className="flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-3 text-sm min-w-0 border-t border-border first:border-0 pt-2 first:pt-0"
+                    >
+                      <span className="text-[11px] text-muted tabular-nums flex-none">
+                        {row.timestamp ? shortDate(String(row.timestamp).slice(0, 10)) : '—'}
+                      </span>
+                      <span className="font-medium truncate min-w-0">{row.tool_name || '—'}</span>
+                      <span className="text-xs text-muted truncate min-w-0 sm:ml-auto">
+                        {row.status}
+                        {row.error_message ? ` · ${row.error_message}` : ''}
+                        {row.harness ? ` · ${row.harness}` : ''}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
+
+            <Card
+              title="Internal agents, 7 days"
+              hint="Research / Design / Implement cycle and list-price cost from AI spend"
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-[10px] uppercase tracking-wider text-muted">
+                      <th className="py-1 pr-2 font-semibold">Agent</th>
+                      <th className="py-1 pr-2 font-semibold">Avg time</th>
+                      <th className="py-1 pr-2 font-semibold">Cost</th>
+                      <th className="py-1 font-semibold">$/call</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {agentRows.map((row) => (
+                      <tr key={row.id} className="border-t border-border">
+                        <td className="py-1.5 pr-2 font-medium">{row.label}</td>
+                        <td className="py-1.5 pr-2 text-muted">{agentTimeLabel(row) || '—'}</td>
+                        <td className="py-1.5 pr-2 tabular-nums">
+                          {row.cost_usd == null ? '—' : formatUsd(row.cost_usd)}
+                        </td>
+                        <td className="py-1.5 tabular-nums text-muted">
+                          {row.cost_per_call == null ? '—' : formatUsd(row.cost_per_call)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+
+            <Card
+              title="Outside agents"
+              hint="Connect and edit policies on the main Cockpit page under Outside agents"
+            >
+              {!gateway?.enabled ? (
+                <p className="text-sm text-muted">The agent gateway is off.</p>
+              ) : outsideAgents.length === 0 ? (
+                <p className="text-sm text-muted">No outside agents connected yet.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {outsideAgents.map((agent) => (
+                    <li
+                      key={agent.id}
+                      className="flex flex-wrap items-center gap-2 border-t border-border first:border-0 pt-2 first:pt-0 min-w-0"
+                    >
+                      <button
+                        type="button"
+                        className="font-medium text-sm truncate text-left hover:text-accent"
+                        onClick={() => setRunsAgent((current) => (current === agent.id ? '' : agent.id))}
+                      >
+                        {agent.name || agent.id}
+                      </button>
+                      <span
+                        className={`text-[11px] font-semibold rounded px-1.5 py-px ${
+                          LEVEL_STYLE[agent.level] || 'bg-surface-muted text-muted'
+                        }`}
+                      >
+                        {agent.level_label || agent.level}
+                      </span>
+                      <span className="text-[11px] text-muted ml-auto">
+                        last active {ago(agent.last_used_at)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {gateway?.enabled && (
+                <div className="mt-4">
+                  <h3 className="text-[11px] uppercase tracking-wider text-muted font-semibold mb-2">
+                    Agent runs
+                  </h3>
+                  <AgentRunsPanel
+                    embedded
+                    agents={outsideAgents}
+                    initialAgent={runsAgent}
+                    onAgentChange={setRunsAgent}
+                  />
+                </div>
+              )}
+            </Card>
+          </>
+        )}
+      </main>
+    </div>
+  )
+}

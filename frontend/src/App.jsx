@@ -7,6 +7,7 @@ import ObjectivesLayout from './components/ObjectivesLayout'
 import LearningsLayout from './components/LearningsLayout'
 import SocialPostsLayout from './components/SocialPostsLayout'
 import CockpitLayout from './components/CockpitLayout'
+import AgentsDashboard from './components/cockpit/AgentsDashboard'
 import SpendDashboard from './components/cockpit/SpendDashboard'
 import AgentSettings from './components/AgentSettings'
 import MobileNav from './components/MobileNav'
@@ -252,6 +253,12 @@ export default function App() {
       {view === 'cockpit' || (view === 'objectives' && !featureEnabled('objectives')) ? (
         locationPath === '/cockpit/spend' || locationPath.startsWith('/cockpit/spend/') ? (
           <SpendDashboard
+            onBack={() => navigateTo('/cockpit')}
+            onOpenSettings={openSettings}
+            onLogout={handleLogout}
+          />
+        ) : locationPath === '/cockpit/agents' || locationPath.startsWith('/cockpit/agents/') ? (
+          <AgentsDashboard
             onBack={() => navigateTo('/cockpit')}
             onOpenSettings={openSettings}
             onLogout={handleLogout}

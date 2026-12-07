@@ -46,6 +46,12 @@ def log_arguments_enabled() -> bool:
     return raw not in {"0", "false", "no", "off", "none"}
 
 
+def persist_enabled() -> bool:
+    """False when events are stdout-only (no Firestore / memory store writes for the dashboard)."""
+    raw = (os.environ.get("BIGAS_MCP_ANALYTICS_PERSIST") or "").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
 def reset_mcp_analytics_for_tests() -> None:
     global _store
     with _harness_lock:
@@ -59,6 +65,21 @@ def reset_mcp_analytics_for_tests() -> None:
 def get_mcp_analytics_events_for_tests() -> List[dict]:
     with _test_events_lock:
         return copy.deepcopy(_test_events)
+
+
+def list_events_since(
+    since: datetime,
+    *,
+    limit: int = 5000,
+) -> tuple[List[dict], bool]:
+    """Return (events, truncated) for the cockpit Agents dashboard.
+
+    Events are newest-first from the store, then filtered to ``timestamp >= since``.
+    ``truncated`` is true when the store hit ``limit`` before filtering.
+    """
+    store = _get_store()
+    rows, truncated = store.list_events(since=since, limit=limit)
+    return rows, truncated
 
 
 def connection_key(
@@ -161,6 +182,19 @@ def get_client_harness(connection: str, user_agent: str) -> Dict[str, Any]:
     }
 
 
+def format_utc_iso(dt: datetime) -> str:
+    """UTC timestamp with fixed-width microseconds and a Z suffix.
+
+    Firestore compares ``timestamp`` as a string. ``+00:00`` versus ``Z``, or a
+    value with no fractional seconds, does not sort with the other form.
+    """
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        dt = dt.astimezone(timezone.utc)
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 def session_id_from_request(request: Any) -> str:
     for header in ("Mcp-Session-Id", "X-Mcp-Session-Id", "MCP-Session-Id"):
         value = request.headers.get(header) if request else None
@@ -198,7 +232,7 @@ def record_event(
 
         event: Dict[str, Any] = {
             "event_type": event_type,
-            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "timestamp": format_utc_iso(datetime.now(timezone.utc)),
             "agent_id": agent_alias(agent),
             "connection_id": conn,
             "client_harness": harness,
@@ -272,9 +306,74 @@ def _append_test_event(event: dict) -> None:
             del _test_events[: len(_test_events) - _RING_MAX]
 
 
+def _event_ts(event: dict) -> Optional[datetime]:
+    value = event.get("timestamp") if isinstance(event, dict) else None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def canonical_utc_iso(value: Any) -> Optional[str]:
+    """Normalize a stored timestamp to :func:`format_utc_iso`, or None if unparseable."""
+    if isinstance(value, datetime):
+        return format_utc_iso(value)
+    parsed = _event_ts({"timestamp": value})
+    if parsed is None:
+        return None
+    return format_utc_iso(parsed)
+
+
 class MemoryMcpAnalyticsStore:
+    """Ring buffer used in tests and when Firestore is unavailable."""
+
+    def __init__(self, capacity: int = _RING_MAX):
+        self._events: List[dict] = []
+        self._lock = threading.Lock()
+        self._capacity = max(1, int(capacity))
+
     def add_event(self, event: dict) -> None:
-        pass
+        with self._lock:
+            self._events.append(copy.deepcopy(event))
+            if len(self._events) > self._capacity:
+                del self._events[: len(self._events) - self._capacity]
+
+    def list_events(self, *, since: datetime, limit: int = 5000) -> tuple[List[dict], bool]:
+        limit = max(1, min(int(limit or 5000), 20000))
+        with self._lock:
+            rows = list(self._events)
+        filtered = []
+        for event in reversed(rows):
+            ts = _event_ts(event)
+            if ts is None or ts < since:
+                continue
+            filtered.append(copy.deepcopy(event))
+            if len(filtered) >= limit:
+                return filtered, len(rows) >= self._capacity or len(filtered) >= limit
+        truncated = len(rows) >= self._capacity
+        return filtered, truncated
+
+
+class NullMcpAnalyticsStore:
+    """Stdout-only mode: do not keep events for the dashboard."""
+
+    def add_event(self, event: dict) -> None:
+        return
+
+    def list_events(self, *, since: datetime, limit: int = 5000) -> tuple[List[dict], bool]:
+        return [], False
 
 
 class FirestoreMcpAnalyticsStore:
@@ -287,8 +386,31 @@ class FirestoreMcpAnalyticsStore:
 
     def add_event(self, event: dict) -> None:
         row = dict(event)
+        stamped = canonical_utc_iso(row.get("timestamp"))
+        if stamped is not None:
+            row["timestamp"] = stamped
         row.setdefault("expire_at", _ts(time.time() + 30 * 24 * 3600))
         self._events.add(row)
+
+    def list_events(self, *, since: datetime, limit: int = 5000) -> tuple[List[dict], bool]:
+        from google.cloud import firestore
+
+        limit = max(1, min(int(limit or 5000), 20000))
+        # Same fixed-width Z form as writes. Range and order both use timestamp,
+        # so the automatic single-field index applies (this is not a collection group).
+        since_iso = format_utc_iso(since)
+        query = (
+            self._events.where("timestamp", ">=", since_iso)
+            .order_by("timestamp", direction=firestore.Query.DESCENDING)
+            .limit(limit)
+        )
+        rows: List[dict] = []
+        for snap in query.stream():
+            data = snap.to_dict() or {}
+            if isinstance(data, dict):
+                rows.append(data)
+        truncated = len(rows) >= limit
+        return rows, truncated
 
 
 def _ts(seconds: float):
@@ -300,13 +422,8 @@ def _get_store():
     with _store_lock:
         if _store is not None:
             return _store
-        if (os.environ.get("BIGAS_MCP_ANALYTICS_PERSIST") or "").strip().lower() in {
-            "0",
-            "false",
-            "no",
-            "off",
-        }:
-            _store = MemoryMcpAnalyticsStore()
+        if not persist_enabled():
+            _store = NullMcpAnalyticsStore()
             return _store
         storage_mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip().lower()
         project_id = (
@@ -323,7 +440,7 @@ def _get_store():
                 _store = FirestoreMcpAnalyticsStore(project_id)
             except Exception:
                 logger.exception(
-                    "MCP analytics Firestore store failed (project_id=%r); logging only",
+                    "MCP analytics Firestore store failed (project_id=%r); in-memory ring",
                     project_id or None,
                 )
                 _store = MemoryMcpAnalyticsStore()
