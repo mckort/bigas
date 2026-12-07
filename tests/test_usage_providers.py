@@ -1259,6 +1259,68 @@ class GcpBillingTests(unittest.TestCase):
             ],
         )
 
+    @patch.dict(
+        "os.environ",
+        {
+            "GOOGLE_CLOUD_PROJECT": "demo-proj",
+            "BIGAS_USAGE_PROVIDERS": "gcp_billing",
+            "BIGAS_GCP_BILLING_DATASET": "gcp_billing",
+            "BIGAS_GCP_BILLING_PROJECTS": "demo-proj",
+            "BIGAS_BILLING_ACCOUNT": "",
+        },
+        clear=False,
+    )
+    def test_resolve_tables_prefers_one_export_per_billing_account(self):
+        """Standard and resource exports of one account must not both be summed."""
+        from bigas.providers.usage.gcp_billing import GcpBillingUsageProvider
+
+        provider = GcpBillingUsageProvider()
+        names = [
+            "gcp_billing_export_resource_v1_011097_9C6611_22F8ED",
+            "gcp_billing_export_v1_011097_9C6611_22F8ED",
+            "gcp_billing_export_resource_v1_015106_B9A502_8317B4",
+            "cloud_pricing_export",
+        ]
+        with patch.object(provider, "_list_table_ids", return_value=names), patch.object(
+            provider, "_list_dataset_ids", return_value=["gcp_billing"]
+        ):
+            tables = provider._resolve_tables()
+        self.assertEqual(
+            tables,
+            [
+                "demo-proj.gcp_billing.gcp_billing_export_v1_011097_9C6611_22F8ED",
+                "demo-proj.gcp_billing.gcp_billing_export_resource_v1_015106_B9A502_8317B4",
+            ],
+        )
+
+    @patch.dict(
+        "os.environ",
+        {
+            "GOOGLE_CLOUD_PROJECT": "demo-proj",
+            "BIGAS_USAGE_PROVIDERS": "gcp_billing",
+            "BIGAS_GCP_BILLING_DATASET": "gcp_billing",
+            "BIGAS_GCP_BILLING_PROJECTS": "demo-proj",
+            "BIGAS_BILLING_ACCOUNT": "011097-9C6611-22F8ED",
+        },
+        clear=False,
+    )
+    def test_resolve_tables_suffix_skips_resource_duplicate(self):
+        from bigas.providers.usage.gcp_billing import GcpBillingUsageProvider
+
+        provider = GcpBillingUsageProvider()
+        names = [
+            "gcp_billing_export_resource_v1_011097_9C6611_22F8ED",
+            "gcp_billing_export_v1_011097_9C6611_22F8ED",
+            "gcp_billing_export_v1_015106_B9A502_8317B4",
+        ]
+        with patch.object(provider, "_list_table_ids", return_value=names):
+            tables = provider._find_export_tables(
+                "gcp_billing", suffixes=["011097_9C6611_22F8ED"]
+            )
+        self.assertEqual(
+            tables,
+            ["demo-proj.gcp_billing.gcp_billing_export_v1_011097_9C6611_22F8ED"],
+        )
 
 class TavilyUsageTests(unittest.TestCase):
     def test_merge_skips_gemini_and_keeps_tavily_features(self):

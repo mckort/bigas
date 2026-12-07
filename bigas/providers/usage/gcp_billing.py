@@ -91,12 +91,37 @@ def _billing_export_projects(home_project: str) -> List[str]:
     return out
 
 
+def _export_account_suffix(table_name: str) -> Optional[str]:
+    """Billing-account suffix on a standard or resource export table name."""
+    for prefix in _EXPORT_TABLE_PREFIXES:
+        if table_name.startswith(prefix):
+            suffix = table_name[len(prefix):]
+            return suffix or None
+    return None
+
+
+def _preferred_export_name(names: Sequence[str], suffix: str) -> Optional[str]:
+    """One table for this account: standard export, else resource-level.
+
+    Both exports contain the same usage costs. Querying both and summing
+    ``net_cost`` double-counts the account.
+    """
+    present = set(names)
+    for prefix in _EXPORT_TABLE_PREFIXES:
+        name = f"{prefix}{suffix}"
+        if name in present:
+            return name
+    return None
+
+
 def _billing_account_table_suffixes() -> List[str]:
     """Optional ``BIGAS_BILLING_ACCOUNT`` / CSV of account ids → table suffixes.
 
-    Unset means every ``gcp_billing_export_v1_*`` table in each scanned dataset.
-    Shared VM and AuraLearn bill on ``015106-B9A502-8317B4``; that export is in
-    ``multiple-websites-491407.gcp_billing`` (see ``BIGAS_GCP_BILLING_PROJECTS``).
+    Unset means one export table per billing account in each scanned dataset
+    (standard ``gcp_billing_export_v1_*`` preferred over the resource-level
+    table). Shared VM and AuraLearn bill on ``015106-B9A502-8317B4``; that
+    export is in ``multiple-websites-491407.gcp_billing`` (see
+    ``BIGAS_GCP_BILLING_PROJECTS``).
     """
     raw = (os.environ.get("BIGAS_BILLING_ACCOUNT") or "").strip()
     if not raw:
@@ -297,12 +322,14 @@ class GcpBillingUsageProvider(UsageProvider):
         return self._resolve_tables()[0]
 
     def _resolve_tables(self) -> List[str]:
-        """All Cloud Billing export tables to query (UNION ALL).
+        """Cloud Billing export tables to query (UNION ALL across accounts).
 
-        ``BIGAS_GCP_BILLING_TABLE`` forces a single table. Otherwise every
-        ``gcp_billing_export_*`` table in the preferred dataset is collected from
-        each project in ``BIGAS_GCP_BILLING_PROJECTS`` (default: home + Shared VM
-        project). Optional ``BIGAS_BILLING_ACCOUNT`` CSV limits account suffixes.
+        ``BIGAS_GCP_BILLING_TABLE`` forces a single table. Otherwise one table
+        per billing account is collected from each project in
+        ``BIGAS_GCP_BILLING_PROJECTS`` (default: home + Shared VM project).
+        The standard export wins over ``gcp_billing_export_resource_v1_*`` for
+        the same account so invoice totals are not doubled. Optional
+        ``BIGAS_BILLING_ACCOUNT`` CSV limits account suffixes.
         """
         explicit = (os.environ.get("BIGAS_GCP_BILLING_TABLE") or "").strip()
         if explicit:
@@ -373,20 +400,24 @@ class GcpBillingUsageProvider(UsageProvider):
                 e,
             )
             return []
-        matched: List[str] = []
+        # One table per billing account. ``_EXPORT_TABLE_PREFIXES`` is priority
+        # order (standard, then resource). Unioning both for one account
+        # double-counts usage because ``fetch_usage`` sums ``net_cost``.
+        account_suffixes: List[str] = []
         if suffixes:
-            for suffix in suffixes:
-                preferred = tuple(
-                    f"{prefix}{suffix}" for prefix in _EXPORT_TABLE_PREFIXES
-                )
-                for name in preferred:
-                    if name in names:
-                        matched.append(f"{project_id}.{dataset}.{name}")
-                        break
-            return matched
-        for name in names:
-            if any(name.startswith(prefix) for prefix in _EXPORT_TABLE_PREFIXES):
-                matched.append(f"{project_id}.{dataset}.{name}")
+            account_suffixes = [suffix for suffix in suffixes if suffix]
+        else:
+            seen_accounts = set()
+            for name in names:
+                suffix = _export_account_suffix(name)
+                if suffix and suffix not in seen_accounts:
+                    seen_accounts.add(suffix)
+                    account_suffixes.append(suffix)
+        matched: List[str] = []
+        for suffix in account_suffixes:
+            chosen = _preferred_export_name(names, suffix)
+            if chosen:
+                matched.append(f"{project_id}.{dataset}.{chosen}")
         return matched
 
     def _list_dataset_ids(self, *, project: Optional[str] = None) -> List[str]:
