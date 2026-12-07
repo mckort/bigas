@@ -14,11 +14,14 @@ os.environ.setdefault("CHAT_STORAGE_MODE", "memory")
 from bigas.gateway import audit_api, service as gw
 from bigas.gateway.store import (
     _AUDIT_QUERY_BATCH,
+    _AUDIT_SCAN_BATCHES,
+    _AuditRead,
     _audit_read_bounds,
     _parse_audit_cursor,
     format_audit_cursor,
     get_gateway_store,
     reset_gateway_store_for_tests,
+    valid_audit_cursor,
 )
 from bigas.oauth.store import reset_oauth_store_for_tests
 
@@ -115,6 +118,17 @@ def test_audit_api_rejects_unknown_filter(full_app):
     assert resp.status_code == 400
 
 
+def test_audit_api_rejects_malformed_cursor(full_app):
+    auth = {"Authorization": "Bearer dev-token"}
+    client = full_app.test_client()
+    for cursor in ("malformed", "nan:row", "inf:row"):
+        resp = client.get("/api/gateway/audit", query_string={"cursor": cursor}, headers=auth)
+        assert resp.status_code == 400
+        assert "cursor" in (resp.get_json() or {}).get("error", "")
+    ok = client.get("/api/gateway/audit", query_string={"cursor": "1.5:row"}, headers=auth)
+    assert ok.status_code == 200
+
+
 def _rounding_boundary() -> float:
     """A recent timestamp that ``:.6f`` rounds upward."""
     ts = float(int(time.time())) + 0.1234567
@@ -152,6 +166,18 @@ def test_cursor_upper_bound_includes_same_timestamp():
     assert tighter == 10
     _, open_ended, _, _ = _audit_read_bounds(since=None, until=None, cursor=None)
     assert open_ended is None
+
+
+def test_malformed_cursor_does_not_close_the_window():
+    assert _parse_audit_cursor("malformed") == (0.0, "")
+    assert valid_audit_cursor("malformed") is False
+    assert valid_audit_cursor("") is True
+    assert valid_audit_cursor("1.5:row") is True
+    _, upper, after_ts, after_id = _audit_read_bounds(since=None, until=None, cursor="malformed")
+    assert upper is None
+    assert (after_ts, after_id) == (0.0, "")
+    _, bounded, _, _ = _audit_read_bounds(since=None, until=50, cursor="not-a-cursor")
+    assert bounded == 50
 
 
 def test_page_boundary_does_not_repeat_rounded_timestamp():
@@ -305,6 +331,7 @@ class _Query:
         return copied
 
     def stream(self):
+        self._log.append(("stream", self._limit))
         rows = sorted(self._rows, key=lambda row: (float(row["ts"]), str(row["id"])), reverse=True)
         if self._lower is not None:
             rows = [row for row in rows if row["ts"] >= self._lower]
@@ -407,6 +434,7 @@ def test_firestore_filter_scans_past_non_matching_batch(agent_id):
     store = _firestore_store(rows)
     found = store.list_audits(agent_id=agent_id, decision="denied", limit=10)
     assert [row["id"] for row in found] == ["denied-old"]
+    assert getattr(found, "resume_cursor", None) is None
     assert [row["id"] for row in store.list_audits(agent_id=agent_id, service="gmail", limit=10)] == [
         "denied-old"
     ]
@@ -435,3 +463,74 @@ def test_firestore_cursor_does_not_repeat_boundary_row():
     assert store.list_audits(limit=1, cursor=cursor)[0]["id"] == "edge"
     edge_cursor = format_audit_cursor({"ts": boundary, "id": "edge"})
     assert [row["id"] for row in store.list_audits(limit=2, cursor=edge_cursor)] == ["older"]
+
+
+def _stream_count(store) -> int:
+    return sum(1 for entry in store._log if entry[0] == "stream")
+
+
+def test_audit_scan_budget_defaults_to_five_batches():
+    assert _AUDIT_SCAN_BATCHES == 5
+    assert _AUDIT_SCAN_BATCHES * _AUDIT_QUERY_BATCH == 1500
+
+
+def test_firestore_malformed_cursor_returns_newest_rows():
+    base = time.time()
+    rows = [_audit_row("older", base - 10), _audit_row("newer", base)]
+    store = _firestore_store(rows)
+    found = store.list_audits(limit=10, cursor="malformed")
+    assert [row["id"] for row in found] == ["newer", "older"]
+
+
+def test_firestore_scan_budget_returns_tail_cursor(monkeypatch):
+    monkeypatch.setattr("bigas.gateway.store._AUDIT_SCAN_BATCHES", 1)
+    base = time.time()
+    rows = [_audit_row(f"a{i:04d}", base - i) for i in range(_AUDIT_QUERY_BATCH)]
+    rows.append(_audit_row("denied-old", base - (_AUDIT_QUERY_BATCH + 5), decision="denied"))
+    store = _firestore_store(rows)
+    monkeypatch.setattr(audit_api, "get_gateway_store", lambda: store)
+
+    items, cursor = audit_api.list_audit_page(decision="denied", limit=10)
+    assert items == []
+    assert cursor == format_audit_cursor(rows[_AUDIT_QUERY_BATCH - 1])
+    assert _stream_count(store) == 1
+
+    rest, done = audit_api.list_audit_page(decision="denied", limit=10, cursor=cursor)
+    assert [row["id"] for row in rest] == ["denied-old"]
+    assert done is None
+    assert _stream_count(store) == 2
+
+
+def test_firestore_scan_budget_keeps_partial_matches(monkeypatch):
+    monkeypatch.setattr("bigas.gateway.store._AUDIT_SCAN_BATCHES", 1)
+    base = time.time()
+    rows = [_audit_row(f"d{i}", base - i, decision="denied") for i in range(3)]
+    rows.extend(_audit_row(f"a{i:04d}", base - 3 - i) for i in range(_AUDIT_QUERY_BATCH))
+    rows.append(_audit_row("later", base - 3 - _AUDIT_QUERY_BATCH - 1, decision="denied"))
+    store = _firestore_store(rows)
+
+    first = store.list_audits(decision="denied", limit=10)
+    assert [row["id"] for row in first] == ["d0", "d1", "d2"]
+    assert first.resume_cursor == format_audit_cursor(rows[_AUDIT_QUERY_BATCH - 1])
+    assert _stream_count(store) == 1
+
+    second = store.list_audits(decision="denied", limit=10, cursor=first.resume_cursor)
+    assert [row["id"] for row in second] == ["later"]
+    assert getattr(second, "resume_cursor", None) is None
+
+
+def test_full_page_cursor_ignores_resume_tail():
+    page = _AuditRead(
+        [
+            {"id": "a", "ts": 3.0},
+            {"id": "b", "ts": 2.0},
+            {"id": "c", "ts": 1.0},
+        ],
+        resume_cursor="should-not-win",
+    )
+    store = mock.Mock()
+    store.list_audits.return_value = page
+    with mock.patch.object(audit_api, "get_gateway_store", lambda: store):
+        items, cursor = audit_api.list_audit_page(limit=2)
+    assert [row["id"] for row in items] == ["a", "b"]
+    assert cursor == format_audit_cursor({"id": "b", "ts": 2.0})

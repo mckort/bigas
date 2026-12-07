@@ -5,12 +5,17 @@ set, only those accounts may manage agents and approve.
 """
 from __future__ import annotations
 
+import logging
+
 from flask import Blueprint, current_app, g, jsonify, request
 
 from bigas.chat.auth import chat_admin_emails, is_chat_admin, require_chat_auth
 from bigas.gateway import audit_api, budget, policy, services as gw_services
 from bigas.gateway import service as gw
+from bigas.gateway.store import valid_audit_cursor
 from bigas.mcp_urls import mcp_public_base_url
+
+logger = logging.getLogger(__name__)
 
 gateway_bp = Blueprint("gateway_bp", __name__, url_prefix="/api/gateway")
 
@@ -356,6 +361,8 @@ def list_gateway_audit():
     except (TypeError, ValueError):
         limit = 50
     cursor = (request.args.get("cursor") or "").strip() or None
+    if cursor and not valid_audit_cursor(cursor):
+        return jsonify({"error": "cursor must be a timestamp and id."}), 400
     since_raw = (request.args.get("since") or "").strip()
     until_raw = (request.args.get("until") or "").strip()
     since = until = None

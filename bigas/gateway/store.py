@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 import os
 import secrets
 import threading
@@ -23,6 +24,11 @@ RECEIPT_RETENTION_SECONDS = 365 * 24 * 3600
 # Ordered audit reads walk the log in batches. A filter or cursor must be able
 # to move past the newest rows instead of stopping on one fixed window.
 _AUDIT_QUERY_BATCH = 300
+# Cap how many batches one request may read. Filters such as decision and
+# project_key are applied in process, so a rare match could otherwise scan the
+# whole 30-day window. Five batches is about 1,500 rows. When the page is still
+# short, the response cursor points at the last row scanned.
+_AUDIT_SCAN_BATCHES = 5
 
 
 def _now() -> float:
@@ -70,16 +76,40 @@ def as_epoch(value: Any, default: float = 0.0) -> float:
         return default
 
 
-def _parse_audit_cursor(cursor: Optional[str]) -> tuple[float, str]:
-    if not cursor:
-        return 0.0, ""
-    parts = str(cursor).split(":", 1)
+def _cursor_parts(cursor: Optional[str]) -> Optional[tuple[float, str]]:
+    """Return ``(ts, id)`` for a finite ``ts:id`` cursor, else None.
+
+    A missing cursor and a non-empty cursor whose prefix is not a finite
+    timestamp are both None. Callers must not treat that as timestamp 0: an
+    upper bound of 0 would make the query window empty.
+    """
+    if cursor is None:
+        return None
+    text = str(cursor).strip()
+    if not text:
+        return None
+    ts_text, _, after_id = text.partition(":")
     try:
-        after_ts = float(parts[0])
+        after_ts = float(ts_text)
     except (TypeError, ValueError):
-        after_ts = 0.0
-    after_id = parts[1] if len(parts) > 1 else ""
+        return None
+    if not math.isfinite(after_ts):
+        return None
     return after_ts, after_id
+
+
+def _parse_audit_cursor(cursor: Optional[str]) -> tuple[float, str]:
+    parsed = _cursor_parts(cursor)
+    if parsed is None:
+        return 0.0, ""
+    return parsed
+
+
+def valid_audit_cursor(cursor: Optional[str]) -> bool:
+    """True when ``cursor`` is empty or a finite ``ts:id`` value."""
+    if cursor is None or not str(cursor).strip():
+        return True
+    return _cursor_parts(cursor) is not None
 
 
 def _audit_sort_key(row: dict) -> tuple[float, str]:
@@ -119,11 +149,25 @@ def _page_audit_rows(
     cursor: Optional[str],
     limit: int,
 ) -> List[dict]:
-    after_ts, after_id = _parse_audit_cursor(cursor)
+    parsed = _cursor_parts(cursor)
     rows = sorted(rows, key=_audit_sort_key, reverse=True)
-    if cursor:
+    if parsed is not None:
+        after_ts, after_id = parsed
         rows = [r for r in rows if _audit_before_cursor(r, after_ts, after_id)]
     return rows[:limit]
+
+
+class _AuditRead(list):
+    """Matching audit rows from one Firestore read.
+
+    ``resume_cursor`` is set when the scan budget stopped the read before the
+    page filled and later documents may still match. It points at the last
+    document scanned, which is not always itself a match.
+    """
+
+    def __init__(self, rows, resume_cursor: Optional[str] = None):
+        super().__init__(rows)
+        self.resume_cursor = resume_cursor
 
 
 def format_audit_cursor(row: dict) -> str:
@@ -150,9 +194,10 @@ def _audit_read_bounds(
     lower = _now() - AUDIT_RETENTION_SECONDS
     if since is not None:
         lower = max(lower, float(since))
-    after_ts, after_id = _parse_audit_cursor(cursor)
+    parsed = _cursor_parts(cursor)
+    after_ts, after_id = parsed if parsed is not None else (0.0, "")
     upper = None if until is None else float(until)
-    if cursor:
+    if parsed is not None:
         upper = after_ts if upper is None else min(upper, after_ts)
     return lower, upper, after_ts, after_id
 
@@ -611,22 +656,29 @@ class FirestoreGatewayStore:
     ) -> List[dict]:
         cap = max(1, min(int(limit), 100))
         target = cap + 1
-        lower, upper, after_ts, after_id = _audit_read_bounds(since=since, until=until, cursor=cursor)
+        parsed_cursor = _cursor_parts(cursor)
+        lower, upper, after_ts, after_id = _audit_read_bounds(
+            since=since, until=until, cursor=cursor if parsed_cursor is not None else None
+        )
         query = self._audit_search_query(
             agent_id,
             lower=lower,
             upper=upper,
-            cursor=cursor,
+            cursor=cursor if parsed_cursor is not None else None,
             after_ts=after_ts,
             after_id=after_id,
         )
         matched: List[dict] = []
         previous_tail = None
-        # One collection-group query when every agent is included. Keep
-        # scanning ordered batches until the page is full or the log ends, so
-        # a filter cannot stop on a block of newer non-matching rows.
+        scanned_batches = 0
+        resume_cursor = None
+        # One collection-group query when every agent is included. Scan ordered
+        # batches until the page is full, the log ends, or the per-request
+        # budget is spent. A rare filter then continues from the last scanned
+        # row instead of reading the rest of the retention window here.
         while len(matched) < target:
             snaps = list(query.limit(_AUDIT_QUERY_BATCH).stream())
+            scanned_batches += 1
             if not snaps:
                 break
             for snap in snaps:
@@ -634,7 +686,7 @@ class FirestoreGatewayStore:
                 row.pop("expire_at", None)
                 if not _audit_row_in_window(row, lower, upper):
                     continue
-                if cursor and not _audit_before_cursor(row, after_ts, after_id):
+                if parsed_cursor is not None and not _audit_before_cursor(row, after_ts, after_id):
                     continue
                 if not _audit_row_matches(
                     row,
@@ -656,7 +708,17 @@ class FirestoreGatewayStore:
                 break
             previous_tail = tail_key
             query = query.start_after(tail)
-        return _page_audit_rows(matched, cursor=cursor, limit=target)
+            if scanned_batches >= _AUDIT_SCAN_BATCHES:
+                resume_cursor = format_audit_cursor(tail_row)
+                break
+        rows = _page_audit_rows(
+            matched,
+            cursor=cursor if parsed_cursor is not None else None,
+            limit=target,
+        )
+        if resume_cursor and len(rows) <= cap:
+            return _AuditRead(rows, resume_cursor=resume_cursor)
+        return rows
 
     def get_settings(self) -> dict:
         return fc.cached_firestore_read(

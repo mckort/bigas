@@ -35,10 +35,16 @@ def list_audit_page(
         since=since,
         until=until,
     )
+    resume = getattr(rows, "resume_cursor", None)
     has_more = len(rows) > limit
     items = rows[:limit]
+    # A short page can still continue: the store stopped at its scan budget and
+    # left a cursor on the last document it read, match or not. A full page
+    # keeps the usual cursor on the last returned row so the extra match is
+    # not skipped.
+    if resume and not has_more:
+        return items, resume
     next_cursor = None
     if has_more and items:
-        last = items[-1]
-        next_cursor = format_audit_cursor(last)
+        next_cursor = format_audit_cursor(items[-1])
     return items, next_cursor
