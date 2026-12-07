@@ -33,6 +33,8 @@ Adding Claude (or any LLM) later usually needs **no new history provider** if ca
 
 The cockpit **AI and cloud spend** tile opens `/cockpit/spend`: pie charts by board project and area, bar charts by feature/provider/app/model, and daily stacked time series (list-price distribution) plus list-price vs GCP invoice. `/api/cockpit/money` includes `ai.breakdown.projects`, `areas`, and `series.days` for that page (Discord/weekly text stays unchanged).
 
+The cockpit **Agents** tile opens `/cockpit/agents`: MCP analytics (calls by status/harness/tool, latency, missing capabilities) from `GET /api/cockpit/agents`, plus outside-agent status and internal agent cost/time from money.
+
 ### Board project attribution (`by_project`)
 
 Each event is mapped to a board key (or `SHARED_VM`):

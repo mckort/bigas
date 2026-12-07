@@ -25,6 +25,14 @@ export function formatUsd(amount, digits = 2) {
   })}`
 }
 
+export function formatCount(amount, digits = 0) {
+  if (amount == null || Number.isNaN(Number(amount))) return '—'
+  return Number(amount).toLocaleString('en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })
+}
+
 export function shortDate(iso) {
   if (!iso) return ''
   const d = new Date(`${iso}T12:00:00Z`)
@@ -32,7 +40,7 @@ export function shortDate(iso) {
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 }
 
-function Legend({ items }) {
+function Legend({ items, formatValue = formatUsd }) {
   if (!items?.length) return null
   return (
     <ul className="flex flex-wrap gap-x-3 gap-y-1 mt-2">
@@ -40,14 +48,23 @@ function Legend({ items }) {
         <li key={item.key || item.label} className="flex items-center gap-1.5 text-[11px] text-muted min-w-0">
           <span className="w-2.5 h-2.5 rounded-sm flex-none" style={{ background: item.color }} aria-hidden />
           <span className="truncate">{item.label}</span>
-          {item.amount != null && <span className="tabular-nums flex-none">{formatUsd(item.amount)}</span>}
+          {item.amount != null && (
+            <span className="tabular-nums flex-none">{formatValue(item.amount)}</span>
+          )}
         </li>
       ))}
     </ul>
   )
 }
 
-export function DonutChart({ rows, total, empty = 'No data' }) {
+export function DonutChart({
+  rows,
+  total,
+  empty = 'No data',
+  formatValue = formatUsd,
+  centerLabel = 'total',
+  ariaLabel = 'Share',
+}) {
   const data = (rows || []).filter((r) => r && Math.abs(Number(r.amount) || 0) > 0.004)
   if (!data.length) return <p className="text-sm text-muted py-8 text-center">{empty}</p>
   const rowSum = data.reduce((acc, r) => acc + Number(r.amount || 0), 0)
@@ -79,7 +96,7 @@ export function DonutChart({ rows, total, empty = 'No data' }) {
   return (
     <div className="flex flex-col sm:flex-row sm:items-center gap-4">
       <div className="relative mx-auto sm:mx-0 flex-none" style={{ width: size, height: size }}>
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label="Spend share">
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={ariaLabel}>
           <circle cx={cx} cy={cy} r={radius} fill="none" stroke="rgb(var(--color-surface-muted-rgb))" strokeWidth={stroke} />
           {slices.map((slice) => (
             <circle
@@ -97,11 +114,12 @@ export function DonutChart({ rows, total, empty = 'No data' }) {
           ))}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-          <span className="text-lg font-semibold tabular-nums leading-tight">{formatUsd(sum)}</span>
-          <span className="text-[10px] uppercase tracking-wider text-muted">total</span>
+          <span className="text-lg font-semibold tabular-nums leading-tight">{formatValue(sum)}</span>
+          <span className="text-[10px] uppercase tracking-wider text-muted">{centerLabel}</span>
         </div>
       </div>
       <Legend
+        formatValue={formatValue}
         items={slices.map((s) => ({
           key: s.name || s.label,
           label: `${s.label || s.name} · ${s.pct}%`,
@@ -113,7 +131,13 @@ export function DonutChart({ rows, total, empty = 'No data' }) {
   )
 }
 
-export function BarChart({ rows, empty = 'No data', maxBars = 10 }) {
+export function BarChart({
+  rows,
+  empty = 'No data',
+  maxBars = 10,
+  formatValue = formatUsd,
+  showCalls = true,
+}) {
   const data = (rows || [])
     .filter((r) => r && Math.abs(Number(r.amount) || 0) > 0.004)
     .slice(0, maxBars)
@@ -129,8 +153,10 @@ export function BarChart({ rows, empty = 'No data', maxBars = 10 }) {
             <div className="flex items-baseline justify-between gap-2 text-xs mb-1">
               <span className="truncate font-medium">{row.label || row.name}</span>
               <span className="tabular-nums flex-none text-muted">
-                {formatUsd(amount)}
-                {row.calls != null ? ` · ${row.calls}` : ''}
+                {formatValue(amount)}
+                {showCalls && row.calls != null && formatValue !== formatCount
+                  ? ` · ${row.calls}`
+                  : ''}
               </span>
             </div>
             <div className="h-2 rounded-full bg-surface-muted overflow-hidden">
@@ -151,6 +177,8 @@ const OTHER_SERIES_LABEL = {
   by_area: 'Other areas',
   by_feature: 'Other features',
   by_app: 'Other apps',
+  by_status: 'Other statuses',
+  by_harness: 'Other clients',
 }
 
 function stackedKeys(days, field) {
@@ -203,7 +231,13 @@ function stackDay(day, field, keys) {
   return { date: day.date, total: y, parts }
 }
 
-export function StackedAreaChart({ days, field = 'by_project', empty = 'No daily data yet' }) {
+export function StackedAreaChart({
+  days,
+  field = 'by_project',
+  empty = 'No daily data yet',
+  formatValue = formatUsd,
+  ariaLabel = 'Over time',
+}) {
   const rows = days || []
   const keys = stackedKeys(rows, field)
   if (!rows.length || !keys.length) {
@@ -225,6 +259,7 @@ export function StackedAreaChart({ days, field = 'by_project', empty = 'No daily
   const barWidth = 36
 
   const yAt = (v) => pad.top + innerH - (v / maxY) * innerH
+  const tickDigits = formatValue === formatCount ? 0 : maxY >= 10 ? 0 : 2
 
   const areaPath = (keyIndex) => {
     const key = keys[keyIndex]
@@ -248,7 +283,7 @@ export function StackedAreaChart({ days, field = 'by_project', empty = 'No daily
 
   const ticks = [0, 0.5, 1].map((t) => ({
     y: yAt(maxY * t),
-    label: formatUsd(maxY * t, maxY >= 10 ? 0 : 2),
+    label: formatValue(maxY * t, tickDigits),
   }))
 
   return (
@@ -258,7 +293,7 @@ export function StackedAreaChart({ days, field = 'by_project', empty = 'No daily
           viewBox={`0 0 ${width} ${height}`}
           className="w-full min-w-[280px] h-auto"
           role="img"
-          aria-label="Spend over time"
+          aria-label={ariaLabel}
         >
           {ticks.map((tick) => (
             <g key={tick.label}>
@@ -318,7 +353,7 @@ export function StackedAreaChart({ days, field = 'by_project', empty = 'No daily
               >
                 {shortDate(s.date)}
               </text>
-              <title>{`${shortDate(s.date)}: ${formatUsd(s.total)}`}</title>
+              <title>{`${shortDate(s.date)}: ${formatValue(s.total, tickDigits)}`}</title>
             </g>
           ))}
         </svg>

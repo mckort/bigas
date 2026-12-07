@@ -464,6 +464,13 @@ export async function fetchCockpitMoney({ refresh = false, signal } = {}) {
   return apiFetch(`/api/cockpit/money${refresh ? '?refresh=1' : ''}`, { signal })
 }
 
+export async function fetchCockpitAgents({ days = 7, signal } = {}) {
+  const params = new URLSearchParams()
+  if (days != null) params.set('days', String(days))
+  const qs = params.toString()
+  return apiFetch(`/api/cockpit/agents${qs ? `?${qs}` : ''}`, { signal })
+}
+
 export async function fetchCockpitHeartbeats() {
   return apiFetch('/api/cockpit/heartbeats')
 }
