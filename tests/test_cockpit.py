@@ -1351,6 +1351,67 @@ def test_money_summary_persisted_cache_survives_l1_cold_start(monkeypatch):
     cockpit_money.reset_cache_for_tests()
 
 
+def test_money_summary_rebuilds_cache_missing_spend_dashboard_fields(monkeypatch):
+    """Pre-BIG-271 snapshots lack projects/areas/series — do not serve them as-is."""
+    import time
+
+    from bigas import cockpit_money
+
+    cockpit_money.reset_cache_for_tests()
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    monkeypatch.setenv("BIGAS_USAGE_PROVIDERS", "cursor")
+    monkeypatch.delenv("ACCOUNTED_CFO_COMPANIES", raising=False)
+    calls = {"ai": 0}
+
+    def fake_ai(days=7):
+        calls["ai"] += 1
+        return {
+            "totals": {
+                "est_cost_usd": 12.0,
+                "by_provider": {"cursor": 12.0},
+                "by_feature": {"cto_pr_review": 12.0},
+                "by_project": {"BIG": 12.0},
+            },
+            "events": [
+                {
+                    "provider": "cursor",
+                    "feature": "cto_pr_review",
+                    "started_at": "2026-12-01T10:00:00Z",
+                    "est_cost_usd": 12.0,
+                    "cost_estimate": True,
+                    "meta": {"app": "bigas"},
+                }
+            ],
+        }
+
+    monkeypatch.setattr("bigas.resources.cto.usage.service.fetch_ai_usage", fake_ai)
+    monkeypatch.setattr(
+        "bigas.resources.cto.usage.service.enrich_with_prior_period",
+        lambda report: {**report, "prior_period": {"totals": {"est_cost_usd": 10.0}}},
+    )
+
+    stale = {
+        "books": {"configured": False, "companies": []},
+        "ai": {
+            "configured": True,
+            "week": 12.0,
+            "breakdown": {
+                "providers": [{"name": "cursor", "label": "Cursor", "amount": 12.0}],
+                "features": [{"name": "cto_pr_review", "label": "PR review", "amount": 12.0}],
+            },
+        },
+        "fetched_at": "2026-12-07T00:00:00+00:00",
+    }
+    cockpit_money.get_money_cache_store().save(at=time.time(), value=stale)
+
+    out = cockpit_money.money_summary()
+    assert calls["ai"] == 1
+    assert out["ai"]["breakdown"]["projects"]
+    assert out["ai"]["breakdown"]["areas"]
+    assert out["ai"]["breakdown"]["series"]["days"]
+    cockpit_money.reset_cache_for_tests()
+
+
 def test_firestore_money_cache_save_converts_dates_and_load_roundtrips(monkeypatch):
     from datetime import date
 
@@ -1555,6 +1616,11 @@ def test_money_summary_keeps_cloud_invoice_out_of_the_list_price_breakdown(monke
     assert breakdown["providers"] == [{"name": "cursor", "label": "Cursor", "amount": 18.0}]
     assert breakdown["features"] == [{"name": "cto_pr_review", "label": "PR review", "amount": 18.0, "calls": 3}]
     assert breakdown["apps"] == [{"name": "bigas", "label": "Bigas", "amount": 18.0}]
+    assert breakdown["projects"][0]["name"] == "BIG"
+    assert breakdown["projects"][0]["amount"] == 18.0
+    assert breakdown["areas"] == [
+        {"name": "Engineering (PR + autofix)", "label": "Engineering (PR + autofix)", "amount": 18.0}
+    ]
     assert breakdown["model_tiers"] == [{"name": "judgment", "label": "Pro", "amount": 18.0}]
     assert breakdown["invoice"]["amount"] == 40.0
     assert breakdown["invoice"]["lines"] == [
@@ -1563,12 +1629,196 @@ def test_money_summary_keeps_cloud_invoice_out_of_the_list_price_breakdown(monke
     assert breakdown["pull_requests"] == [
         {"url": "https://github.com/mckort/bigas/pull/12", "amount": 4.5}
     ]
+    # Events in this fixture omit started_at, so the time series stays empty.
+    assert breakdown["series"] == {"days": []}
     agents = {row["id"]: row for row in out["ai"]["agents"]}
     assert agents["pr_review"]["cost_usd"] == 18.0
     assert agents["pr_review"]["calls"] == 3
     assert agents["pr_review"]["cost_per_call"] == 6.0
     assert agents["implement"]["cost_usd"] is None
     cockpit_money.reset_cache_for_tests()
+
+
+def test_money_summary_builds_daily_series_for_spend_dashboard(monkeypatch):
+    from bigas import cockpit_money
+
+    cockpit_money.reset_cache_for_tests()
+    monkeypatch.setenv("BIGAS_USAGE_PROVIDERS", "llm_logs,gcp_billing")
+    monkeypatch.delenv("ACCOUNTED_CFO_COMPANIES", raising=False)
+    report = {
+        "days": 7,
+        "start": "2026-11-30T00:00:00+00:00",
+        "end": "2026-12-07T00:00:00+00:00",
+        "totals": {
+            "est_cost_usd": 10.0,
+            "invoice_cost_usd": 4.0,
+            "by_provider": {"llm_logs": 10.0, "gcp_billing": 4.0},
+            "by_feature": {"cto_pr_review": 6.0, "llm.living_analysis": 4.0},
+            "by_app": {"bigas": 6.0, "vcfieldassistant": 4.0},
+            "by_project": {"BIG": 6.0, "VFA": 4.0},
+            "list_price_by_provider": {"llm_logs": 10.0},
+            "list_price_by_feature": {"cto_pr_review": 6.0, "llm.living_analysis": 4.0},
+            "list_price_by_app": {"bigas": 6.0, "vcfieldassistant": 4.0},
+            "list_price_by_project": {"BIG": 6.0, "VFA": 4.0},
+            "list_price_by_area": {
+                "Engineering (PR + autofix)": 6.0,
+                "VCFA analysis": 4.0,
+            },
+            "daily": [
+                {
+                    "date": "2026-12-01",
+                    "list_price": 6.0,
+                    "invoice": 0.0,
+                    "by_project": {"BIG": 6.0},
+                    "by_area": {"Engineering (PR + autofix)": 6.0},
+                    "by_feature": {"cto_pr_review": 6.0},
+                    "by_app": {"bigas": 6.0},
+                },
+                {
+                    "date": "2026-12-02",
+                    "list_price": 4.0,
+                    "invoice": 4.0,
+                    "by_project": {"VFA": 4.0},
+                    "by_area": {"VCFA analysis": 4.0},
+                    "by_feature": {"llm.living_analysis": 4.0},
+                    "by_app": {"vcfieldassistant": 4.0},
+                },
+            ],
+            "activity_by_feature": {"cto_pr_review": 2, "llm.living_analysis": 1},
+            "activity_by_project": {"BIG": 2, "VFA": 1},
+        },
+        "events": [
+            {
+                "provider": "gcp_billing",
+                "feature": "gcp.gemini_invoice",
+                "started_at": "2026-12-02T12:00:00Z",
+                "est_cost_usd": 4.0,
+                "cost_estimate": False,
+                "meta": {
+                    "cost_kind": "invoice",
+                    "gcp_sku": "Gemini output",
+                    "gcp_project": "vcfieldassistant",
+                    "app": "vcfieldassistant",
+                },
+            },
+        ],
+        "top_prs": [],
+    }
+    monkeypatch.setattr("bigas.resources.cto.usage.service.fetch_ai_usage", lambda days=7: report)
+    monkeypatch.setattr(
+        "bigas.resources.cto.usage.service.enrich_with_prior_period",
+        lambda item: {**item, "prior_period": {"totals": {"est_cost_usd": 5}}},
+    )
+    out = cockpit_money.money_summary()
+    ai = out["ai"]
+    assert ai["days"] == 7
+    assert ai["week"] == 10.0
+    assert {row["name"]: row["amount"] for row in ai["breakdown"]["projects"]} == {"BIG": 6.0, "VFA": 4.0}
+    assert {row["name"]: row["amount"] for row in ai["breakdown"]["areas"]} == {
+        "Engineering (PR + autofix)": 6.0,
+        "VCFA analysis": 4.0,
+    }
+    days = {row["date"]: row for row in ai["breakdown"]["series"]["days"]}
+    assert days["2026-12-01"]["list_price"] == 6.0
+    assert days["2026-12-01"]["invoice"] == 0.0
+    assert days["2026-12-01"]["by_project"] == {"BIG": 6.0}
+    assert days["2026-12-02"]["list_price"] == 4.0
+    assert days["2026-12-02"]["invoice"] == 4.0
+    assert days["2026-12-02"]["by_area"]["VCFA analysis"] == 4.0
+    cockpit_money.reset_cache_for_tests()
+
+
+def test_daily_series_adds_tail_spend_to_existing_other_feature():
+    """A top-ranked feature named other must keep its cost when tails roll up."""
+    from bigas import cockpit_money
+
+    limit = cockpit_money._SERIES_FEATURE_LIMIT
+    events = []
+    for index in range(max(limit - 1, 0)):
+        events.append(
+            {
+                "provider": "llm_logs",
+                "feature": f"feat_{index}",
+                "started_at": "2026-12-03T10:00:00Z",
+                "est_cost_usd": 20 - index,
+                "cost_estimate": True,
+                "meta": {"app": "bigas"},
+            }
+        )
+    events.extend(
+        [
+            {
+                "provider": "llm_logs",
+                "feature": "other",
+                "started_at": "2026-12-03T10:00:00Z",
+                "est_cost_usd": 5,
+                "cost_estimate": True,
+                "meta": {"app": "bigas"},
+            },
+            {
+                "provider": "llm_logs",
+                "feature": "tail_a",
+                "started_at": "2026-12-03T10:00:00Z",
+                "est_cost_usd": 1.5,
+                "cost_estimate": True,
+                "meta": {"app": "bigas"},
+            },
+            {
+                "provider": "llm_logs",
+                "feature": "tail_b",
+                "started_at": "2026-12-03T10:00:00Z",
+                "est_cost_usd": 0.5,
+                "cost_estimate": True,
+                "meta": {"app": "bigas"},
+            },
+        ]
+    )
+    day = cockpit_money._daily_series(events)["days"][0]
+    assert day["by_feature"]["other"] == 7.0
+    assert "tail_a" not in day["by_feature"]
+    assert "tail_b" not in day["by_feature"]
+    assert round(sum(day["by_feature"].values()), 2) == day["list_price"]
+
+
+def test_spend_breakdown_skips_non_dict_feature_totals():
+    from bigas.cockpit_money import _spend_breakdown
+
+    out = _spend_breakdown(
+        {
+            "totals": {
+                "by_feature": ["not-a-map"],
+                "by_provider": {},
+                "invoice_cost_usd": None,
+            },
+            "events": [],
+        }
+    )
+    assert out["areas"] == []
+    assert out["features"] == []
+    assert out["series"] == {"days": []}
+
+
+def test_spend_breakdown_partial_list_price_totals_do_not_raise():
+    """Missing or non-dict list-price maps must not break the dashboard payload."""
+    from bigas.cockpit_money import _spend_breakdown
+
+    out = _spend_breakdown(
+        {
+            "totals": {
+                "list_price_by_provider": {"cursor": 3.0},
+                "list_price_by_app": None,
+                "list_price_by_model_tier": ["not-a-map"],
+                "invoice_cost_usd": None,
+            },
+            "events": [],
+        }
+    )
+    assert out["providers"] == [{"name": "cursor", "label": "Cursor", "amount": 3.0}]
+    assert out["apps"] == []
+    assert out["model_tiers"] == []
+    assert out["projects"] == []
+    assert out["areas"] == []
+    assert out["features"] == []
 
 
 def test_money_agent_status_uses_full_feature_totals(monkeypatch):

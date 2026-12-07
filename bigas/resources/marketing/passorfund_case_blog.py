@@ -290,11 +290,28 @@ def resolve_vfa_company(company_name: str) -> Tuple[str, str]:
     return company_id, name
 
 
+def _guest_recommendation_section(memo: Dict[str, Any]) -> Optional[MemoSection]:
+    """Build the Guest recommendation block from investmentRecommendation when present."""
+    rec = memo.get("investmentRecommendation")
+    if not isinstance(rec, dict):
+        return None
+    verdict = str(rec.get("verdict") or "").strip()
+    notes = str(rec.get("notes") or "").strip()
+    if not verdict and not notes:
+        return None
+    label = (verdict or "undecided").upper()
+    body = f"**{label}**\n\n{notes}".strip() if notes else f"**{label}**"
+    return MemoSection(heading="Guest recommendation", body=body)
+
+
 def memo_sections_from_payload(payload: Dict[str, Any]) -> List[MemoSection]:
     memo = payload.get("memo") if isinstance(payload.get("memo"), dict) else payload
     memo = memo if isinstance(memo, dict) else {}
     sections = [s for s in (memo.get("sections") or []) if isinstance(s, dict)]
     out: List[MemoSection] = []
+    guest = _guest_recommendation_section(memo)
+    if guest:
+        out.append(guest)
     for section in sections:
         status = section.get("status")
         if status not in (None, "filled"):

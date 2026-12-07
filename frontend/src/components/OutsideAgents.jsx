@@ -557,6 +557,63 @@ function BudgetBar({ label, used, max, currency, alwaysShow = false }) {
   )
 }
 
+function AgentHeartbeatMonitor({ agent, busy, onSave }) {
+  const [role, setRole] = useState(agent.role || '')
+  const [intervalHours, setIntervalHours] = useState(() => {
+    const sec = agent.heartbeat_interval_sec
+    return sec != null && sec > 0 ? String(Math.round(sec / 3600)) : ''
+  })
+
+  useEffect(() => {
+    setRole(agent.role || '')
+    const sec = agent.heartbeat_interval_sec
+    setIntervalHours(sec != null && sec > 0 ? String(Math.round(sec / 3600)) : '')
+  }, [agent.id, agent.role, agent.heartbeat_interval_sec])
+
+  const save = () => {
+    const raw = intervalHours.trim()
+    let heartbeat_interval_sec = null
+    if (raw !== '') {
+      const hours = Number.parseInt(raw, 10)
+      if (!Number.isInteger(hours) || hours < 1) {
+        return
+      }
+      heartbeat_interval_sec = hours * 3600
+    }
+    onSave({ role: role.trim(), heartbeat_interval_sec })
+  }
+
+  return (
+    <div>
+      <h4 className="text-sm font-medium mb-1">Cockpit heartbeat</h4>
+      <p className="text-xs text-muted mb-2">
+        Optional monitoring in Heartbeats and Needs you (warns after two missed intervals). Leave interval blank to
+        disable.
+      </p>
+      <label className="block text-xs text-muted mb-1">What it does</label>
+      <input
+        type="text"
+        className="input w-full mb-2 text-sm"
+        placeholder="Checks Ready column for unclaimed cards"
+        value={role}
+        onChange={(e) => setRole(e.target.value)}
+      />
+      <label className="block text-xs text-muted mb-1">Expected poll (hours)</label>
+      <input
+        type="number"
+        min="1"
+        className="input w-full mb-2 text-sm"
+        placeholder="4"
+        value={intervalHours}
+        onChange={(e) => setIntervalHours(e.target.value)}
+      />
+      <button type="button" disabled={busy} className="btn-secondary text-sm min-h-[44px]" onClick={save}>
+        Save heartbeat
+      </button>
+    </div>
+  )
+}
+
 function AgentMonthlyBudget({ agent, busy, onSave }) {
   const b = agent.budget || {}
   const limits = b.limits || {}
@@ -863,6 +920,12 @@ function AgentManager({ agentId, levels, catalog, onChanged, onRemoved, showToas
         agent={agent}
         busy={busy}
         onSave={(payload) => change(payload, `Monthly budget updated for ${agent.name}`)}
+      />
+
+      <AgentHeartbeatMonitor
+        agent={agent}
+        busy={busy}
+        onSave={(payload) => change(payload, `Heartbeat settings updated for ${agent.name}`)}
       />
 
       <AgentPolicyEditor

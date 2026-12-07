@@ -9,6 +9,7 @@ from bigas.features import features_payload, filter_agents
 from flask import Blueprint, g, jsonify, request, send_file, send_from_directory
 
 from bigas.access import require_bigas_access_key
+from bigas.heartbeats import scheduled_heartbeat
 from bigas.agents.chief_of_staff import handle_chat_message, post_agent_callback
 from bigas.agents.proactive_engine import ProactiveGoalEngineError, run_evaluation_loop
 from bigas.chat.auth import is_chat_admin, require_chat_auth, verify_callback_secret
@@ -372,6 +373,7 @@ def activity_feed():
 
 
 @chat_bp.route("/api/agents/evaluate-goals", methods=["POST"])
+@scheduled_heartbeat("bigas-evaluate-goals")
 def evaluate_goals():
     """
     Proactive Goal Engine — scheduled Epic evaluation (Cloud Scheduler).

@@ -66,6 +66,10 @@ When an outside agent calls a tool that needs you — an Act tool on an Operate 
 - Requests expire after 24 hours (2 hours for deploys and hotfixes).
 - The agent checks with `get_approval_status` and sees the result, or your note if you denied it.
 
+## Cockpit heartbeats (optional monitoring)
+
+On **Outside agents** → open an agent, set **What it does** (`role`) and **Expected poll (hours)** (`heartbeat_interval_sec`). Any authenticated gateway call updates `last_used_at` (throttled). With an interval set, the agent appears in cockpit **Heartbeats** and **Needs you** warns when `last_used_at` is older than **2×** the interval. Leave the interval blank to keep existing agents unchanged.
+
 ## What the agent sees
 
 - `tools/list` shows only the tools its level allows, plus three gateway tools: `gateway_whoami`, `get_approval_status`, `list_my_approvals`. A safety-tagged tool from a higher tier is included only when `allow_tools` names it.

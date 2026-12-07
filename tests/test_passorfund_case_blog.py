@@ -153,6 +153,27 @@ def test_memo_sections_from_payload_keeps_filled_only():
     assert sections == [MemoSection(heading="Team", body="Strong.")]
 
 
+def test_memo_sections_from_payload_prepends_guest_recommendation():
+    sections = memo_sections_from_payload(
+        {
+            "memo": {
+                "investmentRecommendation": {
+                    "verdict": "pass",
+                    "notes": "Incumbents already share this data.",
+                },
+                "sections": [
+                    {"key": "team", "title": "Team", "status": "filled", "body": "Strong."},
+                ],
+            }
+        }
+    )
+    assert sections[0] == MemoSection(
+        heading="Guest recommendation",
+        body="**PASS**\n\nIncumbents already share this data.",
+    )
+    assert sections[1] == MemoSection(heading="Team", body="Strong.")
+
+
 def test_upsert_pass_or_fund_cases_ts_prepends_new_case():
     meta = PofCaseMeta(
         slug="2026-11-18-treat-raised-3m-to-replace-the-gp-appointment-in-a-country-t",

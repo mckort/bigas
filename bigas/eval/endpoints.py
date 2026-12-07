@@ -45,6 +45,8 @@ from bigas.eval.reporter import (
 from bigas.eval.runner import EvalRunner
 from bigas.eval.signing import verify_report_token
 from bigas.eval.storage import EvalStorage
+from bigas.heartbeats import execute_scheduled_job, job_for_path
+from bigas.heartbeats_store import record_job_run
 
 # Register use-case adapters on import.
 import bigas.eval.use_cases.okr_goal_loop  # noqa: F401
@@ -116,6 +118,9 @@ def run_eval_task(use_case: str):
     if every_n_weeks < 1:
         return jsonify({"error": "every_n_weeks must be >= 1"}), 400
     if not should_run_cadence(every_n_weeks):
+        job = job_for_path(f"/tasks/eval/{use_case}")
+        if job:
+            record_job_run(job.id, "skipped")
         return jsonify(
             {
                 "status": "skipped",
@@ -131,24 +136,30 @@ def run_eval_task(use_case: str):
     post_chat = data.get("post_to_chat", True) is not False
     include_baseline = data.get("include_baseline", True) is not False
 
-    try:
-        runner = EvalRunner()
-        result = runner.run(
-            use_case,
-            fixture=fixture,
-            models=models,
-            dry_run=dry_run,
-            skip_judge=skip_judge,
-            post_discord=post_discord,
-            post_chat=post_chat,
-            include_baseline=include_baseline,
-        )
-        return jsonify(summarize_for_response(result))
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    except Exception as exc:
-        logger.exception("Eval task failed for %s", use_case)
-        return jsonify({"error": str(exc)}), 500
+    def _run() -> Response:
+        try:
+            runner = EvalRunner()
+            result = runner.run(
+                use_case,
+                fixture=fixture,
+                models=models,
+                dry_run=dry_run,
+                skip_judge=skip_judge,
+                post_discord=post_discord,
+                post_chat=post_chat,
+                include_baseline=include_baseline,
+            )
+            return jsonify(summarize_for_response(result))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except Exception as exc:
+            logger.exception("Eval task failed for %s", use_case)
+            return jsonify({"error": str(exc)}), 500
+
+    job = job_for_path(f"/tasks/eval/{use_case}")
+    if job:
+        return execute_scheduled_job(job.id, _run)
+    return _run()
 
 
 @eval_bp.route("/eval/reports/<use_case>/<run_id>", methods=["GET"])

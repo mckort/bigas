@@ -168,6 +168,10 @@ def change_agent(agent_id: str):
             kwargs["apply_level_preset"] = True
         if body.get("confirm_projects"):
             kwargs["clear_project_confirmation"] = True
+        if "role" in body:
+            kwargs["role"] = body.get("role")
+        if "heartbeat_interval_sec" in body:
+            kwargs["heartbeat_interval_sec"] = body.get("heartbeat_interval_sec")
         agent = gw.update_agent(agent_id, **kwargs)
     except gw.GatewayError as exc:
         return _err(exc, 404 if "No agent" in str(exc) else 400)

@@ -63,6 +63,25 @@ class EvalEndpointTests(unittest.TestCase):
         self.assertEqual(resp.get_json()["status"], "skipped")
         mock_runner.assert_not_called()
 
+    @patch.dict("os.environ", {"CHAT_STORAGE_MODE": "memory"}, clear=False)
+    @patch("bigas.eval.endpoints.should_run_cadence", return_value=False)
+    @patch("bigas.eval.endpoints.EvalRunner")
+    def test_biweekly_skip_records_heartbeat(self, mock_runner, _cadence):
+        from bigas.heartbeats_store import get_heartbeats_store, reset_heartbeats_store_for_tests
+
+        reset_heartbeats_store_for_tests()
+        resp = self.client.post(
+            "/tasks/eval/okr-goal-loop",
+            json={"every_n_weeks": 2, "dry_run": True},
+            headers={"X-Bigas-Access-Key": "test-key"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json()["status"], "skipped")
+        mock_runner.assert_not_called()
+        row = get_heartbeats_store().get("bigas-eval-okr-goal-loop") or {}
+        self.assertEqual(row.get("last_status"), "skipped")
+        self.assertTrue(row.get("last_run_at"))
+
     @patch("bigas.eval.endpoints.EvalRunner")
     def test_pack_id_endpoint_works(self, mock_runner):
         from bigas.eval.base import EvalRunResult

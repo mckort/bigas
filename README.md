@@ -125,7 +125,7 @@ Four surfaces, one loop ([Getting started](#getting-started-from-first-card-to-p
 
 | Surface | Where | Role |
 |---|---|---|
-| **Cockpit** | `/` (also `/cockpit`) | The start page when you are signed in. When the **objectives** area is on, a **Goals** strip at the top summarizes each active Objective (headline KR, pace, linked work). **This week** is the summary (including a **Social posts queue** tile when content is scheduled). **AI working** shows cards in AI columns and running deploy pipelines. **Ship** has one card per deploy target. **Needs you** is one card per project for manual approvals and deploys waiting for your yes (swipe on a phone). **Weekly** holds the PM update, X posts, and CFO report. The page paints from `GET /api/cockpit?part=shell` and fills Needs you from `GET /api/cockpit?part=needs`. |
+| **Cockpit** | `/` (also `/cockpit`) | The start page when you are signed in. When the **objectives** area is on, a **Goals** strip at the top summarizes each active Objective (headline KR, pace, linked work). **This week** is the summary (including a **Social posts queue** tile when content is scheduled). **AI working** shows cards in AI columns and running deploy pipelines. **Ship** has one card per deploy target. **Needs you** is one card per project for manual approvals and deploys waiting for your yes (swipe on a phone). **Heartbeats** lists Cloud Scheduler jobs and monitored outside agents (last run, next run, soft disable). **Weekly** holds the PM update, X posts, and CFO report. The page paints from `GET /api/cockpit?part=shell` and fills Needs you from `GET /api/cockpit?part=needs`. |
 | **Social posts** | `/social-posts` | Per-project queued X copy (project key + handle), edit text and schedule, linked from the cockpit. Catalogs live under `data/social_post_catalogs/`. Cron: `POST /mcp/tools/post_scheduled_social`. |
 | **Board** | `/board` | The built-in, Jira-like work surface: tickets, columns, releases, and a human-gated AI workflow (research → plan → implement → reviewed PR). Jira is optional — connect it only if you already run a Jira board you want to keep. |
 | **Objectives** (optional) | `/objectives` | The quarter's scoreboard. You name the aim; Key Results hold the numbers; board cards link to a KR so shipping work and moving a metric are the same story. |
@@ -1202,7 +1202,7 @@ Epic **evaluate-goals** stays weekly on Sunday; it is not OKR automation.
 
 Cadence: Cloud Scheduler every **Friday 09:00 Europe/Stockholm**; body `every_n_weeks: 2` with epoch **2026-12-04** (first run before the 2026-12-07 newsletter, then every other Friday). Off-weeks return `skipped_cadence`. Use `force: true` for a one-off.
 
-Secrets: `VFA_PASSORFUND_MCP_URL`, `VFA_PASSORFUND_MCP_TOKEN`, `GITHUB_TOKEN`, `DISCORD_WEBHOOK_URL_MARKETING`. Standing tickets: BIG-220 (job), VFA-359 (VFA PRs), POF-52 (allowlist PRs).
+Secrets: `VFA_PASSORFUND_MCP_URL`, `VFA_PASSORFUND_MCP_TOKEN`, `GITHUB_TOKEN`, `DISCORD_WEBHOOK_URL_MARKETING`. Add the two `VFA_PASSORFUND_*` names to `SECRET_MANAGER_SECRET_NAMES`, put values in `.env`, then `python scripts/sync_env_to_secret_manager.py` and redeploy so Cloud Run loads them (without this the Friday job fails with “Set VFA_PASSORFUND_MCP_URL…”). Standing tickets: BIG-220 (job), VFA-359 (VFA PRs), POF-52 (allowlist PRs).
 
 ```bash
 gcloud scheduler jobs create http bigas-pof-case-blog \
