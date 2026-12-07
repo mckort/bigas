@@ -64,11 +64,29 @@ def _dataset_id() -> str:
     return (os.environ.get("BIGAS_GCP_BILLING_DATASET") or "gcp_billing").strip()
 
 
-def _billing_account_table_suffix() -> Optional[str]:
+def _billing_account_table_suffixes() -> List[str]:
+    """Optional ``BIGAS_BILLING_ACCOUNT`` / CSV of account ids → table suffixes.
+
+    Unset means every ``gcp_billing_export_v1_*`` table in the dataset. Shared VM
+    (``multiple-websites-491407``) and AuraLearn bill on a second account
+    (``015106-B9A502-8317B4``); that account needs its own Standard usage cost
+    export into the same BigQuery dataset or SHARED_VM / AURA stay empty.
+    """
     raw = (os.environ.get("BIGAS_BILLING_ACCOUNT") or "").strip()
     if not raw:
-        return None
-    return raw.replace("-", "_")
+        return []
+    out: List[str] = []
+    for part in raw.split(","):
+        account = part.strip()
+        if account:
+            out.append(account.replace("-", "_"))
+    return out
+
+
+def _billing_account_table_suffix() -> Optional[str]:
+    """Backward-compatible single-suffix helper for older callers/tests."""
+    suffixes = _billing_account_table_suffixes()
+    return suffixes[0] if suffixes else None
 
 
 def matched_service_feature(description: str) -> Optional[str]:
@@ -198,18 +216,29 @@ class GcpBillingUsageProvider(UsageProvider):
         start = start.astimezone(timezone.utc)
         end = end.astimezone(timezone.utc)
 
-        table = self._resolve_table()
+        tables = self._resolve_tables()
         projects = _usage_project_ids(self._project)
-        sql = (
-            f"SELECT project.id AS project_id, service.description AS service, "
-            f"IFNULL(sku.description, '') AS sku, "
-            f"{_net_cost_usd_sql()} AS net_cost "
-            f"FROM `{table}` "
-            f"WHERE DATE(usage_start_time) >= @start_date "
-            f"AND DATE(usage_start_time) <= @end_date "
-            f"AND project.id IN UNNEST(@projects) "
-            f"GROUP BY 1, 2, 3"
-        )
+        selects = [
+            (
+                "SELECT project.id AS project_id, service.description AS service, "
+                f"IFNULL(sku.description, '') AS sku, {_net_cost_usd_sql()} AS net_cost "
+                f"FROM `{table}` "
+                "WHERE DATE(usage_start_time) >= @start_date "
+                "AND DATE(usage_start_time) <= @end_date "
+                "AND project.id IN UNNEST(@projects) "
+                "GROUP BY 1, 2, 3"
+            )
+            for table in tables
+        ]
+        sql = " UNION ALL ".join(f"({part})" for part in selects)
+        if len(selects) > 1:
+            # Re-aggregate after union so the same project/service/SKU across
+            # billing accounts (rare) collapses to one event.
+            sql = (
+                "SELECT project_id, service, sku, SUM(net_cost) AS net_cost FROM ("
+                f"{sql}"
+                ") GROUP BY 1, 2, 3"
+            )
         params = [
             {
                 "name": "start_date",
@@ -238,22 +267,33 @@ class GcpBillingUsageProvider(UsageProvider):
         return [e for e in events if _feature_matches(e.feature, feature_prefix)]
 
     def _resolve_table(self) -> str:
+        """Return the first export table (tests / single-table callers)."""
+        return self._resolve_tables()[0]
+
+    def _resolve_tables(self) -> List[str]:
+        """All Cloud Billing export tables to query (UNION ALL).
+
+        ``BIGAS_GCP_BILLING_TABLE`` forces a single table. Otherwise every
+        ``gcp_billing_export_*`` table in the preferred dataset (and fallback
+        datasets) is used. Optional ``BIGAS_BILLING_ACCOUNT`` CSV limits which
+        account suffixes are included.
+        """
         explicit = (os.environ.get("BIGAS_GCP_BILLING_TABLE") or "").strip()
         if explicit:
-            return explicit.replace(":", ".")
+            return [explicit.replace(":", ".")]
         dataset = _dataset_id()
-        suffix = _billing_account_table_suffix()
-        found = self._find_export_table(dataset, suffix=suffix)
+        suffixes = _billing_account_table_suffixes()
+        found = self._find_export_tables(dataset, suffixes=suffixes)
         if found:
             return found
         # Export may have been pointed at another dataset in the same project.
         for other in self._list_dataset_ids():
             if other == dataset:
                 continue
-            found = self._find_export_table(other, suffix=suffix)
+            found = self._find_export_tables(other, suffixes=suffixes)
             if found:
                 logger.info(
-                    "Using Cloud Billing export table %s (preferred dataset %s empty)",
+                    "Using Cloud Billing export tables %s (preferred dataset %s empty)",
                     found,
                     dataset,
                 )
@@ -261,13 +301,22 @@ class GcpBillingUsageProvider(UsageProvider):
         raise RuntimeError(
             f"Cloud Billing export table not found in {self._project}.{dataset}. "
             "Enable Standard usage cost export to that dataset in Cloud Console "
-            "(Billing → Billing export). First rows can take a few hours; EU "
-            "datasets backfill the current and previous month."
+            "(Billing → Billing export). Shared VM / AuraLearn use billing account "
+            "015106-B9A502-8317B4 — export that account too or those projects stay "
+            "empty. First rows can take a few hours; EU datasets backfill the "
+            "current and previous month."
         )
 
     def _find_export_table(
         self, dataset: str, *, suffix: Optional[str]
     ) -> Optional[str]:
+        suffixes = [suffix] if suffix else []
+        tables = self._find_export_tables(dataset, suffixes=suffixes)
+        return tables[0] if tables else None
+
+    def _find_export_tables(
+        self, dataset: str, *, suffixes: Sequence[str]
+    ) -> List[str]:
         try:
             names = self._list_table_ids(dataset)
         except Exception as e:
@@ -277,16 +326,22 @@ class GcpBillingUsageProvider(UsageProvider):
                 dataset,
                 e,
             )
-            return None
-        if suffix:
-            preferred = tuple(f"{prefix}{suffix}" for prefix in _EXPORT_TABLE_PREFIXES)
-            for name in preferred:
-                if name in names:
-                    return f"{self._project}.{dataset}.{name}"
+            return []
+        matched: List[str] = []
+        if suffixes:
+            for suffix in suffixes:
+                preferred = tuple(
+                    f"{prefix}{suffix}" for prefix in _EXPORT_TABLE_PREFIXES
+                )
+                for name in preferred:
+                    if name in names:
+                        matched.append(f"{self._project}.{dataset}.{name}")
+                        break
+            return matched
         for name in names:
             if any(name.startswith(prefix) for prefix in _EXPORT_TABLE_PREFIXES):
-                return f"{self._project}.{dataset}.{name}"
-        return None
+                matched.append(f"{self._project}.{dataset}.{name}")
+        return matched
 
     def _list_dataset_ids(self) -> List[str]:
         url = _BQ_DATASETS_URL.format(project=self._project)

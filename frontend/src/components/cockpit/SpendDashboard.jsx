@@ -123,7 +123,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
           <>
             <div className="grid gap-2 grid-cols-2 lg:grid-cols-4">
               <Stat
-                label="List-price"
+                label="AI costs"
                 value={formatUsd(ai.week)}
                 sub={change || 'LLM + Cursor + Tavily'}
                 tone={ai.change_pct > 20 ? 'text-red-600 dark:text-red-400' : ''}
@@ -131,7 +131,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
               <Stat
                 label="GCP invoice"
                 value={formatUsd(breakdown.invoice?.amount)}
-                sub="Not added to list-price"
+                sub="Not added to AI costs"
               />
               <Stat
                 label="Top project"
@@ -146,12 +146,13 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
             </div>
 
             <p className="text-[11px] text-muted">
-              List-price is the internal estimate for Cursor, LLM logs, and Tavily. GCP invoice is Cloud Billing
-              (about one day lag). Do not add Gemini invoice lines to llm_logs Gemini.
+              AI costs are the internal estimate for Cursor, LLM logs, and Tavily. GCP invoice is Cloud Billing
+              (about one day lag). Do not add Gemini invoice lines to llm_logs Gemini. Shared VM and AuraLearn
+              bill on a separate Cloud Billing account — export that account too or SHARED_VM / AURA stay empty.
             </p>
 
             <div className="grid gap-4 lg:grid-cols-2">
-              <Card title="List-price by board project" hint="Repo / GCP map · BIG = shared ops">
+              <Card title="AI costs by board project" hint="Repo / GCP map · BIG = shared ops">
                 <DonutChart rows={breakdown.projects} total={ai.week} empty="No project spend yet." />
               </Card>
               <Card title="By area" hint="Engineering, VCFA analysis, search, ops">
@@ -167,7 +168,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
                 <DonutChart
                   rows={breakdown.invoice?.projects}
                   total={breakdown.invoice?.amount}
-                  empty="No invoice project totals yet."
+                  empty="No invoice project totals yet. Shared VM needs billing export on My Billing Account."
                 />
               </Card>
               <Card title="GCP invoice by GCP project id" hint="Raw billing project.id">
@@ -180,7 +181,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
 
             <Card
               title="Spend over time"
-              hint="Daily spend distribution (list-price or invoice). Switch the stack below."
+              hint="Daily spend distribution (AI costs or invoice). Switch the stack below."
             >
               <div className="flex flex-wrap gap-1.5 mb-3" role="tablist" aria-label="Time series dimension">
                 {[
@@ -210,14 +211,14 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
             </Card>
 
             <Card
-              title="List-price vs GCP invoice"
+              title="AI costs vs GCP invoice"
               hint="Two separate meters — do not add them together"
             >
               <DualLineChart days={seriesDays} />
             </Card>
 
             <div className="grid gap-4 lg:grid-cols-2">
-              <Card title="By feature" hint="Top list-price drivers">
+              <Card title="By feature" hint="Top AI cost drivers">
                 <BarChart rows={breakdown.features} empty="No feature totals." />
                 {breakdown.features_more?.count > 0 && (
                   <p className="text-[11px] text-muted mt-3">
@@ -225,7 +226,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
                   </p>
                 )}
               </Card>
-              <Card title="By provider" hint="List-price sources only">
+              <Card title="By provider" hint="AI cost sources only">
                 <BarChart rows={breakdown.providers} empty="No provider totals." />
               </Card>
               <Card title="By product" hint="App that logged the call">
@@ -236,7 +237,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
               </Card>
             </div>
 
-            <Card title="Cloud invoice SKUs" hint="Billed Cloud Billing lines (not added to list-price)">
+            <Card title="Cloud invoice SKUs" hint="Billed Cloud Billing lines (not added to AI costs)">
               {breakdown.invoice?.amount == null ? (
                 <p className="text-sm text-muted">Cloud billing is not set up.</p>
               ) : (
@@ -244,8 +245,8 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
                   <p className="text-sm mb-3">
                     {formatUsd(breakdown.invoice.amount)} this window
                     {(breakdown.invoice.projects || []).some((p) => p.name === 'SHARED_VM')
-                      ? ' · includes Shared VM when billed'
-                      : ''}
+                      ? ' · includes Shared VM'
+                      : ' · Shared VM missing until My Billing Account is exported'}
                   </p>
                   <BarChart rows={breakdown.invoice.lines} empty="No invoice lines." />
                 </>
