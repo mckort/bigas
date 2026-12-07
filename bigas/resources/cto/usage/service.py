@@ -244,6 +244,8 @@ def fetch_ai_usage(
     list_price_by_project: Dict[str, float] = defaultdict(float)
     list_price_by_area: Dict[str, float] = defaultdict(float)
     list_price_by_model_tier: Dict[str, float] = defaultdict(float)
+    invoice_by_project: Dict[str, float] = defaultdict(float)
+    invoice_by_gcp_project: Dict[str, float] = defaultdict(float)
     daily: Dict[str, Dict[str, Any]] = {}
     activity_by_feature: Dict[str, int] = defaultdict(int)
     activity_by_project: Dict[str, int] = defaultdict(int)
@@ -309,12 +311,17 @@ def fetch_ai_usage(
                     "by_area": defaultdict(float),
                     "by_feature": defaultdict(float),
                     "by_app": defaultdict(float),
+                    "invoice_by_project": defaultdict(float),
                 },
             )
         if is_invoice:
             invoice_total += usd
+            invoice_by_project[board] += usd
+            gcp_id = str(meta.get("gcp_project") or "").strip() or "unknown"
+            invoice_by_gcp_project[gcp_id] += usd
             if day_key:
                 bucket["invoice"] = float(bucket["invoice"]) + usd
+                bucket["invoice_by_project"][board] += usd
         else:
             list_price_total += usd
             list_price_by_provider[ev.provider] += usd
@@ -370,6 +377,9 @@ def fetch_ai_usage(
                 "by_area": {k: round(float(v), 6) for k, v in bucket["by_area"].items()},
                 "by_feature": by_feature_day,
                 "by_app": {k: round(float(v), 6) for k, v in bucket["by_app"].items()},
+                "invoice_by_project": {
+                    k: round(float(v), 6) for k, v in bucket["invoice_by_project"].items()
+                },
             }
         )
 
@@ -405,6 +415,12 @@ def fetch_ai_usage(
             },
             "list_price_by_model_tier": {
                 k: round(v, 6) for k, v in sorted(list_price_by_model_tier.items())
+            },
+            "invoice_by_project": {
+                k: round(v, 6) for k, v in sorted(invoice_by_project.items())
+            },
+            "invoice_by_gcp_project": {
+                k: round(v, 6) for k, v in sorted(invoice_by_gcp_project.items())
             },
             "daily": daily_rows,
             "activity_by_feature": dict(sorted(activity_by_feature.items())),

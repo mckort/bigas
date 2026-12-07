@@ -375,7 +375,7 @@ export function DualLineChart({ days, empty = 'No daily data yet' }) {
   return (
     <div>
       <div className="overflow-x-auto -mx-1 px-1">
-        <svg viewBox={`0 0 ${width} ${height}`} className="w-full min-w-[280px] h-auto" role="img" aria-label="List price vs invoice">
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full min-w-[280px] h-auto" role="img" aria-label="AI costs vs invoice">
           {[0, 0.5, 1].map((t) => (
             <g key={t}>
               <line
@@ -415,7 +415,7 @@ export function DualLineChart({ days, empty = 'No daily data yet' }) {
       </div>
       <Legend
         items={[
-          { key: 'list', label: 'List-price (LLM + Cursor + Tavily)', color: chartColor(0) },
+          { key: 'list', label: 'AI costs (LLM + Cursor + Tavily)', color: chartColor(0) },
           { key: 'invoice', label: 'GCP invoice', color: chartColor(1) },
         ]}
       />

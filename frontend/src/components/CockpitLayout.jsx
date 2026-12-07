@@ -1049,7 +1049,7 @@ function SpendBreakdown({ money }) {
       <p className="text-2xl font-semibold">{formatMoney(ai.week, 'USD')}</p>
       {change && <p className="text-sm text-muted mt-1">{change}</p>}
       <p className="text-xs text-muted mt-2 mb-4">
-        This total is list price for AI tools. The cloud invoice is separate and is not added in.
+        This total is AI costs (LLM + Cursor + Tavily). The cloud invoice is separate and is not added in.
       </p>
       <p className="text-xs text-muted mb-4">
         Prefer the full charts on the spend page — this list is a compact fallback.

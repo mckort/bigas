@@ -77,6 +77,16 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
 
   const ai = money?.ai
   const breakdown = ai?.breakdown || {}
+  const invoice = breakdown.invoice || {}
+  const sharedVmInInvoice =
+    (invoice.projects || []).some((p) => p.name === 'SHARED_VM') ||
+    (invoice.gcp_projects || []).some((p) => p.name === 'multiple-websites-491407')
+  let sharedVmNote = ''
+  if (sharedVmInInvoice) {
+    sharedVmNote = ' · includes Shared VM'
+  } else if (invoice.shared_vm_monitored === true) {
+    sharedVmNote = ' · no Shared VM spend in this window (first export rows can take a few hours)'
+  }
   const seriesDays = breakdown.series?.days || []
   const change =
     ai?.change_pct == null
@@ -123,7 +133,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
           <>
             <div className="grid gap-2 grid-cols-2 lg:grid-cols-4">
               <Stat
-                label="List-price"
+                label="AI costs"
                 value={formatUsd(ai.week)}
                 sub={change || 'LLM + Cursor + Tavily'}
                 tone={ai.change_pct > 20 ? 'text-red-600 dark:text-red-400' : ''}
@@ -131,7 +141,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
               <Stat
                 label="GCP invoice"
                 value={formatUsd(breakdown.invoice?.amount)}
-                sub="Not added to list-price"
+                sub="Not added to AI costs"
               />
               <Stat
                 label="Top project"
@@ -146,12 +156,13 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
             </div>
 
             <p className="text-[11px] text-muted">
-              List-price is the internal estimate for Cursor, LLM logs, and Tavily. GCP invoice is Cloud Billing
-              (about one day lag). Do not add Gemini invoice lines to llm_logs Gemini.
+              AI costs are the internal estimate for Cursor, LLM logs, and Tavily. GCP invoice is Cloud Billing
+              (about one day lag). Do not add Gemini invoice lines to llm_logs Gemini. Shared VM invoice rows
+              come from multiple-websites-491407.gcp_billing (first rows can take a few hours after export).
             </p>
 
             <div className="grid gap-4 lg:grid-cols-2">
-              <Card title="By board project" hint="Repo / GCP map · BIG = shared ops">
+              <Card title="AI costs by board project" hint="Repo / GCP map · BIG = shared ops">
                 <DonutChart rows={breakdown.projects} total={ai.week} empty="No project spend yet." />
               </Card>
               <Card title="By area" hint="Engineering, VCFA analysis, search, ops">
@@ -159,9 +170,28 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
               </Card>
             </div>
 
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Card
+                title="GCP invoice by board project"
+                hint="Cloud Billing · SHARED_VM = multiple-websites-491407"
+              >
+                <DonutChart
+                  rows={breakdown.invoice?.projects}
+                  total={breakdown.invoice?.amount}
+                  empty="No invoice project totals yet. Shared VM appears after the first export rows land."
+                />
+              </Card>
+              <Card title="GCP invoice by GCP project id" hint="Raw billing project.id">
+                <BarChart
+                  rows={breakdown.invoice?.gcp_projects}
+                  empty="No GCP project invoice rows yet."
+                />
+              </Card>
+            </div>
+
             <Card
               title="Spend over time"
-              hint="Daily list-price distribution. Switch the stack below."
+              hint="Daily spend distribution (AI costs or invoice). Switch the stack below."
             >
               <div className="flex flex-wrap gap-1.5 mb-3" role="tablist" aria-label="Time series dimension">
                 {[
@@ -169,6 +199,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
                   ['by_area', 'Areas'],
                   ['by_feature', 'Features'],
                   ['by_app', 'Apps'],
+                  ['invoice_by_project', 'Invoice projects'],
                 ].map(([id, label]) => (
                   <button
                     key={id}
@@ -190,14 +221,14 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
             </Card>
 
             <Card
-              title="List-price vs GCP invoice"
+              title="AI costs vs GCP invoice"
               hint="Two separate meters — do not add them together"
             >
               <DualLineChart days={seriesDays} />
             </Card>
 
             <div className="grid gap-4 lg:grid-cols-2">
-              <Card title="By feature" hint="Top list-price drivers">
+              <Card title="By feature" hint="Top AI cost drivers">
                 <BarChart rows={breakdown.features} empty="No feature totals." />
                 {breakdown.features_more?.count > 0 && (
                   <p className="text-[11px] text-muted mt-3">
@@ -205,7 +236,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
                   </p>
                 )}
               </Card>
-              <Card title="By provider" hint="List-price sources only">
+              <Card title="By provider" hint="AI cost sources only">
                 <BarChart rows={breakdown.providers} empty="No provider totals." />
               </Card>
               <Card title="By product" hint="App that logged the call">
@@ -216,13 +247,14 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
               </Card>
             </div>
 
-            <Card title="Cloud invoice SKUs" hint="Billed Cloud Billing lines">
+            <Card title="Cloud invoice SKUs" hint="Billed Cloud Billing lines (not added to AI costs)">
               {breakdown.invoice?.amount == null ? (
                 <p className="text-sm text-muted">Cloud billing is not set up.</p>
               ) : (
                 <>
                   <p className="text-sm mb-3">
                     {formatUsd(breakdown.invoice.amount)} this window
+                    {sharedVmNote}
                   </p>
                   <BarChart rows={breakdown.invoice.lines} empty="No invoice lines." />
                 </>
