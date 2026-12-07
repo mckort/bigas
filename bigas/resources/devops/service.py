@@ -1160,29 +1160,23 @@ def fetch_github_action_logs(
         raise DevOpsError(f"No failed jobs found for workflow run #{run_id}")
 
     max_bytes = _log_zip_max_bytes()
-    zip_size = None
     zip_path: Optional[str] = None
+    # GitHub's logs endpoint 302s to storage that rejects HEAD, so there is no
+    # usable size pre-check. Stream the zip and abort past max_bytes instead.
+    use_zip = True
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
+    tmp.close()
+    zip_path = tmp.name
     try:
-        zip_size = client.get_run_logs_zip_size(owner, name, int(run_id))
-    except Exception:
-        # Size probe is best-effort; auth or network issues mean "unknown size".
-        zip_size = None
-
-    use_zip = zip_size is None or zip_size <= max_bytes
-    if use_zip:
-        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
-        tmp.close()
-        zip_path = tmp.name
+        client.download_run_logs_zip(owner, name, int(run_id), max_bytes=max_bytes, dest_path=zip_path)
+    except Exception as e:
+        logger.warning("Could not download run logs zip for run #%s: %s", run_id, e)
+        use_zip = False
         try:
-            client.download_run_logs_zip(owner, name, int(run_id), max_bytes=max_bytes, dest_path=zip_path)
-        except Exception as e:
-            logger.warning("Could not download run logs zip for run #%s: %s", run_id, e)
-            use_zip = False
-            try:
-                os.unlink(zip_path)
-            except OSError:
-                pass
-            zip_path = None
+            os.unlink(zip_path)
+        except OSError:
+            pass
+        zip_path = None
 
     parts: List[str] = []
     job_names: List[str] = []
@@ -1219,7 +1213,6 @@ def fetch_github_action_logs(
             "run_id": int(run_id),
             "failed_job_names": job_names,
             "logs": combined[:32000],
-            "zip_size_bytes": zip_size,
             "used_zip_download": use_zip,
         }
     finally:

@@ -76,9 +76,6 @@ class _FakeGitHubClient:
             {"id": 100, "name": "lint", "conclusion": "success"},
         ]
 
-    def get_run_logs_zip_size(self, owner, repo, run_id):
-        return 1024
-
     def download_run_logs_zip(self, owner, repo, run_id, *, max_bytes, dest_path):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:

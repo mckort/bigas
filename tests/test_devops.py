@@ -165,9 +165,6 @@ class _FakeGitHubClient:
     def get_job_logs(self, owner, repo, job_id):
         return "error during build:\n    Tsconfig not found expo/tsconfig.base\n"
 
-    def get_run_logs_zip_size(self, owner, repo, run_id):
-        return None
-
     def download_run_logs_zip(self, owner, repo, run_id, *, max_bytes, dest_path):
         raise NotImplementedError("zip download not used in legacy fake client")
 
@@ -650,35 +647,6 @@ def test_list_commits_empty_body_is_no_commits(monkeypatch):
     )
     client = GitHubActionsClient("test-token")
     assert client.list_commits("acme", "mobile", sha="main") == []
-
-
-def test_get_run_logs_zip_size_skips_redirect_and_non_200(monkeypatch):
-    from bigas.resources.devops.github_actions import GitHubActionsClient
-
-    class _Resp:
-        def __init__(self, status_code, length=None):
-            self.status_code = status_code
-            self.headers = {"Content-Length": length} if length is not None else {}
-            self.text = ""
-
-    seen = {}
-
-    def _fake_head(url, headers=None, timeout=None, allow_redirects=True):
-        seen["allow_redirects"] = allow_redirects
-        if allow_redirects:
-            return _Resp(405)
-        return _Resp(302)
-
-    monkeypatch.setattr("bigas.resources.devops.github_actions.requests.head", _fake_head)
-    client = GitHubActionsClient("test-token")
-    assert client.get_run_logs_zip_size("acme", "demo", 99) is None
-    assert seen["allow_redirects"] is False
-
-    monkeypatch.setattr(
-        "bigas.resources.devops.github_actions.requests.head",
-        lambda *a, **k: _Resp(200, "4096"),
-    )
-    assert client.get_run_logs_zip_size("acme", "demo", 99) == 4096
 
 
 def test_path_deploy_components():
