@@ -36,7 +36,24 @@ Pick one level per agent. Start low; you can change the level later without a ne
 
 Every tool has a tier: **Look**, **Propose**, **Act** or **Never** (`bigas/gateway/tiers.py`). A new tool that is not classified counts as **Act**, so it waits for you until someone gives it a tier. **Never** tools (cleanup jobs, OAuth code exchange, webhooks) are off for every outside agent.
 
-Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). Those never run directly. When the project's level allows that tier and the service is on Write, the call waits for your approval; Operate cannot skip that wait. A Look or Propose project cannot ask to deploy, and Deploy or Releases left on Read cannot be approved into a deploy or hotfix. Each approval request counts toward **10 approval requests per day** at every level, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag. Owner credentials still run everything directly.
+Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). Those never run directly. When the project's level allows that tier and the service is on Write, the call waits for your approval with policy code `approval_required_safety_tier`; Operate cannot skip that wait. A Look or Propose project cannot ask to deploy, and Deploy or Releases left on Read cannot be approved into a deploy or hotfix. Each approval request counts toward **10 approval requests per day** at every level, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag. Owner credentials still run everything directly.
+
+Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit tier in `TOOL_TIERS` (no prefix fallback for catalog tools). Unlisted manifest-only tools still default to **Act**.
+
+| Irreversible (safety hold) | Tier | Notes |
+|---|---|---|
+| `autofix_pr` | Propose | May merge after CI; not autonomous |
+| `fix_failed_deployment` | Propose | Retries a failed deploy |
+| `cherry_pick_hotfix` | Act | Production hotfix path |
+| `create_release_notes` | Act | Can publish a GitHub release |
+| `publish_external_channel` | Act | Posts to Dev.to / X when keys exist |
+| `trigger_deployment` | Act | Production or staging deploy |
+
+| Financial (safety hold) | Tier | Notes |
+|---|---|---|
+| _(none today)_ | — | Ads services expose read tools only (`write_available=False`). Any new ad spend, billing, or budget write tool must be added to `FINANCIAL_TOOLS`. |
+
+Propose tools such as `create_github_pr` and `create_ticket` are **not** irreversible: they create reviewable GitHub or board state.
 
 Opening a pull request (`create_github_pr`) is not in that set. It stays a Propose action: Propose agents open it directly, and it counts toward proposals per day. `tools/list` follows the level, so a safety-tagged tool from a higher tier stays hidden unless that agent's `allow_tools` names it.
 

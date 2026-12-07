@@ -282,4 +282,34 @@ def test_operate_project_irreversible_deploy_held_for_approval(app):
     assert structured.get("status") == "pending_approval"
     assert structured.get("approval_id")
 
+    agent_id = gw.get_agent(AGENT_NAME)["id"]
+    held_rows = [
+        r
+        for r in gw.recent_activity(agent_id, limit=20)
+        if r.get("tool") == "trigger_deployment" and r.get("decision") == "held"
+    ]
+    assert held_rows
+    assert held_rows[0].get("code") == "approval_required_safety_tier"
+
     assert_no_credential_leaks(agent.trace, ignore_substrings=(token, OWNER_KEY))
+
+
+def test_propose_irreversible_autofix_held_with_safety_code(app):
+    """Irreversible Propose tools still wait for safety approval at every level."""
+    _seed_goal_linked_task()
+    _, token = gw.connect_agent(AGENT_NAME, "propose", projects={"BIG": "propose"})
+    agent = ExternalMcpClient(app.test_client(), token)
+    result = agent.call_tool(
+        "autofix_pr",
+        {"project_key": "BIG", "repo": "mckort/bigas", "pr_number": 1},
+    )
+    assert result.get("isError") is False
+    structured = result.get("structuredContent") or {}
+    assert structured.get("status") == "pending_approval"
+
+    agent_id = gw.get_agent(AGENT_NAME)["id"]
+    held_rows = [
+        r for r in gw.recent_activity(agent_id, limit=20) if r.get("tool") == "autofix_pr" and r.get("decision") == "held"
+    ]
+    assert held_rows
+    assert held_rows[0].get("code") == "approval_required_safety_tier"

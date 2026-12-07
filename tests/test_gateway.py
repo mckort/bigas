@@ -10,7 +10,16 @@ from bigas.gateway import service as gw
 from bigas.gateway import services as gw_services
 from bigas.gateway.store import reset_gateway_store_for_tests
 from bigas.gateway import tiers
-from bigas.gateway.tiers import ACT, IRREVERSIBLE_TOOLS, LOOK, NEVER, PROPOSE, tool_tier
+from bigas.gateway.tiers import (
+    ACT,
+    FINANCIAL_TOOLS,
+    IRREVERSIBLE_TOOLS,
+    LOOK,
+    NEVER,
+    PROPOSE,
+    TOOL_TIERS,
+    tool_tier,
+)
 from bigas.oauth.store import reset_oauth_store_for_tests
 
 OWNER_KEY = "owner-key-123"
@@ -106,6 +115,44 @@ def _call(client, token, name, arguments=None):
 
 
 # ------------------------------------------------------------------ tiers and policy
+
+
+def test_all_catalog_tools_explicitly_tiered():
+    catalog = gw_services.catalog_tool_names()
+    missing = sorted(t for t in catalog if t not in TOOL_TIERS)
+    assert not missing, f"Add explicit TOOL_TIERS entries: {missing}"
+
+
+def test_google_ads_health_check_tier():
+    assert tool_tier("google_ads_health_check") == LOOK
+
+
+def test_irreversible_and_financial_tools_are_cataloged():
+    catalog = gw_services.catalog_tool_names()
+    for name in IRREVERSIBLE_TOOLS | FINANCIAL_TOOLS:
+        assert name in catalog, name
+        assert name in TOOL_TIERS, name
+
+
+@pytest.mark.parametrize("tool", sorted(IRREVERSIBLE_TOOLS | FINANCIAL_TOOLS))
+def test_safety_tagged_tools_hold_at_operate_with_write(tool):
+    agent = _agent("operate")
+    defn = gw_services.service_for_tool(tool)
+    assert defn is not None, tool
+    agent["services"] = {**agent["services"], defn.id: gw_services.SERVICE_WRITE}
+    d = policy.decide(agent, tool, arguments={"project_key": "BIG"})
+    assert d.outcome == policy.HOLD, (tool, d.code, d.reason)
+    assert d.code == "approval_required_safety_tier"
+
+
+def test_ads_write_tools_require_financial_tag():
+    for sid, defn in gw_services.CATALOG.items():
+        if not sid.endswith("_ads"):
+            continue
+        for tool in defn.write_tools:
+            assert tool in FINANCIAL_TOOLS, (
+                f"{tool} is a write tool on {sid}; add it to FINANCIAL_TOOLS in tiers.py"
+            )
 
 
 def test_unknown_tools_need_approval_and_reads_are_look():

@@ -275,6 +275,14 @@ _SITE_ARG_KEYS = ("site_url", "url", "domain", "website", "site")
 _PROJECT_ARG_KEYS = ("project_key", "project_keys", "project", "jira_project_key")
 
 
+def catalog_tool_names() -> FrozenSet[str]:
+    """Every MCP tool listed in the outside-agent service catalog."""
+    names: Set[str] = set()
+    for defn in CATALOG.values():
+        names |= defn.read_tools | defn.write_tools
+    return frozenset(names)
+
+
 def catalog_for_api() -> List[Dict[str, Any]]:
     out = []
     for sid in sorted(CATALOG):
