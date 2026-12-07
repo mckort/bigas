@@ -74,6 +74,39 @@ def test_expired_claim_takeover_audit():
     assert "expired_claim_overtake" in events
 
 
+def test_same_claimer_refresh_does_not_crash():
+    """Regression: claim_refresh used to UnboundLocalError on unset detail."""
+    from bigas.tickets.claims import compute_claim_updates
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-905")
+    svc = TicketClaimService()
+    svc.claim("BIG-905", claimer_id="bigas-internal-worker", ttl_seconds=600)
+    ticket = store.get_ticket_by_key("BIG-905")
+    updates, event = compute_claim_updates(
+        ticket,
+        claimer_id="bigas-internal-worker",
+        assignee=None,
+        ttl_seconds=600,
+    )
+    assert event == "claim_refresh"
+    assert updates["claimed_by"] == "bigas-internal-worker"
+    assert claim_is_active({**ticket, **updates})
+
+
+def test_automation_claim_refresh_succeeds():
+    from bigas.tickets.claims import finish_automation_claim, try_automation_claim
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-906")
+    ok1, reason1 = try_automation_claim("BIG-906")
+    assert ok1, reason1
+    ok2, reason2 = try_automation_claim("BIG-906")
+    assert ok2, reason2
+    finish_automation_claim("BIG-906")
+    assert not claim_is_active(store.get_ticket_by_key("BIG-906"))
+
+
 def test_release_and_force_release():
     store = get_ticket_store()
     _seed_ticket(store, "BIG-902")
