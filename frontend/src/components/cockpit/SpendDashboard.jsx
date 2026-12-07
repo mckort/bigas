@@ -151,11 +151,30 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
             </p>
 
             <div className="grid gap-4 lg:grid-cols-2">
-              <Card title="By board project" hint="Repo / GCP map · BIG = shared ops">
+              <Card title="List-price by board project" hint="Repo / GCP map · BIG = shared ops">
                 <DonutChart rows={breakdown.projects} total={ai.week} empty="No project spend yet." />
               </Card>
               <Card title="By area" hint="Engineering, VCFA analysis, search, ops">
                 <DonutChart rows={breakdown.areas} total={ai.week} empty="No area spend yet." />
+              </Card>
+            </div>
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Card
+                title="GCP invoice by board project"
+                hint="Cloud Billing · SHARED_VM = multiple-websites-491407"
+              >
+                <DonutChart
+                  rows={breakdown.invoice?.projects}
+                  total={breakdown.invoice?.amount}
+                  empty="No invoice project totals yet."
+                />
+              </Card>
+              <Card title="GCP invoice by GCP project id" hint="Raw billing project.id">
+                <BarChart
+                  rows={breakdown.invoice?.gcp_projects}
+                  empty="No GCP project invoice rows yet."
+                />
               </Card>
             </div>
 
@@ -169,6 +188,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
                   ['by_area', 'Areas'],
                   ['by_feature', 'Features'],
                   ['by_app', 'Apps'],
+                  ['invoice_by_project', 'Invoice projects'],
                 ].map(([id, label]) => (
                   <button
                     key={id}
@@ -216,13 +236,16 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
               </Card>
             </div>
 
-            <Card title="Cloud invoice SKUs" hint="Billed Cloud Billing lines">
+            <Card title="Cloud invoice SKUs" hint="Billed Cloud Billing lines (not added to list-price)">
               {breakdown.invoice?.amount == null ? (
                 <p className="text-sm text-muted">Cloud billing is not set up.</p>
               ) : (
                 <>
                   <p className="text-sm mb-3">
                     {formatUsd(breakdown.invoice.amount)} this window
+                    {(breakdown.invoice.projects || []).some((p) => p.name === 'SHARED_VM')
+                      ? ' · includes Shared VM when billed'
+                      : ''}
                   </p>
                   <BarChart rows={breakdown.invoice.lines} empty="No invoice lines." />
                 </>

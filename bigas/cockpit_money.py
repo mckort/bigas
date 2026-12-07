@@ -53,6 +53,18 @@ _APP_LABELS = {
     "bigas": "Bigas",
     "vcfieldassistant": "VC Field Assistant",
 }
+_PROJECT_LABELS = {
+    "BIG": "BIG",
+    "VFA": "VFA",
+    "AURA": "AURA",
+    "SHARED_VM": "Shared VM (multi-site)",
+    "MYL": "MYL",
+    "FYDA": "FYDA",
+    "FRI": "FRI",
+    "REM": "REM",
+    "GPWW": "GPWW",
+    "POF": "POF",
+}
 _TIER_LABELS = {
     "judgment": "Pro",
     "helper": "Flash",
@@ -247,6 +259,7 @@ def _daily_series(events: list) -> Dict[str, Any]:
                 "by_area": {},
                 "by_feature": {},
                 "by_app": {},
+                "invoice_by_project": {},
             },
         )
         feature = str(event.get("feature") or "other")
@@ -256,6 +269,8 @@ def _daily_series(events: list) -> Dict[str, Any]:
         area = _feature_area(feature)
         if _is_invoice(event):
             bucket["invoice"] = float(bucket["invoice"]) + cost
+            inv_projects = bucket["invoice_by_project"]
+            inv_projects[project] = float(inv_projects.get(project) or 0) + cost
             continue
         bucket["list_price"] = float(bucket["list_price"]) + cost
         by_project = bucket["by_project"]
@@ -293,6 +308,9 @@ def _daily_series(events: list) -> Dict[str, Any]:
                 "by_area": {k: _num(v) for k, v in bucket["by_area"].items()},
                 "by_feature": {k: _num(v) for k, v in by_feature.items()},
                 "by_app": {k: _num(v) for k, v in bucket["by_app"].items()},
+                "invoice_by_project": {
+                    k: _num(v) for k, v in bucket["invoice_by_project"].items()
+                },
             }
         )
     return {"days": rows}
@@ -371,7 +389,7 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
         features, more = _rows(list_features, known=_FEATURE_LABELS, calls=calls, limit=_FEATURE_LIMIT)
         apps, _ = _rows(list_apps or {}, known=_APP_LABELS)
         tiers, _ = _rows(list_tiers or {}, known=_TIER_LABELS)
-        projects, _ = _rows(list_projects or {}, known={}, calls=project_calls)
+        projects, _ = _rows(list_projects or {}, known=_PROJECT_LABELS, calls=project_calls)
         areas, _ = _rows(list_areas or {}, known=_AREA_LABELS)
         if isinstance(daily, list):
             series = {
@@ -400,6 +418,11 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
                             for k, v in (row.get("by_app") or {}).items()
                             if _num(v) is not None
                         },
+                        "invoice_by_project": {
+                            str(k): _num(v)
+                            for k, v in (row.get("invoice_by_project") or {}).items()
+                            if _num(v) is not None
+                        },
                     }
                     for row in daily
                     if isinstance(row, dict) and row.get("date")
@@ -408,16 +431,34 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
         else:
             series = _daily_series(events) if events else {"days": []}
         lines = _invoice_lines(events) if events else []
+        invoice_projects, _ = _rows(
+            totals.get("invoice_by_project") or {},
+            known=_PROJECT_LABELS,
+            calls=project_calls,
+        )
+        if not invoice_projects and events:
+            inv_grouped = _sum_events(events, invoice=True)
+            invoice_projects, _ = _rows(
+                inv_grouped.get("projects") or {},
+                known=_PROJECT_LABELS,
+                calls=project_calls,
+            )
     elif events:
         grouped = _sum_events(events, invoice=False)
         providers, _ = _rows(grouped["providers"], known=_PROVIDER_LABELS)
         features, more = _rows(grouped["features"], known=_FEATURE_LABELS, calls=calls, limit=_FEATURE_LIMIT)
         apps, _ = _rows(grouped["apps"], known=_APP_LABELS)
         tiers, _ = _rows(grouped["tiers"], known=_TIER_LABELS)
-        projects, _ = _rows(grouped["projects"], known={}, calls=project_calls)
+        projects, _ = _rows(grouped["projects"], known=_PROJECT_LABELS, calls=project_calls)
         areas, _ = _rows(grouped["areas"], known=_AREA_LABELS)
         lines = _invoice_lines(events)
         series = _daily_series(events)
+        inv_grouped = _sum_events(events, invoice=True)
+        invoice_projects, _ = _rows(
+            inv_grouped.get("projects") or {},
+            known=_PROJECT_LABELS,
+            calls=project_calls,
+        )
     else:
         providers, _ = _rows(totals.get("by_provider"), known=_PROVIDER_LABELS)
         features, more = _rows(
@@ -425,7 +466,7 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
         )
         apps, _ = _rows(totals.get("by_app"), known=_APP_LABELS)
         tiers, _ = _rows(totals.get("by_model_tier"), known=_TIER_LABELS)
-        projects, _ = _rows(totals.get("by_project"), known={}, calls=project_calls)
+        projects, _ = _rows(totals.get("by_project"), known=_PROJECT_LABELS, calls=project_calls)
         area_map: Dict[str, float] = {}
         raw_features = totals.get("by_feature")
         feature_totals = raw_features if isinstance(raw_features, dict) else {}
@@ -438,6 +479,11 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
         areas, _ = _rows(area_map, known=_AREA_LABELS)
         lines = []
         series = {"days": []}
+        invoice_projects, _ = _rows(
+            totals.get("invoice_by_project") or {},
+            known=_PROJECT_LABELS,
+            calls=project_calls,
+        )
     return {
         "providers": providers,
         "features": features,
@@ -446,7 +492,19 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
         "projects": projects,
         "areas": areas,
         "model_tiers": tiers,
-        "invoice": {"amount": _num(totals.get("invoice_cost_usd")), "lines": lines},
+        "invoice": {
+            "amount": _num(totals.get("invoice_cost_usd")),
+            "lines": lines,
+            "projects": invoice_projects,
+            "gcp_projects": [
+                {"name": name, "label": name, "amount": _num(amount)}
+                for name, amount in sorted(
+                    (totals.get("invoice_by_gcp_project") or {}).items(),
+                    key=lambda kv: -(float(kv[1]) if isinstance(kv[1], (int, float)) else 0),
+                )
+                if _num(amount) is not None and abs(_num(amount) or 0) >= 0.005
+            ],
+        },
         "pull_requests": _pull_requests(report),
         "series": series,
     }

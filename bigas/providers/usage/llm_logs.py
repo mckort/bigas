@@ -39,13 +39,18 @@ _DEFAULT_EXTRA_USAGE_PROJECTS = (
     "multiple-websites-491407",
 )
 
+# Always scanned for Cloud Billing / logs even when BIGAS_LLM_USAGE_PROJECTS
+# overrides the default list (board key SHARED_VM).
+SHARED_VM_GCP_PROJECT = "multiple-websites-491407"
+
 
 def _usage_project_ids(home_project: str) -> List[str]:
     """Projects whose Cloud Logging llm_usage / GCP billing rows we scan.
 
-    ``BIGAS_LLM_USAGE_PROJECTS`` is a comma-separated override. Default is the
-    home GCP project plus VFA, AURA, and the shared multi-site VM so
-    ``fetch_ai_usage`` / CFO can attribute board-project cost.
+    ``BIGAS_LLM_USAGE_PROJECTS`` is a comma-separated override for the base
+    list. Default is the home GCP project plus VFA, AURA, and the shared
+    multi-site VM. ``multiple-websites-491407`` (SHARED_VM) is always appended
+    so single-VM invoice lines are not dropped by an incomplete override.
     """
     raw = (os.environ.get("BIGAS_LLM_USAGE_PROJECTS") or "").strip()
     if raw:
@@ -55,6 +60,8 @@ def _usage_project_ids(home_project: str) -> List[str]:
         for extra in _DEFAULT_EXTRA_USAGE_PROJECTS:
             if extra and extra != home_project:
                 ids.append(extra)
+    if SHARED_VM_GCP_PROJECT not in ids:
+        ids.append(SHARED_VM_GCP_PROJECT)
     seen = set()
     out: List[str] = []
     for pid in ids:
