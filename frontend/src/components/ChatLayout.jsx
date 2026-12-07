@@ -22,6 +22,7 @@ import {
 } from '../lib/api'
 import { logout } from '../lib/auth'
 import { featureEnabled } from '../lib/features'
+import { buildXIntentUrl, isShareablePrMessage } from '../lib/chatShareX'
 import { trackWeeklyActiveFounder } from '../lib/productAnalytics'
 
 function humanizeChatContent(content) {
@@ -420,6 +421,24 @@ function formatMessageTime(iso) {
   })
 }
 
+function ShareOnXButton({ message }) {
+  const href = buildXIntentUrl(message)
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="Share completion on X"
+      className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-full bg-[#0f0f0f] text-white text-sm font-medium px-4 py-2.5 min-h-[44px] hover:bg-black transition-colors"
+    >
+      <svg aria-hidden="true" className="w-4 h-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+      </svg>
+      Share on X
+    </a>
+  )
+}
+
 const MessageBubble = memo(function MessageBubble({ message, agentIcon, onProposalResolved, threadId }) {
   const isUser = message.role === 'user'
   const isSystem = message.role === 'system'
@@ -427,6 +446,7 @@ const MessageBubble = memo(function MessageBubble({ message, agentIcon, onPropos
   const isHandoff = meta.type === 'handoff'
   const showResolved =
     meta.type === 'action_proposal' && meta.status && meta.status !== 'pending'
+  const showShareOnX = isShareablePrMessage(message)
   const stamp = formatMessageTime(message.created_at)
 
   return (
@@ -470,6 +490,7 @@ const MessageBubble = memo(function MessageBubble({ message, agentIcon, onPropos
           {showResolved && (
             <p className="mt-2 text-xs text-muted capitalize">{meta.status}</p>
           )}
+          {showShareOnX && <ShareOnXButton message={message} />}
         </div>
         {stamp ? (
           <time
