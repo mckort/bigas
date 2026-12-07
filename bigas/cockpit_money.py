@@ -390,6 +390,8 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
     """
     totals = report.get("totals") if isinstance(report.get("totals"), dict) else {}
     events = report.get("events") if isinstance(report.get("events"), list) else []
+    from bigas.providers.usage.gcp_billing import shared_vm_billing_monitored
+
     calls = _call_counts(totals.get("activity_by_feature"))
     project_calls = _call_counts(totals.get("activity_by_project"))
 
@@ -451,14 +453,12 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
         invoice_projects, _ = _rows(
             totals.get("invoice_by_project") or {},
             known=_PROJECT_LABELS,
-            calls=project_calls,
         )
         if not invoice_projects and events:
             inv_grouped = _sum_events(events, invoice=True)
             invoice_projects, _ = _rows(
                 inv_grouped.get("projects") or {},
                 known=_PROJECT_LABELS,
-                calls=project_calls,
             )
     elif events:
         grouped = _sum_events(events, invoice=False)
@@ -474,7 +474,6 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
         invoice_projects, _ = _rows(
             inv_grouped.get("projects") or {},
             known=_PROJECT_LABELS,
-            calls=project_calls,
         )
     else:
         providers, _ = _rows(totals.get("by_provider"), known=_PROVIDER_LABELS)
@@ -499,7 +498,6 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
         invoice_projects, _ = _rows(
             totals.get("invoice_by_project") or {},
             known=_PROJECT_LABELS,
-            calls=project_calls,
         )
     invoice_gcp = totals.get("invoice_by_gcp_project")
     if not isinstance(invoice_gcp, dict) or not invoice_gcp:
@@ -516,6 +514,7 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
             "amount": _num(totals.get("invoice_cost_usd")),
             "lines": lines,
             "projects": invoice_projects,
+            "shared_vm_monitored": shared_vm_billing_monitored(),
             "gcp_projects": [
                 {"name": name, "label": name, "amount": _num(amount)}
                 for name, amount in sorted(
@@ -828,15 +827,19 @@ def _ai_breakdown_has_dashboard(value: Dict[str, Any]) -> bool:
 
     Pre-BIG-271 cache rows still have feature/provider totals but omit
     projects, areas, and daily series — the dashboard would look empty.
+    Snapshots without ``invoice.shared_vm_monitored`` are rebuilt so the
+    Shared VM status follows this install's billing-export hosts.
     """
     ai = value.get("ai") if isinstance(value.get("ai"), dict) else {}
     if not ai.get("configured") or ai.get("error"):
         return True
     breakdown = ai.get("breakdown") if isinstance(ai.get("breakdown"), dict) else {}
+    invoice = breakdown.get("invoice") if isinstance(breakdown.get("invoice"), dict) else {}
     return (
         isinstance(breakdown.get("projects"), list)
         and isinstance(breakdown.get("areas"), list)
         and isinstance((breakdown.get("series") or {}).get("days"), list)
+        and "shared_vm_monitored" in invoice
     )
 
 

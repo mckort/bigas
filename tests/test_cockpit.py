@@ -1557,7 +1557,11 @@ def test_money_cache_store_uses_cloud_run_project_and_reset_rereads_env(monkeypa
     assert out["ai"]["week"] == 5.0
     assert out["ai"]["top"][0] == {"name": "tavily", "amount": 3.0}
     assert out["ai"]["breakdown"]["providers"] == [{"name": "tavily", "label": "Tavily", "amount": 3.0}]
-    assert out["ai"]["breakdown"]["invoice"] == {"amount": None, "lines": []}
+    assert out["ai"]["breakdown"]["invoice"]["amount"] is None
+    assert out["ai"]["breakdown"]["invoice"]["lines"] == []
+    assert out["ai"]["breakdown"]["invoice"]["projects"] == []
+    assert out["ai"]["breakdown"]["invoice"]["gcp_projects"] == []
+    assert "shared_vm_monitored" in out["ai"]["breakdown"]["invoice"]
     assert out["ai"]["errors"] == ["cursor blew up", "llm_logs"]
     cockpit_money.reset_cache_for_tests()
 
@@ -1644,6 +1648,7 @@ def test_money_summary_builds_daily_series_for_spend_dashboard(monkeypatch):
 
     cockpit_money.reset_cache_for_tests()
     monkeypatch.setenv("BIGAS_USAGE_PROVIDERS", "llm_logs,gcp_billing")
+    monkeypatch.setenv("BIGAS_GCP_BILLING_PROJECTS", "")
     monkeypatch.delenv("ACCOUNTED_CFO_COMPANIES", raising=False)
     report = {
         "days": 7,
@@ -1751,6 +1756,8 @@ def test_money_summary_builds_daily_series_for_spend_dashboard(monkeypatch):
         "VFA": 4.0,
         "SHARED_VM": 3.0,
     }
+    assert all("calls" not in row for row in ai["breakdown"]["invoice"]["projects"])
+    assert ai["breakdown"]["invoice"]["shared_vm_monitored"] is True
     assert {row["name"]: row["amount"] for row in ai["breakdown"]["invoice"]["gcp_projects"]} == {
         "vcfieldassistant": 4.0,
         "multiple-websites-491407": 3.0,
@@ -1812,6 +1819,63 @@ def test_daily_series_adds_tail_spend_to_existing_other_feature():
     assert "tail_a" not in day["by_feature"]
     assert "tail_b" not in day["by_feature"]
     assert round(sum(day["by_feature"].values()), 2) == day["list_price"]
+
+
+def test_invoice_project_rows_do_not_use_ai_call_counts():
+    """Invoice board rows are cloud dollars, not llm_logs call counts."""
+    from bigas.cockpit_money import _spend_breakdown
+
+    out = _spend_breakdown(
+        {
+            "totals": {
+                "list_price_by_provider": {"llm_logs": 2.0},
+                "list_price_by_project": {"VFA": 2.0},
+                "invoice_by_project": {"VFA": 4.0, "SHARED_VM": 3.0},
+                "invoice_cost_usd": 7.0,
+                "activity_by_project": {"VFA": 9, "SHARED_VM": 8},
+            },
+            "events": [],
+        }
+    )
+    assert all("calls" not in row for row in out["invoice"]["projects"])
+    assert out["projects"][0]["calls"] == 9
+
+
+def test_invoice_rows_from_events_ignore_activity_call_counts():
+    from bigas.cockpit_money import _spend_breakdown
+
+    out = _spend_breakdown(
+        {
+            "totals": {"activity_by_project": {"SHARED_VM": 4, "VFA": 2}},
+            "events": [
+                {
+                    "provider": "gcp_billing",
+                    "feature": "gcp.compute",
+                    "started_at": "2026-12-02T12:00:00Z",
+                    "est_cost_usd": 3.0,
+                    "cost_estimate": False,
+                    "meta": {
+                        "cost_kind": "invoice",
+                        "gcp_project": "multiple-websites-491407",
+                    },
+                }
+            ],
+        }
+    )
+    assert out["invoice"]["projects"]
+    assert all("calls" not in row for row in out["invoice"]["projects"])
+
+
+def test_spend_breakdown_shared_vm_flag_follows_billing_projects(monkeypatch):
+    from bigas.cockpit_money import _spend_breakdown
+
+    monkeypatch.setenv("BIGAS_GCP_BILLING_PROJECTS", "demo-proj")
+    out = _spend_breakdown({"totals": {"invoice_cost_usd": 1.0}, "events": []})
+    assert out["invoice"]["shared_vm_monitored"] is False
+
+    monkeypatch.setenv("BIGAS_GCP_BILLING_PROJECTS", "")
+    out = _spend_breakdown({"totals": {"invoice_cost_usd": 1.0}, "events": []})
+    assert out["invoice"]["shared_vm_monitored"] is True
 
 
 def test_spend_breakdown_invoice_gcp_projects_from_events_when_totals_omit_them():

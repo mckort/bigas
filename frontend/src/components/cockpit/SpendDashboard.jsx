@@ -81,6 +81,12 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
   const sharedVmInInvoice =
     (invoice.projects || []).some((p) => p.name === 'SHARED_VM') ||
     (invoice.gcp_projects || []).some((p) => p.name === 'multiple-websites-491407')
+  let sharedVmNote = ''
+  if (sharedVmInInvoice) {
+    sharedVmNote = ' · includes Shared VM'
+  } else if (invoice.shared_vm_monitored === true) {
+    sharedVmNote = ' · no Shared VM spend in this window (first export rows can take a few hours)'
+  }
   const seriesDays = breakdown.series?.days || []
   const change =
     ai?.change_pct == null
@@ -248,9 +254,7 @@ export default function SpendDashboard({ onBack, onOpenSettings, onLogout }) {
                 <>
                   <p className="text-sm mb-3">
                     {formatUsd(breakdown.invoice.amount)} this window
-                    {sharedVmInInvoice
-                      ? ' · includes Shared VM'
-                      : ' · no Shared VM spend in this window (first export rows can take a few hours)'}
+                    {sharedVmNote}
                   </p>
                   <BarChart rows={breakdown.invoice.lines} empty="No invoice lines." />
                 </>
