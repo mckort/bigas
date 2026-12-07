@@ -468,6 +468,10 @@ export async function fetchCockpitMarketing() {
   return apiFetch('/api/cockpit/marketing')
 }
 
+export async function fetchSocialPostsSummary() {
+  return apiFetch('/api/social-posts/summary')
+}
+
 export async function fetchSocialPosts({ projectKey = '', channel = '', status = '', ensureCatalog = false } = {}) {
   const params = new URLSearchParams()
   if (projectKey) params.set('project_key', projectKey)

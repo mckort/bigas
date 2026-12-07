@@ -2,14 +2,16 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   fetchSocialPosts,
   fetchSocialPostsSchedule,
+  fetchSocialPostsSummary,
   patchSocialPost,
   seedSocialPosts,
   updateSocialPostsSchedule,
 } from '../lib/api'
+import { fromDatetimeLocalValue, toDatetimeLocalValue } from '../lib/datetimeLocal'
 import { SettingsButton } from './AgentSettings'
 import ThemeToggle from './ThemeToggle'
 
-const STATUSES = ['scheduled', 'posted', 'paused', 'failed', 'cancelled']
+const STATUSES = ['scheduled', 'publishing', 'posted', 'paused', 'failed', 'cancelled']
 
 function formatWhen(iso) {
   if (!iso) return '—'
@@ -29,14 +31,14 @@ function formatWhen(iso) {
 function PostCard({ post, onSaved }) {
   const [text, setText] = useState(post.text || '')
   const [status, setStatus] = useState(post.status || 'scheduled')
-  const [scheduledAt, setScheduledAt] = useState((post.scheduled_at || '').slice(0, 16))
+  const [scheduledAt, setScheduledAt] = useState(toDatetimeLocalValue(post.scheduled_at))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
     setText(post.text || '')
     setStatus(post.status || 'scheduled')
-    setScheduledAt((post.scheduled_at || '').slice(0, 16))
+    setScheduledAt(toDatetimeLocalValue(post.scheduled_at))
   }, [post.post_id, post.text, post.status, post.scheduled_at])
 
   const save = async () => {
@@ -44,9 +46,8 @@ function PostCard({ post, onSaved }) {
     setError('')
     try {
       const body = { text, status }
-      if (scheduledAt) {
-        body.scheduled_at = new Date(scheduledAt).toISOString()
-      }
+      const iso = fromDatetimeLocalValue(scheduledAt)
+      if (iso) body.scheduled_at = iso
       const data = await patchSocialPost(post.post_id, body)
       onSaved(data.post)
     } catch (e) {
@@ -61,7 +62,7 @@ function PostCard({ post, onSaved }) {
       <div className="flex flex-wrap items-start gap-2 justify-between min-w-0">
         <div className="min-w-0 flex-1">
           <p className="text-xs text-muted">
-            {post.catalog_id || post.post_id} · {post.pillar || 'Tip'} · {post.char_count || text.length} chars
+            {post.catalog_id || post.post_id} · {post.pillar || 'Tip'} · {text.length} chars
           </p>
           <p className="text-[11px] text-muted">
             @{post.account || '?'} · {formatWhen(post.scheduled_at)}
@@ -114,10 +115,12 @@ function PostCard({ post, onSaved }) {
 
 export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettings }) {
   const [posts, setPosts] = useState([])
+  const [projectSummaries, setProjectSummaries] = useState([])
   const [schedule, setSchedule] = useState(null)
   const [projectKey, setProjectKey] = useState('BIG')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [seeding, setSeeding] = useState(false)
   const [scheduleHour, setScheduleHour] = useState(14)
   const [weekdaysOnly, setWeekdaysOnly] = useState(true)
@@ -125,12 +128,15 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
+    setNotice('')
     try {
-      const [list, sched] = await Promise.all([
+      const [list, sched, summary] = await Promise.all([
         fetchSocialPosts({ projectKey, ensureCatalog: true }),
         fetchSocialPostsSchedule(projectKey),
+        fetchSocialPostsSummary(),
       ])
       setPosts(list.posts || [])
+      setProjectSummaries(summary.projects || [])
       setSchedule(sched)
       setScheduleHour(sched.post_hour_utc ?? 14)
       setWeekdaysOnly(sched.weekdays_only !== false)
@@ -146,17 +152,26 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
   }, [load])
 
   const projectOptions = useMemo(() => {
-    const keys = new Set(posts.map((p) => p.project_key).filter(Boolean))
+    const keys = new Set(projectSummaries.map((p) => p.project_key).filter(Boolean))
+    for (const post of posts) {
+      if (post.project_key) keys.add(post.project_key)
+    }
     keys.add(projectKey)
     return Array.from(keys).sort()
-  }, [posts, projectKey])
+  }, [projectSummaries, posts, projectKey])
 
   const runSeed = async () => {
     setSeeding(true)
     setError('')
+    setNotice('')
     try {
-      await seedSocialPosts('ai-team-tips')
+      const result = await seedSocialPosts('ai-team-tips')
       await load()
+      if (result?.skipped) {
+        setNotice('AI team tips are already loaded.')
+      } else if (result?.seeded) {
+        setNotice(`Loaded ${result.seeded} AI team tips.`)
+      }
     } catch (e) {
       setError(e.message || 'Seed failed')
     } finally {
@@ -261,6 +276,7 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
             </section>
           )}
           {loading && <p className="text-sm text-muted">Loading…</p>}
+          {notice && <p className="text-sm text-muted">{notice}</p>}
           {error && <p className="text-sm text-red-600">{error}</p>}
           {!loading && !error && posts.length === 0 && (
             <p className="text-sm text-muted">No posts yet. Load the AI team tips catalog to fill the queue.</p>

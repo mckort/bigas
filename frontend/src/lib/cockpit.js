@@ -1,4 +1,5 @@
 import { createThread, fetchThreads, sendMessage } from './api'
+export { timeAgo } from './timeAgo.js'
 
 /** The agent's most recent thread, creating one when none exists. */
 export async function openAgentThread(agentId) {
@@ -23,19 +24,6 @@ export async function sendToAgent(agentId, content) {
   const threadId = await openAgentThread(agentId)
   await sendMessage(threadId, content, `cockpit-${Date.now()}`)
   return threadId
-}
-
-export function timeAgo(iso, now = Date.now()) {
-  if (!iso) return ''
-  const t = new Date(iso).getTime()
-  if (Number.isNaN(t)) return ''
-  const sec = Math.max(0, Math.round((now - t) / 1000))
-  if (sec < 60) return 'now'
-  const min = Math.round(sec / 60)
-  if (min < 60) return `${min}m`
-  const hrs = Math.round(min / 60)
-  if (hrs < 48) return `${hrs}h`
-  return `${Math.round(hrs / 24)}d`
 }
 
 export function cursorPrompt(ticket) {
