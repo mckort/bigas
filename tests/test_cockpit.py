@@ -1798,6 +1798,29 @@ def test_spend_breakdown_skips_non_dict_feature_totals():
     assert out["series"] == {"days": []}
 
 
+def test_spend_breakdown_partial_list_price_totals_do_not_raise():
+    """Missing or non-dict list-price maps must not break the dashboard payload."""
+    from bigas.cockpit_money import _spend_breakdown
+
+    out = _spend_breakdown(
+        {
+            "totals": {
+                "list_price_by_provider": {"cursor": 3.0},
+                "list_price_by_app": None,
+                "list_price_by_model_tier": ["not-a-map"],
+                "invoice_cost_usd": None,
+            },
+            "events": [],
+        }
+    )
+    assert out["providers"] == [{"name": "cursor", "label": "Cursor", "amount": 3.0}]
+    assert out["apps"] == []
+    assert out["model_tiers"] == []
+    assert out["projects"] == []
+    assert out["areas"] == []
+    assert out["features"] == []
+
+
 def test_money_agent_status_uses_full_feature_totals(monkeypatch):
     """Implement cost must come from totals.by_feature, not the top-N drawer."""
     from bigas import cockpit_money

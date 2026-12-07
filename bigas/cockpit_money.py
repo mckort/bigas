@@ -369,10 +369,10 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(list_providers, dict) or isinstance(list_features, dict):
         providers, _ = _rows(list_providers, known=_PROVIDER_LABELS)
         features, more = _rows(list_features, known=_FEATURE_LABELS, calls=calls, limit=_FEATURE_LIMIT)
-        apps, _ = _rows(list_apps, known=_APP_LABELS)
-        tiers, _ = _rows(list_tiers, known=_TIER_LABELS)
-        projects, _ = _rows(list_projects, known={}, calls=project_calls)
-        areas, _ = _rows(list_areas, known=_AREA_LABELS)
+        apps, _ = _rows(list_apps or {}, known=_APP_LABELS)
+        tiers, _ = _rows(list_tiers or {}, known=_TIER_LABELS)
+        projects, _ = _rows(list_projects or {}, known={}, calls=project_calls)
+        areas, _ = _rows(list_areas or {}, known=_AREA_LABELS)
         if isinstance(daily, list):
             series = {
                 "days": [
