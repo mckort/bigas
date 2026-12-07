@@ -36,6 +36,7 @@ import AgentRunsPanel from './AgentRunsPanel'
 import OutsideAgents, { GatewayApprovals, useGateway } from './OutsideAgents'
 import TicketAgentRuns from './TicketAgentRuns'
 import GoalsStrip from './cockpit/GoalsStrip'
+import HeartbeatsPanel from './cockpit/HeartbeatsPanel'
 import ActorBadge from './ActorBadge'
 
 const POLL_MS = 15000
@@ -60,6 +61,7 @@ const KIND_STYLE = {
   design: { icon: '◇', cls: 'bg-accent-muted text-accent', verb: 'Approve' },
   final: { icon: '✓', cls: 'bg-green-500/15 text-green-600 dark:text-green-400', verb: 'Done' },
   ship: { icon: '🚀', cls: 'bg-violet-500/15 text-violet-600 dark:text-violet-400', verb: 'Review' },
+  heartbeat: { icon: '♥', cls: 'bg-rose-500/15 text-rose-600 dark:text-rose-400', verb: 'Details' },
 }
 
 const TABS = [
@@ -157,15 +159,18 @@ function KindIcon({ kind }) {
 
 function itemTitle(item) {
   if (item.type === 'ticket') return item.ticket.title
+  if (item.type === 'heartbeat') return item.title
   return item.title
 }
 
 function itemKey(item) {
   if (item.type === 'ticket') return item.ticket.key
+  if (item.type === 'heartbeat') return 'HB'
   return item.project_key
 }
 
 function itemSub(item) {
+  if (item.type === 'heartbeat') return [item.label, item.message].filter(Boolean).join(' · ')
   if (item.type === 'ticket') {
     const parts = [item.label, item.ticket.board_name]
     return parts.filter(Boolean).join(' · ')
@@ -182,6 +187,7 @@ function NeedRow({ item, now, busy, onOpen, onPrimary, onSendBack, embedded = fa
   const drag = useRef({ x0: null, dx: 0, moved: false, suppressUntil: 0 })
   const style = KIND_STYLE[item.kind] || KIND_STYLE.design
   const canSendBack = item.type === 'ticket'
+  const isHeartbeat = item.type === 'heartbeat'
 
   const reset = () => {
     const moved = drag.current.moved
@@ -280,7 +286,7 @@ function NeedRow({ item, now, busy, onOpen, onPrimary, onSendBack, embedded = fa
           <span className="text-[11px] text-muted w-9 text-right flex-none">{timeAgo(item.since, now)}</span>
         </div>
         <div className={embedded ? 'hidden sm:flex gap-1.5 mt-2 pl-12' : 'hidden sm:flex gap-1.5 flex-none'}>
-          {canSendBack && item.kind !== 'final' && (
+          {!isHeartbeat && canSendBack && item.kind !== 'final' && (
             <button
               type="button"
               disabled={busy}
@@ -293,17 +299,19 @@ function NeedRow({ item, now, busy, onOpen, onPrimary, onSendBack, embedded = fa
               Send back
             </button>
           )}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={(e) => {
-              e.stopPropagation()
-              onPrimary(item)
-            }}
-            className={`${item.kind === 'ship' ? 'btn-accent' : 'btn-secondary'} text-xs px-2.5 py-1 min-h-[32px]`}
-          >
-            {busy ? '…' : style.verb}
-          </button>
+          {!isHeartbeat ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation()
+                onPrimary(item)
+              }}
+              className={`${item.kind === 'ship' ? 'btn-accent' : 'btn-secondary'} text-xs px-2.5 py-1 min-h-[32px]`}
+            >
+              {busy ? '…' : style.verb}
+            </button>
+          ) : null}
         </div>
       </div>
     </li>
@@ -325,9 +333,14 @@ function groupNeedsByProject(items, shipRows) {
   }
   const groups = new Map()
   for (const item of items) {
-    const key = projectOf(item) || 'Other'
+    const key =
+      item.type === 'heartbeat' ? 'HEARTBEAT' : projectOf(item) || 'Other'
     if (!groups.has(key)) {
-      groups.set(key, { key, name: names[key] || boardNameOf(item) || key, items: [] })
+      const label =
+        key === 'HEARTBEAT'
+          ? 'Heartbeats'
+          : names[key] || boardNameOf(item) || key
+      groups.set(key, { key, name: label, items: [] })
     }
     groups.get(key).items.push(item)
   }
@@ -2299,11 +2312,15 @@ export default function CockpitLayout({ user, onSwitchView, onOpenSettings, onOp
   }, [pollTrack.threadId, pollTrack.phase, pollTrack.since, pollTrack.token, load, publishCommandRun, reportCommandPollError])
 
   const openNeed = (item) => {
+    if (item.type === 'heartbeat') {
+      setDrawer({ type: 'heartbeat', item })
+      return
+    }
     setComment('')
     setDrawer({ type: item.type === 'ticket' ? 'ticket' : 'deploy', item })
   }
   const primaryNeed = (item) => {
-    if (item.type === 'deploy_confirm') return openNeed(item)
+    if (item.type === 'heartbeat' || item.type === 'deploy_confirm') return openNeed(item)
     return moveTicket(item, item.approve_status, {
       message: `${item.ticket.key} → ${item.approve_status.replace(' (AI)', '')}`,
     })
@@ -2390,7 +2407,17 @@ export default function CockpitLayout({ user, onSwitchView, onOpenSettings, onOp
   let drawerBody = null
   let drawerFooter = null
   let drawerBack = null
-  if (drawer?.type === 'ticket') {
+  if (drawer?.type === 'heartbeat') {
+    drawerTitle = drawer.item?.title || 'Heartbeat'
+    drawerBody = (
+      <div className="space-y-2 text-sm">
+        <p>{drawer.item?.message}</p>
+        {drawer.item?.interval_label ? (
+          <p className="text-muted text-xs">Expected cadence: {drawer.item.interval_label}</p>
+        ) : null}
+      </div>
+    )
+  } else if (drawer?.type === 'ticket') {
     const { item } = drawer
     const busy = busyIds.has(item.id)
     drawerTitle = (
@@ -3015,6 +3042,8 @@ export default function CockpitLayout({ user, onSwitchView, onOpenSettings, onOp
           </Section>
 
           <OutsideAgents gateway={gateway} Section={Section} Drawer={Drawer} mobileTab={tab} showToast={showToast} />
+
+          <HeartbeatsPanel Section={Section} mobileTab={tab} showToast={showToast} />
 
           <Section id="weekly" title="Weekly" pane="week" mobileTab={tab}>
             <div className={CARD_GRID}>

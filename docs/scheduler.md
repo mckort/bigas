@@ -51,10 +51,22 @@ If GPWW OKR cards appear **every Monday at 08:00 UTC** but monthly research was 
 2. Delete or retarget any weekly job that calls `monthly_okr_research`, `monthly_okr_impact_review`, or reuses the old combined pulse+plan body without `propose_work: false`.
 3. Move LLM eval off Mondays: `bigas-eval-okr-goal-loop` must use `0 16 1 * *`, not `0 7 * * 1`.
 
+## Cockpit heartbeats
+
+The cockpit **Heartbeats** panel lists every job in `bigas/heartbeats.py` (code-defined registry, not GCP discovery). Each run records `last_run_at`, `last_status` (`success`, `failed`, or `skipped`), and optional `last_error` in the `heartbeats` Firestore collection (memory fallback locally).
+
+- **Next run** is computed from the cron expression and `Europe/Stockholm` when you open the panel.
+- **Soft disable:** turn a job off in the cockpit toggle. The HTTP handler returns `{"skipped":"disabled"}` and records `skipped`; the Cloud Scheduler job in GCP is unchanged.
+- **Needs you:** when an enabled job has run at least once and misses more than **2×** its interval, the cockpit shows an informational heartbeat warning until the next successful run.
+
+Outside agents that poll the gateway appear here when you set `heartbeat_interval_sec` and an optional `role` on the agent (cockpit → Outside agents → open agent).
+
 ## Related code
 
 | Path | Role |
 | --- | --- |
+| `bigas/heartbeats.py` | Job registry, cron helpers, scheduler decorator |
+| `bigas/heartbeats_store.py` | Last-run state and enable toggle |
 | `bigas/okr/pulse.py` | Mechanical Monday scoreboard |
 | `bigas/okr/scheduled.py` | Batch runners for scheduler HTTP targets |
 | `bigas/okr/engine.py` | In-progress loop, `card_cap`, research/plan on drag |
