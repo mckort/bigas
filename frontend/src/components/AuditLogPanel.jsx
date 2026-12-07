@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchGatewayAudit } from '../lib/api'
-
-const TEXT_FILTER_DEBOUNCE_MS = 300
 import {
   DECISIONS,
   EXEC_STATUSES,
@@ -9,6 +7,8 @@ import {
   execStatusBadgeClass,
   formatAuditTime,
 } from '../lib/gatewayAudit'
+
+const TEXT_FILTER_DEBOUNCE_MS = 300
 
 function Badge({ text, className }) {
   if (!text) return <span className="text-muted">—</span>
@@ -229,64 +229,70 @@ export default function AuditLogPanel({ Section, Drawer, mobileTab, agents = [],
         <p className="text-sm text-muted">No audit entries match these filters yet.</p>
       )}
       {!loading && items.length > 0 && (
-        <div className="overflow-x-auto -mx-1 px-1">
-          <table className="w-full min-w-[36rem] text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wide text-muted">
-                <th className="py-2 pr-2 font-semibold">Time</th>
-                <th className="py-2 pr-2 font-semibold">Agent</th>
-                <th className="py-2 pr-2 font-semibold">Tool</th>
-                <th className="py-2 pr-2 font-semibold hidden md:table-cell">Scope</th>
-                <th className="py-2 pr-2 font-semibold hidden lg:table-cell">Tier</th>
-                <th className="py-2 pr-2 font-semibold">Decision</th>
-                <th className="py-2 font-semibold">Exec</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((row) => {
-                const scope = [row.project_key, row.service].filter(Boolean).join(' · ') || '—'
-                return (
-                  <tr key={`${row.agent_id}:${row.id}`} className="border-t border-border">
-                    <td className="py-2 pr-2 align-top whitespace-nowrap text-xs text-muted">
-                      <button
-                        type="button"
-                        className="text-left hover:text-accent min-h-[44px] py-2"
-                        onClick={() => setDetail(row)}
-                      >
-                        {formatAuditTime(row.ts)}
-                      </button>
-                    </td>
-                    <td className="py-2 pr-2 align-top">
-                      <button
-                        type="button"
-                        className="text-left hover:text-accent min-h-[44px] py-1"
-                        onClick={() => setDetail(row)}
-                      >
-                        <span className="font-medium block truncate max-w-[8rem] sm:max-w-[10rem]">
-                          {row.agent_name || row.agent_id}
-                        </span>
-                      </button>
-                    </td>
-                    <td className="py-2 pr-2 align-top font-mono text-xs">
-                      <button type="button" className="text-left hover:text-accent min-h-[44px] py-1" onClick={() => setDetail(row)}>
-                        {row.tool}
-                      </button>
-                    </td>
-                    <td className="py-2 pr-2 align-top text-xs text-muted hidden md:table-cell">{scope}</td>
-                    <td className="py-2 pr-2 align-top text-xs hidden lg:table-cell">
-                      {[row.tier, row.access_level].filter(Boolean).join(' / ') || '—'}
-                    </td>
-                    <td className="py-2 pr-2 align-top">
-                      <Badge text={row.decision} className={decisionBadgeClass(row.decision)} />
-                    </td>
-                    <td className="py-2 align-top">
-                      <Badge text={row.exec_status} className={execStatusBadgeClass(row.exec_status)} />
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+        <div className="relative">
+          <div className="overflow-x-auto -mx-1 px-1">
+            <table className="w-full min-w-[36rem] text-sm">
+              <thead>
+                <tr className="text-left text-[11px] uppercase tracking-wide text-muted">
+                  <th className="py-2 pr-2 font-semibold">Time</th>
+                  <th className="py-2 pr-2 font-semibold">Agent</th>
+                  <th className="py-2 pr-2 font-semibold">Tool</th>
+                  <th className="py-2 pr-2 font-semibold hidden md:table-cell">Scope</th>
+                  <th className="py-2 pr-2 font-semibold hidden lg:table-cell">Tier</th>
+                  <th className="py-2 pr-2 font-semibold">Decision</th>
+                  <th className="py-2 font-semibold">Exec</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((row) => {
+                  const scope = [row.project_key, row.service].filter(Boolean).join(' · ') || '—'
+                  return (
+                    <tr key={`${row.agent_id}:${row.id}`} className="border-t border-border">
+                      <td className="py-2 pr-2 align-top whitespace-nowrap text-xs text-muted">
+                        <button
+                          type="button"
+                          className="text-left hover:text-accent min-h-[44px] py-2"
+                          onClick={() => setDetail(row)}
+                        >
+                          {formatAuditTime(row.ts)}
+                        </button>
+                      </td>
+                      <td className="py-2 pr-2 align-top">
+                        <button
+                          type="button"
+                          className="text-left hover:text-accent min-h-[44px] py-1"
+                          onClick={() => setDetail(row)}
+                        >
+                          <span className="font-medium block truncate max-w-[8rem] sm:max-w-[10rem]">
+                            {row.agent_name || row.agent_id}
+                          </span>
+                        </button>
+                      </td>
+                      <td className="py-2 pr-2 align-top font-mono text-xs">
+                        <button type="button" className="text-left hover:text-accent min-h-[44px] py-1" onClick={() => setDetail(row)}>
+                          {row.tool}
+                        </button>
+                      </td>
+                      <td className="py-2 pr-2 align-top text-xs text-muted hidden md:table-cell">{scope}</td>
+                      <td className="py-2 pr-2 align-top text-xs hidden lg:table-cell">
+                        {[row.tier, row.access_level].filter(Boolean).join(' / ') || '—'}
+                      </td>
+                      <td className="py-2 pr-2 align-top">
+                        <Badge text={row.decision} className={decisionBadgeClass(row.decision)} />
+                      </td>
+                      <td className="py-2 align-top">
+                        <Badge text={row.exec_status} className={execStatusBadgeClass(row.exec_status)} />
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div
+            className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-elevated to-transparent sm:hidden"
+            aria-hidden="true"
+          />
         </div>
       )}
       {nextCursor && !loading && (
