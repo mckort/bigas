@@ -5,12 +5,18 @@ set, only those accounts may manage agents and approve.
 """
 from __future__ import annotations
 
+import logging
+import math
+
 from flask import Blueprint, current_app, g, jsonify, request
 
 from bigas.chat.auth import chat_admin_emails, is_chat_admin, require_chat_auth
-from bigas.gateway import budget, policy, services as gw_services
+from bigas.gateway import audit_api, budget, policy, services as gw_services
 from bigas.gateway import service as gw
+from bigas.gateway.store import valid_audit_cursor
 from bigas.mcp_urls import mcp_public_base_url
+
+logger = logging.getLogger(__name__)
 
 gateway_bp = Blueprint("gateway_bp", __name__, url_prefix="/api/gateway")
 
@@ -334,3 +340,60 @@ def deny(approval_id: str):
     except gw.GatewayError as exc:
         return _err(exc, 409)
     return jsonify({"approval": gw.approval_view(approval)})
+
+
+@gateway_bp.route("/audit", methods=["GET"])
+@require_chat_auth
+def list_gateway_audit():
+    err = _owner_error()
+    if err:
+        return err
+    agent_id = (request.args.get("agent_id") or request.args.get("agent") or "").strip() or None
+    decision = (request.args.get("decision") or "").strip() or None
+    exec_status = (request.args.get("exec_status") or "").strip() or None
+    project_key = (request.args.get("project_key") or "").strip() or None
+    service = (request.args.get("service") or "").strip() or None
+    if decision and decision not in audit_api.VALID_DECISIONS:
+        return jsonify({"error": f"Unknown decision {decision!r}."}), 400
+    if exec_status and exec_status not in audit_api.VALID_EXEC_STATUSES:
+        return jsonify({"error": f"Unknown exec_status {exec_status!r}."}), 400
+    try:
+        limit = int(request.args.get("limit") or 50)
+    except (TypeError, ValueError):
+        limit = 50
+    cursor = (request.args.get("cursor") or "").strip() or None
+    if cursor and not valid_audit_cursor(cursor):
+        return jsonify({"error": "cursor must be a timestamp and id."}), 400
+    since_raw = (request.args.get("since") or "").strip()
+    until_raw = (request.args.get("until") or "").strip()
+    since = until = None
+    if since_raw:
+        try:
+            since = float(since_raw)
+        except (TypeError, ValueError):
+            return jsonify({"error": "since must be a timestamp."}), 400
+        if not math.isfinite(since):
+            return jsonify({"error": "since must be a timestamp."}), 400
+    if until_raw:
+        try:
+            until = float(until_raw)
+        except (TypeError, ValueError):
+            return jsonify({"error": "until must be a timestamp."}), 400
+        if not math.isfinite(until):
+            return jsonify({"error": "until must be a timestamp."}), 400
+    try:
+        items, next_cursor = audit_api.list_audit_page(
+            agent_id=agent_id,
+            decision=decision,
+            exec_status=exec_status,
+            project_key=project_key,
+            service=service,
+            since=since,
+            until=until,
+            limit=limit,
+            cursor=cursor,
+        )
+    except Exception:
+        logger.exception("list_gateway_audit failed agent=%s", agent_id)
+        return jsonify({"error": "Could not load audit log. Try again or clear filters."}), 500
+    return jsonify({"items": items, "next_cursor": next_cursor})

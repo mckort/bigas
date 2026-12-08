@@ -591,6 +591,32 @@ export async function denyGatewayRequest(approvalId, note = '') {
   })
 }
 
+export async function fetchGatewayAudit({
+  agent_id,
+  decision,
+  exec_status,
+  project_key,
+  service,
+  since,
+  until,
+  limit = 50,
+  cursor,
+  signal,
+} = {}) {
+  const params = new URLSearchParams()
+  if (agent_id) params.set('agent_id', agent_id)
+  if (decision) params.set('decision', decision)
+  if (exec_status) params.set('exec_status', exec_status)
+  if (project_key) params.set('project_key', project_key)
+  if (service) params.set('service', service)
+  if (since != null) params.set('since', String(since))
+  if (until != null) params.set('until', String(until))
+  if (limit) params.set('limit', String(limit))
+  if (cursor) params.set('cursor', cursor)
+  const qs = params.toString()
+  return apiFetch(`/api/gateway/audit${qs ? `?${qs}` : ''}`, { signal })
+}
+
 export async function fetchAgentRuns({ agent, card_id, outcome, limit = 50, cursor, signal } = {}) {
   const params = new URLSearchParams()
   if (agent) params.set('agent', agent)

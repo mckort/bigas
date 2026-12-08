@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 import os
 import secrets
 import threading
@@ -20,6 +21,14 @@ logger = logging.getLogger(__name__)
 
 AUDIT_RETENTION_SECONDS = 30 * 24 * 3600
 RECEIPT_RETENTION_SECONDS = 365 * 24 * 3600
+# Ordered audit reads walk the log in batches. A filter or cursor must be able
+# to move past the newest rows instead of stopping on one fixed window.
+_AUDIT_QUERY_BATCH = 300
+# Cap how many batches one request may read. Filters such as decision and
+# project_key are applied in process, so a rare match could otherwise scan the
+# whole 30-day window. Five batches is about 1,500 rows. When the page is still
+# short, the response cursor points at the last row scanned.
+_AUDIT_SCAN_BATCHES = 5
 
 
 def _now() -> float:
@@ -65,6 +74,153 @@ def as_epoch(value: Any, default: float = 0.0) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def _cursor_parts(cursor: Optional[str]) -> Optional[tuple[float, str]]:
+    """Return ``(ts, id)`` for a finite ``ts:id`` cursor, else None.
+
+    A missing cursor and a non-empty cursor whose prefix is not a finite
+    timestamp are both None. Callers must not treat that as timestamp 0: an
+    upper bound of 0 would make the query window empty.
+    """
+    if cursor is None:
+        return None
+    text = str(cursor).strip()
+    if not text:
+        return None
+    ts_text, _, after_id = text.partition(":")
+    try:
+        after_ts = float(ts_text)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(after_ts):
+        return None
+    return after_ts, after_id
+
+
+def valid_audit_cursor(cursor: Optional[str]) -> bool:
+    """True when ``cursor`` is empty or a finite ``ts:id`` value."""
+    if cursor is None or not str(cursor).strip():
+        return True
+    return _cursor_parts(cursor) is not None
+
+
+def _audit_sort_key(row: dict) -> tuple[float, str]:
+    return (as_epoch(row.get("ts")), str(row.get("id") or ""))
+
+
+def _audit_before_cursor(row: dict, after_ts: float, after_id: str) -> bool:
+    ts = as_epoch(row.get("ts"))
+    rid = str(row.get("id") or "")
+    return ts < after_ts or (ts == after_ts and rid < after_id)
+
+
+def _filter_audit_rows(
+    rows: List[dict],
+    *,
+    decision: Optional[str] = None,
+    exec_status: Optional[str] = None,
+    project_key: Optional[str] = None,
+    service: Optional[str] = None,
+) -> List[dict]:
+    return [
+        row
+        for row in rows
+        if _audit_row_matches(
+            row,
+            decision=decision,
+            exec_status=exec_status,
+            project_key=project_key,
+            service=service,
+        )
+    ]
+
+
+def _page_audit_rows(
+    rows: List[dict],
+    *,
+    cursor: Optional[str],
+    limit: int,
+) -> List[dict]:
+    parsed = _cursor_parts(cursor)
+    rows = sorted(rows, key=_audit_sort_key, reverse=True)
+    if parsed is not None:
+        after_ts, after_id = parsed
+        rows = [r for r in rows if _audit_before_cursor(r, after_ts, after_id)]
+    return rows[:limit]
+
+
+class _AuditRead(list):
+    """Matching audit rows from one Firestore read.
+
+    ``resume_cursor`` is set when the scan budget stopped the read before the
+    page filled and later documents may still match. It points at the last
+    document scanned, which is not always itself a match.
+    """
+
+    def __init__(self, rows, resume_cursor: Optional[str] = None):
+        super().__init__(rows)
+        self.resume_cursor = resume_cursor
+
+
+def format_audit_cursor(row: dict) -> str:
+    """Build a ``ts:id`` cursor without rounding the timestamp.
+
+    ``time.time()`` values can sit between microseconds. Formatting with six
+    decimal places rounds those up, and the next page then treats the boundary
+    row as strictly older and returns it again.
+    """
+    return f"{as_epoch(row.get('ts'))!r}:{row.get('id')}"
+
+
+def _audit_read_bounds(
+    *,
+    since: Optional[float],
+    until: Optional[float],
+    cursor: Optional[str],
+) -> tuple[float, Optional[float], float, str]:
+    """Return ``(lower, upper, cursor_ts, cursor_id)`` for an audit read.
+
+    ``upper`` includes the cursor timestamp so rows that share that timestamp
+    and sort earlier by id stay reachable. The id half is applied separately.
+    """
+    lower = _now() - AUDIT_RETENTION_SECONDS
+    if since is not None:
+        lower = max(lower, float(since))
+    parsed = _cursor_parts(cursor)
+    after_ts, after_id = parsed if parsed is not None else (0.0, "")
+    upper = None if until is None else float(until)
+    if parsed is not None:
+        upper = after_ts if upper is None else min(upper, after_ts)
+    return lower, upper, after_ts, after_id
+
+
+def _audit_row_in_window(row: dict, lower: float, upper: Optional[float]) -> bool:
+    ts = as_epoch(row.get("ts"))
+    if ts < lower:
+        return False
+    if upper is not None and ts > upper:
+        return False
+    return True
+
+
+def _audit_row_matches(
+    row: dict,
+    *,
+    decision: Optional[str] = None,
+    exec_status: Optional[str] = None,
+    project_key: Optional[str] = None,
+    service: Optional[str] = None,
+) -> bool:
+    if decision and row.get("decision") != decision:
+        return False
+    if exec_status and row.get("exec_status") != exec_status:
+        return False
+    if project_key and (row.get("project_key") or "").upper() != project_key.strip().upper():
+        return False
+    if service and (row.get("service") or "").lower() != service.strip().lower():
+        return False
+    return True
 
 
 def _normalize_receipt_row(row: Optional[dict]) -> Optional[dict]:
@@ -196,6 +352,41 @@ class MemoryGatewayStore:
             rows = [r for r in rows if (r.get("ts") or 0) <= until]
         rows.sort(key=lambda r: r.get("ts") or 0, reverse=True)
         return rows[:limit]
+
+    def list_audits(
+        self,
+        *,
+        agent_id: Optional[str] = None,
+        limit: int = 50,
+        cursor: Optional[str] = None,
+        decision: Optional[str] = None,
+        exec_status: Optional[str] = None,
+        project_key: Optional[str] = None,
+        service: Optional[str] = None,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+    ) -> List[dict]:
+        cap = max(1, min(int(limit), 100))
+        # Cursor timestamp is the upper bound of this read. Memory keeps the
+        # retained log in process, so the whole window is scanned and filters
+        # are not applied to a truncated prefix.
+        lower, upper, _, _ = _audit_read_bounds(since=since, until=until, cursor=cursor)
+        with self._lock:
+            buckets = [self._audit.get(agent_id, [])] if agent_id else list(self._audit.values())
+            rows: List[dict] = []
+            for bucket in buckets:
+                for raw in bucket:
+                    if not _audit_row_in_window(raw, lower, upper):
+                        continue
+                    rows.append(copy.deepcopy(raw))
+        rows = _filter_audit_rows(
+            rows,
+            decision=decision,
+            exec_status=exec_status,
+            project_key=project_key,
+            service=service,
+        )
+        return _page_audit_rows(rows, cursor=cursor, limit=cap + 1)
 
     # Settings
     def get_settings(self) -> dict:
@@ -414,6 +605,115 @@ class FirestoreGatewayStore:
             row.pop("expire_at", None)
             if (row.get("ts") or 0) >= cutoff:
                 rows.append(row)
+        return rows
+
+    def _audit_collection(self, agent_id: Optional[str]):
+        if agent_id:
+            return self._agents.document(agent_id).collection("gateway_audit")
+        return self._db.collection_group("gateway_audit")
+
+    def _audit_search_query(
+        self,
+        agent_id: Optional[str],
+        *,
+        lower: float,
+        upper: Optional[float],
+        cursor: Optional[str],
+        after_ts: float,
+        after_id: str,
+    ):
+        desc = self._firestore.Query.DESCENDING
+        query = self._audit_collection(agent_id)
+        query = query.order_by("ts", direction=desc).order_by("id", direction=desc)
+        query = query.where("ts", ">=", lower)
+        if upper is not None:
+            query = query.where("ts", "<=", upper)
+        if cursor:
+            # Exclusive on (ts, id). ``upper`` still includes this timestamp so
+            # same-timestamp rows with a smaller id remain in the query.
+            # google-cloud-firestore wants field values in order_by order, not a map.
+            query = query.start_after([after_ts, after_id])
+        return query
+
+    def list_audits(
+        self,
+        *,
+        agent_id: Optional[str] = None,
+        limit: int = 50,
+        cursor: Optional[str] = None,
+        decision: Optional[str] = None,
+        exec_status: Optional[str] = None,
+        project_key: Optional[str] = None,
+        service: Optional[str] = None,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+    ) -> List[dict]:
+        cap = max(1, min(int(limit), 100))
+        target = cap + 1
+        parsed_cursor = _cursor_parts(cursor)
+        lower, upper, after_ts, after_id = _audit_read_bounds(
+            since=since, until=until, cursor=cursor if parsed_cursor is not None else None
+        )
+        query = self._audit_search_query(
+            agent_id,
+            lower=lower,
+            upper=upper,
+            cursor=cursor if parsed_cursor is not None else None,
+            after_ts=after_ts,
+            after_id=after_id,
+        )
+        matched: List[dict] = []
+        previous_tail = None
+        scanned_batches = 0
+        resume_cursor = None
+        # One collection-group query when every agent is included. Scan ordered
+        # batches until the page is full, the log ends, or the per-request
+        # budget is spent. A rare filter then continues from the last scanned
+        # row instead of reading the rest of the retention window here.
+        while len(matched) < target:
+            snaps = list(query.limit(_AUDIT_QUERY_BATCH).stream())
+            scanned_batches += 1
+            if not snaps:
+                break
+            for snap in snaps:
+                row = dict(snap.to_dict() or {})
+                row.pop("expire_at", None)
+                row.setdefault("id", snap.id)
+                if not _audit_row_in_window(row, lower, upper):
+                    continue
+                if parsed_cursor is not None and not _audit_before_cursor(row, after_ts, after_id):
+                    continue
+                if not _audit_row_matches(
+                    row,
+                    decision=decision,
+                    exec_status=exec_status,
+                    project_key=project_key,
+                    service=service,
+                ):
+                    continue
+                matched.append(row)
+                if len(matched) >= target:
+                    break
+            if len(matched) >= target or len(snaps) < _AUDIT_QUERY_BATCH:
+                break
+            tail = snaps[-1]
+            tail_row = dict(tail.to_dict() or {})
+            tail_row.setdefault("id", tail.id)
+            tail_key = (as_epoch(tail_row.get("ts")), str(tail_row["id"]))
+            if tail_key == previous_tail:
+                break
+            previous_tail = tail_key
+            query = query.start_after(tail)
+            if scanned_batches >= _AUDIT_SCAN_BATCHES:
+                resume_cursor = format_audit_cursor(tail_row)
+                break
+        rows = _page_audit_rows(
+            matched,
+            cursor=cursor if parsed_cursor is not None else None,
+            limit=target,
+        )
+        if resume_cursor and len(rows) <= cap:
+            return _AuditRead(rows, resume_cursor=resume_cursor)
         return rows
 
     def get_settings(self) -> dict:
