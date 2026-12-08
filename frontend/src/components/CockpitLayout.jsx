@@ -99,6 +99,8 @@ function Section({
 }) {
   const tabId = pane || id
   const [open, setOpen] = useState(!defaultCollapsed)
+  // Mount on first expand, then keep the subtree so collapse does not reset scroll or focus.
+  const [bodyMounted, setBodyMounted] = useState(!collapsible || !defaultCollapsed)
   const bodyId = `cockpit-${id}-body`
   const showBody = !collapsible || open
   return (
@@ -108,30 +110,34 @@ function Section({
         mobileTab === tabId ? '' : 'hidden'
       } lg:block ${className}`}
     >
-      <div className={`flex items-center gap-2 ${showBody ? 'mb-3' : ''}`}>
+      <div className={`flex items-center gap-2 min-w-0 ${showBody ? 'mb-3' : ''}`}>
         {collapsible ? (
-          <button
-            type="button"
-            id={`cockpit-${id}`}
-            aria-expanded={open}
-            aria-controls={bodyId}
-            onClick={() => setOpen((v) => !v)}
-            className="min-h-[44px] flex-1 flex items-center gap-2 text-left -my-1 py-1"
-          >
-            <h2 className="font-semibold text-[15px]">{title}</h2>
-            {count != null && (
-              <span
-                className={`text-xs font-semibold rounded-full px-2 py-0.5 ${
-                  accent && count ? 'bg-accent text-accent-fg' : 'bg-surface-muted text-muted'
-                }`}
-              >
-                {count}
+          <h2 id={`cockpit-${id}`} className="font-semibold text-[15px] flex-1 min-w-0">
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={bodyId}
+              onClick={() => {
+                setOpen((v) => !v)
+                setBodyMounted(true)
+              }}
+              className="min-h-[44px] w-full min-w-0 flex items-center gap-2 text-left -my-1 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <span className="min-w-0">{title}</span>
+              {count != null && (
+                <span
+                  className={`text-xs font-semibold rounded-full px-2 py-0.5 ${
+                    accent && count ? 'bg-accent text-accent-fg' : 'bg-surface-muted text-muted'
+                  }`}
+                >
+                  {count}
+                </span>
+              )}
+              <span aria-hidden="true" className="ml-auto text-muted text-xs flex-shrink-0">
+                {open ? '▴' : '▾'}
               </span>
-            )}
-            <span aria-hidden="true" className="ml-auto text-muted text-xs flex-shrink-0">
-              {open ? '▴' : '▾'}
-            </span>
-          </button>
+            </button>
+          </h2>
         ) : (
           <>
             <h2 id={`cockpit-${id}`} className="font-semibold text-[15px]">
@@ -151,7 +157,7 @@ function Section({
         {right && <div className={`${collapsible ? '' : 'ml-auto'} flex items-center gap-2`}>{right}</div>}
       </div>
       <div id={bodyId} hidden={!showBody}>
-        {showBody ? children : null}
+        {bodyMounted ? children : null}
       </div>
     </section>
   )
