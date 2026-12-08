@@ -84,8 +84,23 @@ function greeting() {
   return 'Good evening'
 }
 
-function Section({ id, title, count, accent, right, children, mobileTab, className = '', pane }) {
+function Section({
+  id,
+  title,
+  count,
+  accent,
+  right,
+  children,
+  mobileTab,
+  className = '',
+  pane,
+  collapsible = false,
+  defaultCollapsed = false,
+}) {
   const tabId = pane || id
+  const [open, setOpen] = useState(!defaultCollapsed)
+  const bodyId = `cockpit-${id}-body`
+  const showBody = !collapsible || open
   return (
     <section
       aria-labelledby={`cockpit-${id}`}
@@ -93,22 +108,51 @@ function Section({ id, title, count, accent, right, children, mobileTab, classNa
         mobileTab === tabId ? '' : 'hidden'
       } lg:block ${className}`}
     >
-      <div className="flex items-center gap-2 mb-3">
-        <h2 id={`cockpit-${id}`} className="font-semibold text-[15px]">
-          {title}
-        </h2>
-        {count != null && (
-          <span
-            className={`text-xs font-semibold rounded-full px-2 py-0.5 ${
-              accent && count ? 'bg-accent text-accent-fg' : 'bg-surface-muted text-muted'
-            }`}
+      <div className={`flex items-center gap-2 ${showBody ? 'mb-3' : ''}`}>
+        {collapsible ? (
+          <button
+            type="button"
+            id={`cockpit-${id}`}
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={() => setOpen((v) => !v)}
+            className="min-h-[44px] flex-1 flex items-center gap-2 text-left -my-1 py-1"
           >
-            {count}
-          </span>
+            <h2 className="font-semibold text-[15px]">{title}</h2>
+            {count != null && (
+              <span
+                className={`text-xs font-semibold rounded-full px-2 py-0.5 ${
+                  accent && count ? 'bg-accent text-accent-fg' : 'bg-surface-muted text-muted'
+                }`}
+              >
+                {count}
+              </span>
+            )}
+            <span aria-hidden="true" className="ml-auto text-muted text-xs flex-shrink-0">
+              {open ? '▴' : '▾'}
+            </span>
+          </button>
+        ) : (
+          <>
+            <h2 id={`cockpit-${id}`} className="font-semibold text-[15px]">
+              {title}
+            </h2>
+            {count != null && (
+              <span
+                className={`text-xs font-semibold rounded-full px-2 py-0.5 ${
+                  accent && count ? 'bg-accent text-accent-fg' : 'bg-surface-muted text-muted'
+                }`}
+              >
+                {count}
+              </span>
+            )}
+          </>
         )}
-        {right && <div className="ml-auto flex items-center gap-2">{right}</div>}
+        {right && <div className={`${collapsible ? '' : 'ml-auto'} flex items-center gap-2`}>{right}</div>}
       </div>
-      {children}
+      <div id={bodyId} hidden={!showBody}>
+        {showBody ? children : null}
+      </div>
     </section>
   )
 }
