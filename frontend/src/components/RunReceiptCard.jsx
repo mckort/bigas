@@ -77,20 +77,20 @@ export default function RunReceiptCard({ run, compact = false }) {
         onClick={() => setExpanded((v) => !v)}
         className="w-full min-h-[44px] text-left flex gap-2 items-start justify-between"
       >
-        <div className="min-w-0 flex-1">
-          <p className="font-semibold text-sm truncate">
+        <span className="min-w-0 flex-1 block">
+          <span className="font-semibold text-sm truncate block">
             {run.agent_name}
             {run.agent_level ? (
               <span className="text-muted font-normal text-xs ml-1">({run.agent_level})</span>
             ) : null}
-          </p>
-          <p className="text-xs text-muted truncate">
+          </span>
+          <span className="text-xs text-muted truncate block">
             {run.card_id ? <span className="chip-accent text-[10px] mr-1">{run.card_id}</span> : null}
-            {run.card_id ? run.card_title || subject : subject}
+            {run.card_id ? run.card_title || '' : subject}
             <span className="mx-1">·</span>
             {formatTs(run.started_at)}
-          </p>
-        </div>
+          </span>
+        </span>
         <span className="flex-shrink-0 flex items-center gap-2">
           <span className="text-[11px] uppercase tracking-wide text-muted">{run.outcome || run.status}</span>
           <span aria-hidden="true" className="text-muted text-xs">
