@@ -93,7 +93,11 @@ def main(argv=None) -> int:
             print("\nToken (shown once, store it in the agent's secrets):\n")
             print(f"  {token}\n")
             for item in gw.connect_instructions(token, mcp_public_base_url()):
-                print(f"--- {item['label']}\n{item['code']}\n")
+                print(f"--- {item['label']}")
+                note = str(item.get("note") or "").strip()
+                if note:
+                    print(note)
+                print(f"{item['code']}\n")
             if not gw.gateway_enabled():
                 print("Note: BIGAS_AGENT_GATEWAY is off on this machine. Turn it on where Bigas runs.")
         elif args.cmd == "list":

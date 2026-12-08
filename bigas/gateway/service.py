@@ -1164,21 +1164,21 @@ def connect_instructions(token: str, base_url: str) -> List[Dict[str, str]]:
         {
             "id": "cursor",
             "label": "Cursor for this outside agent only (mcp.json)",
-            "code": (
-                "// Limited Outside Agents token — NOT your owner Desktop Cursor.\n"
-                "// Owner Cursor keeps BIGAS_ACCESS_KEYS / Access key. This bga_ token is for\n"
-                "// Grok Bot (e.g. grok-growth) or another limited MCP client.\n"
-                + json.dumps(
-                    {
-                        "mcpServers": {
-                            "bigas": {
-                                "url": url,
-                                "headers": {"Authorization": f"Bearer {token}"},
-                            }
+            "note": (
+                "Limited Outside Agents token. Not your owner Desktop Cursor. "
+                "Owner Cursor keeps the access key. This token is for Grok Bot "
+                "(for example grok-growth) or another limited MCP client."
+            ),
+            "code": json.dumps(
+                {
+                    "mcpServers": {
+                        "bigas": {
+                            "url": url,
+                            "headers": {"Authorization": f"Bearer {token}"},
                         }
-                    },
-                    indent=2,
-                )
+                    }
+                },
+                indent=2,
             ),
         },
         {

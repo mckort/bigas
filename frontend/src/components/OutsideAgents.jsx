@@ -135,6 +135,7 @@ function TokenAndSetup({ token, instructions }) {
               <CopyButton text={current.code} />
             </div>
           </div>
+          {current.note ? <p className="text-xs text-muted mb-1.5">{current.note}</p> : null}
           <pre className="text-xs bg-bg border border-border rounded-lg p-3 whitespace-pre-wrap break-all">{current.code}</pre>
           <p className="text-xs text-muted mt-2">
             Then ask the agent to call <code>gateway_whoami</code>. It answers with what it may do.

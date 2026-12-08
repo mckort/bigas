@@ -804,10 +804,20 @@ def test_connect_names_are_unique_and_levels_checked():
 
 
 def test_connect_instructions_cover_common_clients():
+    import json
+
     items = gw.connect_instructions("bga_t", "https://bigas.example.test")
     ids = {i["id"] for i in items}
     assert {"grok-api", "grok-build", "claude-code", "cursor", "curl"} <= ids
     assert all("https://bigas.example.test/mcp" in i["code"] for i in items)
+    cursor = next(item for item in items if item["id"] == "cursor")
+    assert not cursor["code"].lstrip().startswith("//")
+    parsed = json.loads(cursor["code"])
+    assert parsed["mcpServers"]["bigas"]["url"] == "https://bigas.example.test/mcp"
+    assert parsed["mcpServers"]["bigas"]["headers"]["Authorization"] == "Bearer bga_t"
+    note = cursor.get("note") or ""
+    assert "owner Desktop Cursor" in note
+    assert "access key" in note
 
 
 # ------------------------------------------------------------------ cockpit API and bypasses
