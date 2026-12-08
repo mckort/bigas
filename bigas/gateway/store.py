@@ -638,7 +638,8 @@ class FirestoreGatewayStore:
         if cursor:
             # Exclusive on (ts, id). ``upper`` still includes this timestamp so
             # same-timestamp rows with a smaller id remain in the query.
-            query = query.start_after({"ts": after_ts, "id": after_id})
+            # google-cloud-firestore wants field values in order_by order, not a map.
+            query = query.start_after([after_ts, after_id])
         return query
 
     def list_audits(
@@ -684,6 +685,7 @@ class FirestoreGatewayStore:
             for snap in snaps:
                 row = dict(snap.to_dict() or {})
                 row.pop("expire_at", None)
+                row.setdefault("id", snap.id)
                 if not _audit_row_in_window(row, lower, upper):
                     continue
                 if parsed_cursor is not None and not _audit_before_cursor(row, after_ts, after_id):

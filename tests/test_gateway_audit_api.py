@@ -280,6 +280,7 @@ def test_gateway_audit_indexes_cover_ts_and_id():
 class _Snap:
     def __init__(self, row):
         self._row = dict(row)
+        self.id = str(row.get("id") or "")
 
     def to_dict(self):
         return dict(self._row)
@@ -318,7 +319,9 @@ class _Query:
 
     def start_after(self, position):
         copied = self._copy()
-        if isinstance(position, dict):
+        if isinstance(position, (list, tuple)):
+            copied._start = (float(position[0]), str(position[1]))
+        elif isinstance(position, dict):
             copied._start = (float(position["ts"]), str(position["id"]))
         else:
             row = position.to_dict()

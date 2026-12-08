@@ -24,7 +24,12 @@ function AuditDetail({ row, onCopy }) {
   const scope = [row.project_key, row.service].filter(Boolean).join(' · ') || '—'
   const fields = [
     ['Time', formatAuditTime(row.ts)],
-    ['Agent', `${row.agent_name || row.agent_id} (${row.agent_id})`],
+    [
+      'Agent',
+      row.agent_name && row.agent_name !== row.agent_id
+        ? `${row.agent_name} (${row.agent_id})`
+        : (row.agent_name || row.agent_id || '—'),
+    ],
     ['Tool', row.tool],
     ['Project / service', scope],
     ['Tier', row.tier || '—'],
