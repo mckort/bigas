@@ -489,32 +489,49 @@ def ticket_has_active_implement_run(ticket: Optional[Dict[str, Any]]) -> bool:
     return True
 
 
+def _implement_result_failed(result: Optional[Dict[str, Any]]) -> bool:
+    """True when this handler result is a crash or an explicit failure.
+
+    An exception leaves ``result`` as ``{}``. A payload with ``ok`` false or
+    ``error`` set is a failed run even if it still carries an agent URL.
+    """
+    if not isinstance(result, dict) or not result:
+        return True
+    if result.get("ok") is False:
+        return True
+    if str(result.get("error") or "").strip():
+        return True
+    return False
+
+
 def should_hold_implement_claim(
     issue_key: str,
     result: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    """Keep bigas-internal-worker claim when Cursor is still running after sync-wait."""
-    if implement_cursor_still_running(result):
-        return True
-    if isinstance(result, dict) and isinstance(result.get("outcome"), dict) and result.get("outcome"):
-        # Classified outcome that is not "still running" → release.
-        return False
-    try:
-        from bigas.tickets.store import get_ticket_store
+    """Hold the worker claim only when this result shows Cursor still running.
 
-        ticket = get_ticket_store().get_ticket_by_key((issue_key or "").strip().upper())
-        return ticket_has_active_implement_run(ticket)
-    except Exception:
+    ``issue_key`` is not read. A failed or empty result must not extend the
+    claim from a leftover agent URL already stored on the card.
+    """
+    del issue_key
+    if _implement_result_failed(result):
         return False
+    return implement_cursor_still_running(result)
 
 
 def guard_outside_agent_claim(ticket: Dict[str, Any], claimer_id: str) -> None:
-    """Outside Agents may not claim a card while Cursor implement is still active."""
+    """Outside Agents may not claim a card while the implement worker still holds it.
+
+    A leftover agent URL after force-release, claim expiry, or a finished run
+    (including one that ended without a pull request) is not an active lock.
+    """
     claimer = (claimer_id or "").strip().lower()
     if is_privileged_claimer(claimer):
         return
     holder = str(ticket.get("claimed_by") or "").strip().lower()
     if holder and holder == claimer and claim_is_active(ticket):
+        return
+    if not (claim_is_active(ticket) and holder == INTERNAL_AUTOMATION_AGENT):
         return
     if not ticket_has_active_implement_run(ticket):
         return

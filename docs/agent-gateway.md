@@ -12,7 +12,7 @@ Let Grok Bot, a script, or any other MCP client use Bigas with limits you choose
 
 Do **not** put an Outside Agents `bga_` token into your owner Cursor `mcp.json`. That makes every `claim_ticket` look like Grok Bot while a cloud implement may still be running.
 
-While Cursor cloud implement is active on a card (In Progress (AI), agent URL set, no PR yet), Outside Agents cannot claim that card. The owner can still claim or force-release.
+While Bigas implement holds an active claim and the card is still In Progress (AI) with an agent URL and no pull request, Outside Agents cannot claim that card. The owner can force-release that claim. After a force-release, an expired claim, or a finished run that releases the claim (including a run that ends without a pull request), Outside Agents can claim the card.
 
 ## Quick start (about 3 minutes)
 
