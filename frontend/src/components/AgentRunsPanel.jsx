@@ -178,7 +178,15 @@ export default function AgentRunsPanel({
   }
 
   return (
-    <Section id="agent-runs" pane="needs" title="Agent runs" count={runs.length || null} mobileTab={mobileTab}>
+    <Section
+      id="agent-runs"
+      pane="needs"
+      title="Agent runs"
+      count={runs.length || null}
+      mobileTab={mobileTab}
+      collapsible
+      defaultCollapsed
+    >
       {body}
     </Section>
   )

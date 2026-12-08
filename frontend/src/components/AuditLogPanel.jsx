@@ -347,7 +347,15 @@ export default function AuditLogPanel({ Section, Drawer, mobileTab, agents = [],
   }
 
   return (
-    <Section id="audit-log" pane="needs" title="Audit log" count={items.length || null} mobileTab={mobileTab}>
+    <Section
+      id="audit-log"
+      pane="needs"
+      title="Audit log"
+      count={items.length || null}
+      mobileTab={mobileTab}
+      collapsible
+      defaultCollapsed
+    >
       {body}
     </Section>
   )
