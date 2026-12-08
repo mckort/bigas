@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fetchGatewayAudit } from '../lib/api'
 import {
   DECISIONS,
@@ -7,6 +7,7 @@ import {
   execStatusBadgeClass,
   formatAuditTime,
 } from '../lib/gatewayAudit'
+import PanelFilters from './PanelFilters'
 
 const TEXT_FILTER_DEBOUNCE_MS = 300
 
@@ -77,8 +78,22 @@ export default function AuditLogPanel({ Section, Drawer, mobileTab, agents = [],
   const [service, setService] = useState('')
   const [nextCursor, setNextCursor] = useState(null)
   const [detail, setDetail] = useState(null)
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const requestSeq = useRef(0)
   const abortRef = useRef(null)
+
+  const filterSummary = useMemo(() => {
+    const parts = []
+    if (agentId) {
+      const agent = agents.find((a) => a.id === agentId)
+      parts.push(agent?.name || agentId)
+    }
+    if (decision) parts.push(decision)
+    if (execStatus) parts.push(execStatus)
+    if (projectKey) parts.push(projectKey)
+    if (service) parts.push(service)
+    return parts.join(' · ')
+  }, [agentId, agents, decision, execStatus, projectKey, service])
 
   useEffect(() => {
     const id = setTimeout(() => setProjectKey(projectKeyInput), TEXT_FILTER_DEBOUNCE_MS)
@@ -162,72 +177,79 @@ export default function AuditLogPanel({ Section, Drawer, mobileTab, agents = [],
 
   const body = (
     <>
-      <p className="text-sm text-muted mb-3">
-        Every outside-agent tool call and policy evaluation, newest first. Logs are read-only and retained for 30 days.
-      </p>
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 mb-3">
-        <label className="text-xs block">
-          <span className="text-muted">Agent</span>
-          <select
-            value={agentId}
-            onChange={(e) => setAgentId(e.target.value)}
-            className="input-field mt-1 min-h-[44px] w-full"
-          >
-            <option value="">All agents</option>
-            {agents.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name || a.id}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-xs block">
-          <span className="text-muted">Policy decision</span>
-          <select
-            value={decision}
-            onChange={(e) => setDecision(e.target.value)}
-            className="input-field mt-1 min-h-[44px] w-full"
-          >
-            {DECISIONS.map((d) => (
-              <option key={d || 'all'} value={d}>
-                {d || 'All decisions'}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-xs block">
-          <span className="text-muted">Execution status</span>
-          <select
-            value={execStatus}
-            onChange={(e) => setExecStatus(e.target.value)}
-            className="input-field mt-1 min-h-[44px] w-full"
-          >
-            {EXEC_STATUSES.map((s) => (
-              <option key={s || 'all'} value={s}>
-                {s || 'All statuses'}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-xs block">
-          <span className="text-muted">Project</span>
-          <input
-            value={projectKeyInput}
-            onChange={(e) => setProjectKeyInput(e.target.value.toUpperCase())}
-            placeholder="BIG"
-            className="input-field mt-1 min-h-[44px] w-full"
-          />
-        </label>
-        <label className="text-xs block sm:col-span-2 lg:col-span-1">
-          <span className="text-muted">Service</span>
-          <input
-            value={serviceInput}
-            onChange={(e) => setServiceInput(e.target.value)}
-            placeholder="jira"
-            className="input-field mt-1 min-h-[44px] w-full"
-          />
-        </label>
-      </div>
+      <PanelFilters
+        open={filtersOpen}
+        onToggle={() => setFiltersOpen((v) => !v)}
+        summary={filterSummary}
+      >
+        <p className="text-sm text-muted">
+          Every outside-agent tool call and policy evaluation, newest first. Logs are read-only and retained for 30
+          days.
+        </p>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="text-xs block">
+            <span className="text-muted">Agent</span>
+            <select
+              value={agentId}
+              onChange={(e) => setAgentId(e.target.value)}
+              className="input-field mt-1 min-h-[44px] w-full"
+            >
+              <option value="">All agents</option>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name || a.id}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs block">
+            <span className="text-muted">Policy decision</span>
+            <select
+              value={decision}
+              onChange={(e) => setDecision(e.target.value)}
+              className="input-field mt-1 min-h-[44px] w-full"
+            >
+              {DECISIONS.map((d) => (
+                <option key={d || 'all'} value={d}>
+                  {d || 'All decisions'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs block">
+            <span className="text-muted">Execution status</span>
+            <select
+              value={execStatus}
+              onChange={(e) => setExecStatus(e.target.value)}
+              className="input-field mt-1 min-h-[44px] w-full"
+            >
+              {EXEC_STATUSES.map((s) => (
+                <option key={s || 'all'} value={s}>
+                  {s || 'All statuses'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs block">
+            <span className="text-muted">Project</span>
+            <input
+              value={projectKeyInput}
+              onChange={(e) => setProjectKeyInput(e.target.value.toUpperCase())}
+              placeholder="BIG"
+              className="input-field mt-1 min-h-[44px] w-full"
+            />
+          </label>
+          <label className="text-xs block sm:col-span-2 lg:col-span-1">
+            <span className="text-muted">Service</span>
+            <input
+              value={serviceInput}
+              onChange={(e) => setServiceInput(e.target.value)}
+              placeholder="jira"
+              className="input-field mt-1 min-h-[44px] w-full"
+            />
+          </label>
+        </div>
+      </PanelFilters>
       {error && <p className="text-sm text-red-600 mb-2">{error}</p>}
       {loading && <p className="text-sm text-muted">Loading audit log…</p>}
       {!loading && items.length === 0 && (
