@@ -505,15 +505,13 @@ def _implement_result_failed(result: Optional[Dict[str, Any]]) -> bool:
 
 
 def should_hold_implement_claim(
-    issue_key: str,
     result: Optional[Dict[str, Any]] = None,
 ) -> bool:
     """Hold the worker claim only when this result shows Cursor still running.
 
-    ``issue_key`` is not read. A failed or empty result must not extend the
-    claim from a leftover agent URL already stored on the card.
+    A failed or empty result must not extend the claim from a leftover agent
+    URL already stored on the card.
     """
-    del issue_key
     if _implement_result_failed(result):
         return False
     return implement_cursor_still_running(result)
@@ -592,20 +590,25 @@ def complete_automation_claim(
 ) -> str:
     """Release after Research/Design, or hold/heartbeat when Implement is still running.
 
-    Returns ``held`` or ``released`` (best-effort; never raises).
+    Returns ``held`` when the claim TTL was extended, ``released`` when the
+    claim was dropped, or ``unextended`` when a hold was required but the
+    heartbeat did not persist. Never raises.
     """
     handler_key = (handler or "").strip().lower()
     is_implement = handler_key in {"implement", "implementation"}
-    if is_implement and should_hold_implement_claim(issue_key, result):
+    if is_implement and should_hold_implement_claim(result):
         try:
             TicketClaimService().heartbeat(issue_key, caller_id=agent_id)
-            logger.info(
-                "Holding implement claim on %s while Cursor agent is still running",
+        except Exception:
+            logger.exception(
+                "Failed to heartbeat implement claim for %s; TTL was not extended",
                 issue_key,
             )
-            return "held"
-        except Exception:
-            logger.exception("Failed to heartbeat implement claim for %s", issue_key)
-            return "held"
+            return "unextended"
+        logger.info(
+            "Holding implement claim on %s while Cursor agent is still running",
+            issue_key,
+        )
+        return "held"
     finish_automation_claim(issue_key, agent_id=agent_id)
     return "released"

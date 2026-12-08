@@ -407,6 +407,40 @@ def test_complete_automation_claim_holds_when_implement_still_running():
     assert ticket.get("claimed_by") == "bigas-internal-worker"
 
 
+def test_complete_automation_claim_does_not_report_held_when_heartbeat_fails(monkeypatch):
+    """A store error must not claim the TTL was extended, and must not release."""
+    from bigas.tickets.claims import (
+        claim_is_active,
+        complete_automation_claim,
+        try_automation_claim,
+    )
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-929")
+    ok, reason = try_automation_claim("BIG-929")
+    assert ok, reason
+    expires_before = store.get_ticket_by_key("BIG-929").get("claim_expires_at")
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("transient store failure")
+
+    monkeypatch.setattr("bigas.tickets.claims.TicketClaimService.heartbeat", boom)
+    action = complete_automation_claim(
+        "BIG-929",
+        handler="implement",
+        result={
+            "agent_url": "https://cursor.com/agents/abc",
+            "agent_id": "abc",
+            "outcome": {"status": "RUNNING"},
+        },
+    )
+    assert action == "unextended"
+    ticket = store.get_ticket_by_key("BIG-929")
+    assert claim_is_active(ticket)
+    assert ticket.get("claimed_by") == "bigas-internal-worker"
+    assert ticket.get("claim_expires_at") == expires_before
+
+
 def test_complete_automation_claim_releases_after_pr():
     from bigas.tickets.claims import (
         claim_is_active,
