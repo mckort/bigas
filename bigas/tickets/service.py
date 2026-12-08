@@ -213,6 +213,7 @@ def comment_author_name(user: Optional[Dict[str, Any]]) -> str:
 
 def ticket_to_api(ticket: Dict[str, Any], *, include_comments: bool = True) -> Dict[str, Any]:
     from bigas.tickets.actors import normalize_ticket_actors
+    from bigas.tickets.claims import claim_display_name
     from bigas.tickets.review import infer_agent_url, normalize_review
 
     ticket = normalize_ticket_actors(ticket)
@@ -220,6 +221,7 @@ def ticket_to_api(ticket: Dict[str, Any], *, include_comments: bool = True) -> D
     comments = list(ticket.get("comments") or [])
     attachments = list(ticket.get("attachments") or [])
     labels = resolve_ticket_labels(ticket)
+    claimed_by = str(ticket.get("claimed_by") or "").strip()
     payload = {
         **ticket,
         "labels": labels,
@@ -229,6 +231,7 @@ def ticket_to_api(ticket: Dict[str, Any], *, include_comments: bool = True) -> D
         "summary": ticket.get("title") or key,
         "agent_url": infer_agent_url(ticket),
         "review": normalize_review(ticket.get("review")),
+        "claimed_by_label": claim_display_name(claimed_by, ticket=ticket) if claimed_by else "",
     }
     if include_comments:
         payload["comments"] = comments

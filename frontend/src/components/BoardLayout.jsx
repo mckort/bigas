@@ -390,9 +390,24 @@ function claimIsActive(ticket) {
   return end.getTime() > Date.now()
 }
 
+function claimHolderLabel(ticket) {
+  const raw = String(ticket?.claimed_by_label || ticket?.claimed_by || '').trim()
+  if (!raw) return ''
+  const id = String(ticket?.claimed_by || '').trim().toLowerCase()
+  if (ticket?.claimed_by_label) return raw
+  if (id === 'bigas-internal-worker') return 'Bigas implement'
+  if (id === 'owner-key' || id.startsWith('owner-oauth:')) return 'Owner'
+  const assignee = ticket?.assignee
+  if (assignee?.id && String(assignee.id).toLowerCase() === id && assignee.display_name) {
+    return String(assignee.display_name)
+  }
+  return raw.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
 function claimBadgeLabel(ticket) {
   if (!claimIsActive(ticket)) return ''
-  const holder = String(ticket.claimed_by || '').trim()
+  const holder = claimHolderLabel(ticket)
+  if (!holder) return ''
   const claimedAt = ticket.claimed_at
   let rel = ''
   if (claimedAt) {
