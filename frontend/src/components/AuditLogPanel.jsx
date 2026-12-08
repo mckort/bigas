@@ -46,8 +46,8 @@ function AuditDetail({ row, onCopy }) {
   return (
     <div className="space-y-4 text-sm">
       <p className="text-xs text-muted">
-        Policy checks and execution outcomes for outside agents. Entries are kept for 30 days; argument values are not
-        stored.
+        Policy checks and execution outcomes for outside agents. Entries older than 7 days are deleted; argument values
+        are not stored.
       </p>
       <dl className="grid gap-2">
         {fields.map(([label, value]) => (
@@ -183,8 +183,8 @@ export default function AuditLogPanel({ Section, Drawer, mobileTab, agents = [],
         summary={filterSummary}
       >
         <p className="text-sm text-muted">
-          Every outside-agent tool call and policy evaluation, newest first. Logs are read-only and retained for 30
-          days.
+          Every outside-agent tool call and policy evaluation, newest first. Logs are read-only; entries older than 7
+          days are deleted.
         </p>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           <label className="text-xs block">

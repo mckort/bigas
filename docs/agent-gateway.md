@@ -118,7 +118,7 @@ python -m bigas.gateway approvals | approve ID | deny ID --note "why"
 
 ## Storage and retention
 
-Firestore collections `gateway_agents` (with a `gateway_audit` subcollection per agent), `gateway_tokens` (SHA-256 of tokens only), `gateway_approvals`, `gateway_counters`, `gateway_settings`. Activity is kept for 30 days. Let Firestore delete old rows with TTL policies:
+Firestore collections `gateway_agents` (with a `gateway_audit` subcollection per agent), `gateway_tokens` (SHA-256 of tokens only), `gateway_approvals`, `gateway_counters`, `gateway_settings`. Audit activity older than 7 days is deleted. Let Firestore delete old rows with TTL policies:
 
 Every outside-agent MCP tool call and policy outcome is written to that agent's `gateway_audit` rows: manifest tools, gateway meta-tools (`gateway_whoami`, `get_approval_status`, `list_my_approvals`), holds, denials, approvals, and approve-time policy re-check failures. Each row stores agent id and name, access level, tool, tier, policy decision, codes, HTTP status when a tool ran, execution outcome (`success`, `failure`, `pending_approval`, `aborted`, or `pending` while a mutating call is in flight), duration, and argument **keys** only (not values). **Propose** and **Act** tools that are allowed to run reserve an audit row (`code` `pre_exec`, `exec_status` `pending`) before dispatch; if that write fails, the tool does not run. When the call finishes, that row is updated to `exec_status` `success` or `failure` and `code` `ok` or `error`. A dispatch exception completes the row as a failure (`status` 500) instead of leaving it `pending`. **Look** tools keep best-effort logging so a Firestore blip does not block reads. Cockpit **Activity** and `recent_activity` list the same store; optional `since` / `until` timestamps filter by time range.
 
@@ -176,7 +176,7 @@ Each outside-agent execution becomes a **run receipt** you can review in the coc
 - **Ad-hoc MCP session:** one run per agent until 15 minutes idle, then it closes as `timed out`.
 - **Scheduled `run_up_next`:** one isolated run per execution.
 
-Raw tool audit rows still expire after **30 days**. Compact receipts live in `gateway_agent_runs` for **one year** (Firestore TTL on `expire_at` when deployed). Run lists order by `started_at` descending. Deploy the `gateway_agent_runs` composite indexes in `firestore.indexes.json` (each of `agent_id`, `card_id`, `status`, and `outcome`, plus the combined cockpit filters, with `started_at` descending) or those filtered lists fail once the collection is large enough to need the index.
+Raw tool audit rows expire after **7 days**. Compact receipts live in `gateway_agent_runs` for **one year** (Firestore TTL on `expire_at` when deployed). Run lists order by `started_at` descending. Deploy the `gateway_agent_runs` composite indexes in `firestore.indexes.json` (each of `agent_id`, `card_id`, `status`, and `outcome`, plus the combined cockpit filters, with `started_at` descending) or those filtered lists fail once the collection is large enough to need the index.
 
 API: `GET /api/agent-runs` (filters: `agent`, `card_id`, `outcome`), `GET /api/agent-runs/<run_id>`, `GET /api/tickets/by-key/<key>/agent-runs`.
 

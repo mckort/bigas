@@ -19,15 +19,15 @@ from bigas import firestore_cache as fc
 
 logger = logging.getLogger(__name__)
 
-AUDIT_RETENTION_SECONDS = 30 * 24 * 3600
+AUDIT_RETENTION_SECONDS = 7 * 24 * 3600
 RECEIPT_RETENTION_SECONDS = 365 * 24 * 3600
 # Ordered audit reads walk the log in batches. A filter or cursor must be able
 # to move past the newest rows instead of stopping on one fixed window.
 _AUDIT_QUERY_BATCH = 300
 # Cap how many batches one request may read. Filters such as decision and
 # project_key are applied in process, so a rare match could otherwise scan the
-# whole 30-day window. Five batches is about 1,500 rows. When the page is still
-# short, the response cursor points at the last row scanned.
+# whole retention window. Five batches is about 1,500 rows. When the page is
+# still short, the response cursor points at the last row scanned.
 _AUDIT_SCAN_BATCHES = 5
 
 
