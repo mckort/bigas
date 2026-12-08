@@ -91,20 +91,20 @@ export default function AgentRunsPanel({
 
   const body = (
     <>
+      {!embedded ? (
+        <p className="text-sm text-muted mb-3">
+          One receipt per outside-agent run: who worked, which card, tools used, approvals, cost and outcome.
+        </p>
+      ) : (
+        <p className="text-[11px] text-muted mb-2">
+          Outside-agent run receipts (gateway). Cost is unknown unless a tool reported SEK/USD spend.
+        </p>
+      )}
       <PanelFilters
         open={filtersOpen}
         onToggle={() => setFiltersOpen((v) => !v)}
         summary={filterSummary}
       >
-        {!embedded ? (
-          <p className="text-sm text-muted">
-            One receipt per outside-agent run: who worked, which card, tools used, approvals, cost and outcome.
-          </p>
-        ) : (
-          <p className="text-[11px] text-muted">
-            Outside-agent run receipts (gateway). Cost is unknown unless a tool reported SEK/USD spend.
-          </p>
-        )}
         <div className={`grid gap-2 ${embedded ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
           <label className="text-xs block">
             <span className="text-muted">Agent</span>

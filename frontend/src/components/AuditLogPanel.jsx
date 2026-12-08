@@ -177,15 +177,15 @@ export default function AuditLogPanel({ Section, Drawer, mobileTab, agents = [],
 
   const body = (
     <>
+      <p className="text-sm text-muted mb-3">
+        Every outside-agent tool call and policy evaluation, newest first. Logs are read-only; entries older than 7
+        days are deleted.
+      </p>
       <PanelFilters
         open={filtersOpen}
         onToggle={() => setFiltersOpen((v) => !v)}
         summary={filterSummary}
       >
-        <p className="text-sm text-muted">
-          Every outside-agent tool call and policy evaluation, newest first. Logs are read-only; entries older than 7
-          days are deleted.
-        </p>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           <label className="text-xs block">
             <span className="text-muted">Agent</span>
