@@ -17,7 +17,7 @@ from bigas.gateway.store import (
     _AUDIT_SCAN_BATCHES,
     _AuditRead,
     _audit_read_bounds,
-    _parse_audit_cursor,
+    _cursor_parts,
     format_audit_cursor,
     get_gateway_store,
     reset_gateway_store_for_tests,
@@ -129,6 +129,22 @@ def test_audit_api_rejects_malformed_cursor(full_app):
     assert ok.status_code == 200
 
 
+def test_audit_api_rejects_non_finite_since_and_until(full_app):
+    auth = {"Authorization": "Bearer dev-token"}
+    client = full_app.test_client()
+    for param in ("since", "until"):
+        for value in ("nan", "inf", "-inf", "NaN", "Infinity"):
+            resp = client.get("/api/gateway/audit", query_string={param: value}, headers=auth)
+            assert resp.status_code == 400, (param, value, resp.get_json())
+            assert param in (resp.get_json() or {}).get("error", "")
+    ok = client.get(
+        "/api/gateway/audit",
+        query_string={"since": "1", "until": "2"},
+        headers=auth,
+    )
+    assert ok.status_code == 200
+
+
 def _rounding_boundary() -> float:
     """A recent timestamp that ``:.6f`` rounds upward."""
     ts = float(int(time.time())) + 0.1234567
@@ -150,7 +166,7 @@ def _walk_page(limit=50, **kwargs):
 def test_format_audit_cursor_preserves_float_precision():
     ts = _rounding_boundary()
     cursor = format_audit_cursor({"ts": ts, "id": "edge"})
-    assert _parse_audit_cursor(cursor) == (ts, "edge")
+    assert _cursor_parts(cursor) == (ts, "edge")
     assert cursor.split(":", 1)[0] != f"{ts:.6f}"
 
 
@@ -169,7 +185,9 @@ def test_cursor_upper_bound_includes_same_timestamp():
 
 
 def test_malformed_cursor_does_not_close_the_window():
-    assert _parse_audit_cursor("malformed") == (0.0, "")
+    assert _cursor_parts("malformed") is None
+    assert _cursor_parts("nan:row") is None
+    assert _cursor_parts("inf:row") is None
     assert valid_audit_cursor("malformed") is False
     assert valid_audit_cursor("") is True
     assert valid_audit_cursor("1.5:row") is True
@@ -280,7 +298,11 @@ def test_gateway_audit_indexes_cover_ts_and_id():
 class _Snap:
     def __init__(self, row):
         self._row = dict(row)
-        self.id = str(row.get("id") or "")
+        self.id = str(self._row.get("id") or "")
+        # Firestore document ids live on the snapshot. Some stored bodies omit
+        # the id field; tests opt into that shape with ``_omit_body_id``.
+        if self._row.pop("_omit_body_id", False):
+            self._row.pop("id", None)
 
     def to_dict(self):
         return dict(self._row)
@@ -324,8 +346,9 @@ class _Query:
         elif isinstance(position, dict):
             copied._start = (float(position["ts"]), str(position["id"]))
         else:
-            row = position.to_dict()
-            copied._start = (float(row["ts"]), str(row["id"]))
+            row = position.to_dict() or {}
+            doc_id = row.get("id") or getattr(position, "id", "")
+            copied._start = (float(row["ts"]), str(doc_id))
         return copied
 
     def limit(self, count):
@@ -502,6 +525,39 @@ def test_firestore_scan_budget_returns_tail_cursor(monkeypatch):
     assert [row["id"] for row in rest] == ["denied-old"]
     assert done is None
     assert _stream_count(store) == 2
+
+
+def test_firestore_resume_cursor_uses_snapshot_id_when_body_omits_it(monkeypatch):
+    monkeypatch.setattr("bigas.gateway.store._AUDIT_SCAN_BATCHES", 1)
+    base = time.time()
+    rows = [
+        _audit_row(f"a{i:04d}", base - i, _omit_body_id=True) for i in range(_AUDIT_QUERY_BATCH)
+    ]
+    rows.append(_audit_row("denied-old", base - (_AUDIT_QUERY_BATCH + 5), decision="denied"))
+    store = _firestore_store(rows)
+    tail_id = f"a{_AUDIT_QUERY_BATCH - 1:04d}"
+    tail_ts = base - (_AUDIT_QUERY_BATCH - 1)
+
+    first = store.list_audits(decision="denied", limit=10)
+    assert list(first) == []
+    assert first.resume_cursor == format_audit_cursor({"ts": tail_ts, "id": tail_id})
+    assert not str(first.resume_cursor).endswith(":None")
+
+    second = store.list_audits(decision="denied", limit=10, cursor=first.resume_cursor)
+    assert [row["id"] for row in second] == ["denied-old"]
+
+
+def test_firestore_same_timestamp_continues_when_body_omits_id(monkeypatch):
+    monkeypatch.setattr("bigas.gateway.store._AUDIT_QUERY_BATCH", 2)
+    ts = time.time()
+    rows = [
+        _audit_row(doc_id, ts, _omit_body_id=True, decision="denied" if doc_id == "a" else "allowed")
+        for doc_id in ("e", "d", "c", "b", "a")
+    ]
+    store = _firestore_store(rows)
+    found = store.list_audits(decision="denied", limit=10)
+    assert [row["id"] for row in found] == ["a"]
+    assert getattr(found, "resume_cursor", None) is None
 
 
 def test_firestore_scan_budget_keeps_partial_matches(monkeypatch):

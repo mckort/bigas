@@ -6,6 +6,7 @@ set, only those accounts may manage agents and approve.
 from __future__ import annotations
 
 import logging
+import math
 
 from flask import Blueprint, current_app, g, jsonify, request
 
@@ -371,10 +372,14 @@ def list_gateway_audit():
             since = float(since_raw)
         except (TypeError, ValueError):
             return jsonify({"error": "since must be a timestamp."}), 400
+        if not math.isfinite(since):
+            return jsonify({"error": "since must be a timestamp."}), 400
     if until_raw:
         try:
             until = float(until_raw)
         except (TypeError, ValueError):
+            return jsonify({"error": "until must be a timestamp."}), 400
+        if not math.isfinite(until):
             return jsonify({"error": "until must be a timestamp."}), 400
     try:
         items, next_cursor = audit_api.list_audit_page(

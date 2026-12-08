@@ -231,7 +231,11 @@ export default function AuditLogPanel({ Section, Drawer, mobileTab, agents = [],
       {error && <p className="text-sm text-red-600 mb-2">{error}</p>}
       {loading && <p className="text-sm text-muted">Loading audit log…</p>}
       {!loading && items.length === 0 && (
-        <p className="text-sm text-muted">No audit entries match these filters yet.</p>
+        <p className="text-sm text-muted">
+          {nextCursor
+            ? 'No matches found in the scanned window. Load more to continue searching.'
+            : 'No audit entries match these filters yet.'}
+        </p>
       )}
       {!loading && items.length > 0 && (
         <div className="relative">

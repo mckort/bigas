@@ -98,13 +98,6 @@ def _cursor_parts(cursor: Optional[str]) -> Optional[tuple[float, str]]:
     return after_ts, after_id
 
 
-def _parse_audit_cursor(cursor: Optional[str]) -> tuple[float, str]:
-    parsed = _cursor_parts(cursor)
-    if parsed is None:
-        return 0.0, ""
-    return parsed
-
-
 def valid_audit_cursor(cursor: Optional[str]) -> bool:
     """True when ``cursor`` is empty or a finite ``ts:id`` value."""
     if cursor is None or not str(cursor).strip():
@@ -704,8 +697,9 @@ class FirestoreGatewayStore:
             if len(matched) >= target or len(snaps) < _AUDIT_QUERY_BATCH:
                 break
             tail = snaps[-1]
-            tail_row = tail.to_dict() or {}
-            tail_key = (as_epoch(tail_row.get("ts")), str(tail_row.get("id") or ""))
+            tail_row = dict(tail.to_dict() or {})
+            tail_row.setdefault("id", tail.id)
+            tail_key = (as_epoch(tail_row.get("ts")), str(tail_row["id"]))
             if tail_key == previous_tail:
                 break
             previous_tail = tail_key
