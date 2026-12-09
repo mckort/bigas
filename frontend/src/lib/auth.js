@@ -7,6 +7,7 @@ import {
   onAuthStateChanged,
 } from 'firebase/auth'
 import { setToken } from './api'
+import { clearCockpitCache } from './cockpitCache'
 import { configureProductAnalytics } from './productAnalytics'
 import { setFeatures } from './features'
 
@@ -73,10 +74,18 @@ export async function loginGoogle() {
 }
 
 export function logout() {
+  clearCockpitCache()
   setToken('')
   if (auth) auth.signOut()
 }
 
 export function isDevMode() {
   return authMode === 'dev'
+}
+
+/** Signed-in Firebase user, when the app user prop is still the login placeholder. */
+export function currentAuthIdentity() {
+  const current = auth?.currentUser
+  if (!current) return null
+  return { uid: current.uid || '', email: current.email || '' }
 }
