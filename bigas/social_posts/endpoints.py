@@ -108,3 +108,18 @@ def post_scheduled_social_tool():
     result = _service().publish_due(project_key=project_key, limit=limit, dry_run=dry_run)
     status = 200 if result.get("ok", True) else 503
     return jsonify(result), status
+
+
+@social_posts_bp.route("/mcp/tools/seed_social_posts", methods=["POST"])
+def seed_social_posts_tool():
+    """Load a versioned catalog series into the /social-posts queue (owner access key)."""
+    body = request.get_json(silent=True) or {}
+    series = str(body.get("series") or "").strip()
+    if not series:
+        return jsonify({"ok": False, "error": "series is required"}), 400
+    force = bool(body.get("force"))
+    try:
+        result = _service().seed_series(series, force=force)
+    except SocialPostsError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify(result)

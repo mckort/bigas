@@ -200,17 +200,23 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
     return [...active, ...posted]
   }, [posts])
 
-  const runSeed = async () => {
+  const runSeed = async (series) => {
     setSeeding(true)
     setError('')
     setNotice('')
     try {
-      const result = await seedSocialPosts('ai-team-tips')
+      const result = await seedSocialPosts(series)
       await load()
+      const label =
+        series === 'vfa-product-updates'
+          ? 'VFA product updates'
+          : series === 'ai-team-tips'
+            ? 'AI team tips'
+            : series
       if (result?.skipped) {
-        setNotice('AI team tips are already loaded.')
+        setNotice(`${label} are already loaded.`)
       } else if (result?.seeded) {
-        setNotice(`Loaded ${result.seeded} AI team tips.`)
+        setNotice(`Loaded ${result.seeded} ${label}.`)
       }
     } catch (e) {
       setError(e.message || 'Seed failed')
@@ -279,11 +285,19 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
             </label>
             <button
               type="button"
-              onClick={runSeed}
+              onClick={() => runSeed('ai-team-tips')}
               disabled={seeding}
               className="px-4 py-2 rounded-lg btn-secondary text-sm min-h-[44px]"
             >
               {seeding ? 'Loading catalog…' : 'Load AI team tips'}
+            </button>
+            <button
+              type="button"
+              onClick={() => runSeed('vfa-product-updates')}
+              disabled={seeding}
+              className="px-4 py-2 rounded-lg btn-secondary text-sm min-h-[44px]"
+            >
+              {seeding ? 'Loading catalog…' : 'Load VFA product updates'}
             </button>
           </div>
           {schedule && (

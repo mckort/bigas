@@ -121,6 +121,29 @@ def test_catalog_json_valid():
     assert len(payload["posts"]) == 10
 
 
+def test_vfa_product_updates_catalog():
+    catalog = load_catalog("vfa-product-updates")
+    assert catalog is not None
+    assert catalog["project_key"] == "VFA"
+    assert catalog["account"] == "vcfieldassistan"
+    posts = catalog.get("posts") or []
+    assert len(posts) == 9
+    for item in posts:
+        text = str(item.get("text") or "")
+        assert text
+        assert len(text) <= TWEET_MAX_CHARS, item.get("id")
+
+
+def test_seed_vfa_product_updates(service):
+    result = service.seed_series("vfa-product-updates")
+    assert result["ok"] is True
+    assert result["seeded"] == 9
+    posts = service.list_posts(project_key="VFA")
+    assert len(posts) == 9
+    assert all(p["account"] == "vcfieldassistan" for p in posts)
+    assert all(p["status"] == "scheduled" for p in posts)
+
+
 def test_due_posts_skips_missing_or_invalid_schedule():
     now = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
     rows = [

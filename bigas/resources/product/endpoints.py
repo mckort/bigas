@@ -1620,6 +1620,31 @@ def get_manifest():
                 }
             },
             {
+                "name": "seed_social_posts",
+                "description": (
+                    "Load a version-controlled social post catalog into the /social-posts queue "
+                    "(e.g. series=vfa-product-updates or ai-team-tips). Does not publish; "
+                    "scheduled cron posts due rows. Set force=true to re-seed an existing series."
+                ),
+                "path": "/mcp/tools/seed_social_posts",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "series": {
+                            "type": "string",
+                            "description": "Catalog series id (filename without .json under data/social_post_catalogs/)",
+                        },
+                        "force": {
+                            "type": "boolean",
+                            "description": "Re-seed even if the series is already loaded (default false)",
+                            "default": False,
+                        },
+                    },
+                    "required": ["series"],
+                },
+            },
+            {
                 "name": "draft_external_publish",
                 "description": (
                     "Draft external publish copy (Dev.to, Hacker News, X) for a board ticket or freeform brief. "
