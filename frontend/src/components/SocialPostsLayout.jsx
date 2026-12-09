@@ -28,18 +28,28 @@ function formatWhen(iso) {
   }
 }
 
-function PostCard({ post, onSaved }) {
+function isPostedStatus(status) {
+  return status === 'posted'
+}
+
+function PostCard({ post, onSaved, defaultCollapsed = false }) {
   const [text, setText] = useState(post.text || '')
   const [status, setStatus] = useState(post.status || 'scheduled')
   const [scheduledAt, setScheduledAt] = useState(toDatetimeLocalValue(post.scheduled_at))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [expanded, setExpanded] = useState(!defaultCollapsed)
+  const detailsId = `social-post-${post.post_id}`
 
   useEffect(() => {
     setText(post.text || '')
     setStatus(post.status || 'scheduled')
     setScheduledAt(toDatetimeLocalValue(post.scheduled_at))
   }, [post.post_id, post.text, post.status, post.scheduled_at])
+
+  useEffect(() => {
+    setExpanded(!defaultCollapsed)
+  }, [post.post_id, defaultCollapsed])
 
   const save = async () => {
     setSaving(true)
@@ -59,56 +69,76 @@ function PostCard({ post, onSaved }) {
 
   return (
     <article className="rounded-xl border border-border bg-elevated p-3 sm:p-4 flex flex-col gap-2 min-w-0">
-      <div className="flex flex-wrap items-start gap-2 justify-between min-w-0">
-        <div className="min-w-0 flex-1">
-          <p className="text-xs text-muted">
-            {post.catalog_id || post.post_id} · {post.pillar || 'Tip'} · {text.length} chars
-          </p>
-          <p className="text-[11px] text-muted">
-            @{post.account || '?'} · {formatWhen(post.scheduled_at)}
-          </p>
-        </div>
-        <span className="shrink-0 px-2 py-1 rounded-md border border-border text-xs uppercase">{status}</span>
-      </div>
-      <textarea
-        className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[120px]"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        maxLength={280}
-      />
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <select
-          className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] flex-1"
-          value={status}
-          onChange={(e) => setStatus(e.target.value)}
-        >
-          {STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-        <input
-          type="datetime-local"
-          className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] flex-1"
-          value={scheduledAt}
-          onChange={(e) => setScheduledAt(e.target.value)}
-        />
-      </div>
-      {post.x_url && (
-        <a href={post.x_url} className="text-sm text-accent break-all" target="_blank" rel="noreferrer">
-          View on X
-        </a>
-      )}
-      {error && <p className="text-xs text-red-600">{error}</p>}
       <button
         type="button"
-        onClick={save}
-        disabled={saving}
-        className="self-start px-4 py-2 rounded-lg bg-accent text-white text-sm font-medium min-h-[44px] disabled:opacity-50"
+        aria-expanded={expanded}
+        aria-controls={detailsId}
+        onClick={() => setExpanded((v) => !v)}
+        className="w-full min-h-[44px] text-left flex flex-wrap items-start gap-2 justify-between min-w-0"
       >
-        {saving ? 'Saving…' : 'Save post'}
+        <span className="min-w-0 flex-1 block">
+          <span className="text-xs text-muted block">
+            {post.catalog_id || post.post_id} · {post.pillar || 'Tip'} · {text.length} chars
+          </span>
+          <span className="text-[11px] text-muted block">
+            @{post.account || '?'} · {formatWhen(post.scheduled_at)}
+          </span>
+          {!expanded && text ? (
+            <span className="text-sm text-muted mt-1 line-clamp-2 block">{text}</span>
+          ) : null}
+        </span>
+        <span className="shrink-0 flex items-center gap-2">
+          <span className="px-2 py-1 rounded-md border border-border text-xs uppercase">{status}</span>
+          <span aria-hidden="true" className="text-muted text-xs">
+            {expanded ? '▴' : '▾'}
+          </span>
+        </span>
       </button>
+      {expanded ? (
+        <div id={detailsId} className="flex flex-col gap-2">
+          <textarea
+            className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[120px]"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            maxLength={280}
+          />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <select
+              className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] flex-1"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+            >
+              {STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <input
+              type="datetime-local"
+              className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] flex-1"
+              value={scheduledAt}
+              onChange={(e) => setScheduledAt(e.target.value)}
+            />
+          </div>
+          {post.x_url && (
+            <a href={post.x_url} className="text-sm text-accent break-all" target="_blank" rel="noreferrer">
+              View on X
+            </a>
+          )}
+          {error && <p className="text-xs text-red-600">{error}</p>}
+          <button
+            type="button"
+            onClick={save}
+            disabled={saving}
+            className="self-start px-4 py-2 rounded-lg bg-accent text-white text-sm font-medium min-h-[44px] disabled:opacity-50"
+          >
+            {saving ? 'Saving…' : 'Save post'}
+          </button>
+        </div>
+      ) : (
+        <div id={detailsId} hidden />
+      )}
     </article>
   )
 }
@@ -159,6 +189,16 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
     keys.add(projectKey)
     return Array.from(keys).sort()
   }, [projectSummaries, posts, projectKey])
+
+  const sortedPosts = useMemo(() => {
+    const active = []
+    const posted = []
+    for (const post of posts) {
+      if (isPostedStatus(post.status)) posted.push(post)
+      else active.push(post)
+    }
+    return [...active, ...posted]
+  }, [posts])
 
   const runSeed = async () => {
     setSeeding(true)
@@ -282,8 +322,13 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
             <p className="text-sm text-muted">No posts yet. Load the AI team tips catalog to fill the queue.</p>
           )}
           <div className="grid gap-3">
-            {posts.map((post) => (
-              <PostCard key={post.post_id} post={post} onSaved={onSaved} />
+            {sortedPosts.map((post) => (
+              <PostCard
+                key={post.post_id}
+                post={post}
+                onSaved={onSaved}
+                defaultCollapsed={isPostedStatus(post.status)}
+              />
             ))}
           </div>
         </div>
