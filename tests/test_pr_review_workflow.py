@@ -33,3 +33,18 @@ def test_product_repos_should_call_canonical_workflow_not_copy_it():
     assert "closed" in CALLER
     assert "push:" in CALLER
     assert "staging-*" in CALLER
+
+
+def test_autofix_poll_budget_is_at_least_60_minutes():
+    # Main review loop: 120 × 30s. Conflict heal: 180 × 20s.
+    assert "attempts = 120" in WORKFLOW
+    assert "sleep_s = 30" in WORKFLOW
+    assert "attempts = 180" in WORKFLOW
+    assert "timeout-minutes: 180" in WORKFLOW
+    assert "last-chance poll after timeout window" in WORKFLOW
+
+
+def test_gate_recovers_orphaned_autofix_heads_without_inflight_owner():
+    assert "no in-flight review owns followup" in WORKFLOW
+    assert "CURRENT_RUN_ID" in WORKFLOW
+    assert '.name == "Bigas PR review"' in WORKFLOW
