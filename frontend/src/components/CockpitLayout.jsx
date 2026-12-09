@@ -27,6 +27,7 @@ import {
   shipConfirmPrompt,
 } from '../lib/deployProgress'
 import { WEEKLY_ACTIONS, cursorPrompt, openAgentThread, sendToAgent, timeAgo } from '../lib/cockpit'
+import { readCockpitCache, writeCockpitCache } from '../lib/cockpitCache'
 import { agentTileSummary, agentTimeLabel, mergeAgentStatus } from '../lib/agentStatus'
 import { cycleTimeLabel, formatHours } from '../lib/cycleTime'
 import { featureEnabled } from '../lib/features'
@@ -40,6 +41,24 @@ import TicketAgentRuns from './TicketAgentRuns'
 import GoalsStrip from './cockpit/GoalsStrip'
 import HeartbeatsPanel from './cockpit/HeartbeatsPanel'
 import ActorBadge from './ActorBadge'
+
+function RefreshSpinner({ label = 'Updating' }) {
+  return (
+    <span
+      className="inline-flex items-center gap-1 text-[11px] text-muted"
+      role="status"
+      aria-live="polite"
+      aria-label={label}
+      title={label}
+    >
+      <span
+        className="inline-block h-3 w-3 rounded-full border border-muted border-t-transparent animate-spin"
+        aria-hidden="true"
+      />
+      <span className="sr-only">{label}</span>
+    </span>
+  )
+}
 
 const POLL_MS = 15000
 // One blip while a deploy is running should not abandon tracking. After this
@@ -96,6 +115,7 @@ function Section({
   pane,
   collapsible = false,
   defaultCollapsed = false,
+  refreshing = false,
 }) {
   const tabId = pane || id
   const [open, setOpen] = useState(!defaultCollapsed)
@@ -124,6 +144,7 @@ function Section({
               className="min-h-[44px] w-full min-w-0 flex items-center gap-2 text-left -my-1 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               <span className="min-w-0">{title}</span>
+              {refreshing && <RefreshSpinner label={`Updating ${title}`} />}
               {count != null && (
                 <span
                   className={`text-xs font-semibold rounded-full px-2 py-0.5 ${
@@ -143,6 +164,7 @@ function Section({
             <h2 id={`cockpit-${id}`} className="font-semibold text-[15px]">
               {title}
             </h2>
+            {refreshing && <RefreshSpinner label={`Updating ${title}`} />}
             {count != null && (
               <span
                 className={`text-xs font-semibold rounded-full px-2 py-0.5 ${
@@ -1893,7 +1915,8 @@ export default function CockpitLayout({
   onDiscussTicket,
   onLogout,
 }) {
-  const [data, setData] = useState(null)
+  const [boot] = useState(() => readCockpitCache())
+  const [data, setData] = useState(boot?.data ?? null)
   const [error, setError] = useState('')
   const [tab, setTab] = useState('week')
   const [now, setNow] = useState(Date.now())
@@ -1905,54 +1928,91 @@ export default function CockpitLayout({
   const [toast, setToast] = useState(null)
   const [projectFilter, setProjectFilter] = useState('')
   const [showStuck, setShowStuck] = useState(false)
-  const [money, setMoney] = useState(null)
+  const [money, setMoney] = useState(boot?.money ?? null)
   const [moneyError, setMoneyError] = useState('')
-  const [marketing, setMarketing] = useState(null)
-  const fullReady = useRef(false)
+  const [marketing, setMarketing] = useState(boot?.marketing ?? null)
+  const [cockpitRefreshing, setCockpitRefreshing] = useState(true)
+  const [moneyRefreshing, setMoneyRefreshing] = useState(true)
+  const fullReady = useRef(Boolean(boot?.data) && !boot?.data?.partial)
   const toastTimer = useRef(null)
   const commandRunToken = useRef(0)
   const commandRun = useRef(null)
   const commandPollErrors = useRef(0)
   const didRehydrate = useRef(false)
+  const moneyRef = useRef(money)
+  const marketingRef = useRef(marketing)
+  moneyRef.current = money
+  marketingRef.current = marketing
   const [pollTrack, setPollTrack] = useState({ threadId: '', phase: '', since: '', token: 0 })
   // Ship key with an in-memory progress tracker (survives closing the drawer).
   const [trackedShipKey, setTrackedShipKey] = useState('')
   useEffect(() => () => clearTimeout(toastTimer.current), [])
 
+  const persistSnapshot = useCallback((next = {}) => {
+    writeCockpitCache({
+      data: next.data,
+      // Merge the latest money/marketing so a fast spend fetch is not lost when
+      // the board snapshot lands a moment later (or the other way around).
+      money: next.money !== undefined ? next.money : moneyRef.current,
+      marketing: next.marketing !== undefined ? next.marketing : marketingRef.current,
+    })
+  }, [])
+
   const loadShell = useCallback(async () => {
     try {
       const res = await fetchCockpit('shell')
-      setData((prev) => (prev && !prev.partial ? prev : res))
+      setData((prev) => {
+        if (prev && !prev.partial) return prev
+        return res
+      })
       setError('')
+      persistSnapshot({ data: res })
     } catch (err) {
       if (!fullReady.current) setError(err.message || 'Could not load the cockpit')
     }
-  }, [])
+  }, [persistSnapshot])
 
-  const load = useCallback(async ({ refreshGoals = false } = {}) => {
+  const load = useCallback(async ({ refreshGoals = false, quiet = false } = {}) => {
+    if (!quiet) setCockpitRefreshing(true)
     try {
       const res = await fetchCockpit('needs', { refreshGoals })
+      const next = { ...res, partial: false }
       fullReady.current = true
-      setData({ ...res, partial: false })
+      setData(next)
       setError('')
+      persistSnapshot({ data: next })
     } catch (err) {
-      setError(err.message || 'Could not load the cockpit')
+      if (!fullReady.current) setError(err.message || 'Could not load the cockpit')
+    } finally {
+      if (!quiet) setCockpitRefreshing(false)
+      setNow(Date.now())
     }
-    setNow(Date.now())
-  }, [])
+  }, [persistSnapshot])
 
   const loadMoney = useCallback(async (refresh = false) => {
     setMoneyError('')
+    setMoneyRefreshing(true)
     const moneyTask = fetchCockpitMoney({ refresh })
-      .then((res) => setMoney(res))
+      .then((res) => {
+        moneyRef.current = res
+        setMoney(res)
+        persistSnapshot({ money: res })
+        return res
+      })
       .catch((err) => setMoneyError(err.message || 'Could not load the numbers'))
     const marketingTask = fetchCockpitMarketing()
-      .then((res) => setMarketing(res))
+      .then((res) => {
+        marketingRef.current = res
+        setMarketing(res)
+        persistSnapshot({ marketing: res })
+        return res
+      })
       .catch(() => setMarketing(null))
     const tasks = [moneyTask, marketingTask]
     if (refresh) tasks.push(load({ refreshGoals: true }))
     await Promise.allSettled(tasks)
-  }, [load])
+    setMoneyRefreshing(false)
+  }, [load, persistSnapshot])
 
   useEffect(() => {
     loadMoney()
@@ -1962,7 +2022,7 @@ export default function CockpitLayout({
     loadShell()
     load()
     const id = setInterval(() => {
-      if (document.visibilityState === 'visible') load()
+      if (document.visibilityState === 'visible') load({ quiet: true })
     }, POLL_MS)
     return () => clearInterval(id)
   }, [load, loadShell])
@@ -2831,12 +2891,13 @@ export default function CockpitLayout({
           <img src="/bigas-logo.png" alt="" className="h-9 w-9 rounded-lg object-cover" />
           <div className="min-w-0 flex-1">
             <h1 className="font-bold leading-tight">Cockpit</h1>
-            <p className="text-xs text-muted truncate">
+            <p className="text-xs text-muted truncate flex items-center gap-1.5">
               {!data
                 ? 'Loading…'
                 : counts.needs == null
                   ? 'Loading what needs you…'
                   : `${counts.needs} waiting on you · ${counts.working} running`}
+              {data && cockpitRefreshing && <RefreshSpinner label="Updating cockpit" />}
             </p>
           </div>
           <button type="button" onClick={() => onSwitchView('board')} className="text-sm btn-secondary px-3 py-2 hidden lg:inline-flex">
@@ -2941,12 +3002,16 @@ export default function CockpitLayout({
             id="week"
             title="This week"
             mobileTab={tab}
+            refreshing={cockpitRefreshing || moneyRefreshing}
             right={
               <button type="button" onClick={() => loadMoney(true)} className="btn-ghost text-xs px-2.5 py-1 min-h-[32px]">
                 Refresh numbers
               </button>
             }
           >
+            {!data?.week && !error && (
+              <p className="text-sm text-muted py-4 text-center">Loading…</p>
+            )}
             <WeekTiles
               week={data?.week}
               money={money}
@@ -2961,10 +3026,18 @@ export default function CockpitLayout({
             />
           </Section>
 
-          <Section id="working" title="AI working" count={counts.working} mobileTab={tab}>
+          <Section
+            id="working"
+            title="AI working"
+            count={counts.working}
+            mobileTab={tab}
+            refreshing={cockpitRefreshing}
+          >
             {!data && !error && <p className="text-sm text-muted py-6 text-center">Loading…</p>}
             {data?.partial && working.length === 0 && (
-              <p className="text-sm text-muted py-6 text-center">Loading…</p>
+              <p className="text-sm text-muted py-6 text-center">
+                {cockpitRefreshing ? 'Updating…' : 'Loading…'}
+              </p>
             )}
             {data && !data.partial && working.length === 0 && (
               <p className="text-sm text-muted py-6 text-center">Nothing running now. Approve a card to start some.</p>
@@ -3023,6 +3096,7 @@ export default function CockpitLayout({
             id="ship"
             title="Ship"
             mobileTab={tab}
+            refreshing={cockpitRefreshing}
             right={<span className="text-xs text-muted hidden sm:inline">Versioned releases and staging rehearsals</span>}
           >
             {!data && !error && <p className="text-sm text-muted py-4">Loading…</p>}
