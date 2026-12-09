@@ -33,3 +33,32 @@ def test_product_repos_should_call_canonical_workflow_not_copy_it():
     assert "closed" in CALLER
     assert "push:" in CALLER
     assert "staging-*" in CALLER
+
+
+def test_autofix_poll_budget_is_at_least_60_minutes():
+    # Main review loop: 120 × 30s. Conflict heal: 180 × 20s.
+    assert "attempts = 120" in WORKFLOW
+    assert "sleep_s = 30" in WORKFLOW
+    assert "attempts = 180" in WORKFLOW
+    assert "timeout-minutes: 180" in WORKFLOW
+    assert "last-chance poll after timeout window" in WORKFLOW
+
+
+def test_gate_recovers_orphaned_autofix_heads_without_inflight_owner():
+    assert "no in-flight review owns followup" in WORKFLOW
+    assert "CURRENT_RUN_ID" in WORKFLOW
+    # gh api does not accept jq's --argjson; the filter must run in jq.
+    assert "--jq --argjson" not in WORKFLOW
+    assert '| jq --argjson n "${PR_NUMBER}"' in WORKFLOW
+    assert '--arg wf "${GITHUB_WORKFLOW}"' in WORKFLOW
+    assert '.name == $wf or .name == "Bigas PR review"' in WORKFLOW
+    # API failure must not look like "zero runs in flight".
+    assert "|| echo 1" in WORKFLOW
+    assert "|| echo 0" not in WORKFLOW
+
+
+def test_heal_last_chance_poll_waits_before_retry():
+    heal = WORKFLOW.split("heal_conflicted_pr:", 1)[1].split("gate:", 1)[0]
+    else_block = heal.split("else:", 1)[1]
+    before_poll = else_block.split('call("autofix_followup"', 1)[0]
+    assert "time.sleep(20)" in before_poll
