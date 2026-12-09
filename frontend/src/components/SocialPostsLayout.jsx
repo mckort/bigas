@@ -76,17 +76,17 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
         onClick={() => setExpanded((v) => !v)}
         className="w-full min-h-[44px] text-left flex flex-wrap items-start gap-2 justify-between min-w-0"
       >
-        <div className="min-w-0 flex-1">
-          <p className="text-xs text-muted">
+        <span className="min-w-0 flex-1 block">
+          <span className="text-xs text-muted block">
             {post.catalog_id || post.post_id} · {post.pillar || 'Tip'} · {text.length} chars
-          </p>
-          <p className="text-[11px] text-muted">
+          </span>
+          <span className="text-[11px] text-muted block">
             @{post.account || '?'} · {formatWhen(post.scheduled_at)}
-          </p>
+          </span>
           {!expanded && text ? (
-            <p className="text-sm text-muted mt-1 line-clamp-2">{text}</p>
+            <span className="text-sm text-muted mt-1 line-clamp-2 block">{text}</span>
           ) : null}
-        </div>
+        </span>
         <span className="shrink-0 flex items-center gap-2">
           <span className="px-2 py-1 rounded-md border border-border text-xs uppercase">{status}</span>
           <span aria-hidden="true" className="text-muted text-xs">
