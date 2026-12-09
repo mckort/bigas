@@ -77,7 +77,10 @@ export function readCockpitCache(now = Date.now(), userId = '') {
       return null
     }
     const savedAt = Number(parsed.savedAt) || 0
-    if (!savedAt || now - savedAt > COCKPIT_CACHE_MAX_AGE_MS) return null
+    if (!savedAt || now - savedAt > COCKPIT_CACHE_MAX_AGE_MS) {
+      store.removeItem(key)
+      return null
+    }
     const data = parsed.data
     if (!data || typeof data !== 'object' || Array.isArray(data) || data.partial) {
       store.removeItem(key)

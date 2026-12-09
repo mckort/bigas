@@ -108,7 +108,24 @@ test('write without a user does not create a shared snapshot', () => {
 
 test('read drops expired snapshots', () => {
   writeCockpitCache({ userId: USER, data: { partial: false, working: [] } }, 1_000)
+  const key = cockpitCacheStorageKey(USER)
+  assert.equal(memory.has(key), true)
   assert.equal(readCockpitCache(1_000 + COCKPIT_CACHE_MAX_AGE_MS + 1, USER), null)
+  assert.equal(memory.has(key), false)
+})
+
+test('read removes a snapshot with no saved time', () => {
+  const key = cockpitCacheStorageKey(USER)
+  memory.set(
+    key,
+    JSON.stringify({
+      version: 1,
+      userId: USER,
+      data: { partial: false, ship: [{ key: 'BIG' }] },
+    }),
+  )
+  assert.equal(readCockpitCache(1_000, USER), null)
+  assert.equal(memory.has(key), false)
 })
 
 test('read rejects an array payload', () => {
