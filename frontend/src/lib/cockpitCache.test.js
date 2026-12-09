@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { beforeEach } from 'node:test'
 import {
   COCKPIT_CACHE_KEY,
   COCKPIT_CACHE_MAX_AGE_MS,
@@ -12,7 +12,7 @@ import {
 const memory = new Map()
 
 function installStorage() {
-  globalThis.localStorage = {
+  const mockStorage = {
     getItem(key) {
       return memory.has(key) ? memory.get(key) : null
     },
@@ -22,10 +22,22 @@ function installStorage() {
     removeItem(key) {
       memory.delete(key)
     },
+    clear() {
+      memory.clear()
+    },
+  }
+  try {
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: mockStorage,
+      configurable: true,
+      writable: true,
+    })
+  } catch {
+    globalThis.localStorage = mockStorage
   }
 }
 
-test.beforeEach(() => {
+beforeEach(() => {
   memory.clear()
   installStorage()
 })
