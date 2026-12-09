@@ -415,7 +415,8 @@ def list_receipts(
     limit: int = 50,
     cursor: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    _close_idle_runs()
+    with _lock:
+        _close_idle_runs()
     store = get_gateway_store()
     rows = store.list_receipts(
         agent_id=agent_id,
