@@ -319,6 +319,9 @@ jobs:
                           f"autofix_followup poll failed: HTTP {code} {last}"
                       )
               else:
+                  # Sleep sits at the top of the loop, so the last attempt
+                  # already returned. Pause before this poll, as review does.
+                  time.sleep(20)
                   code, last = call("autofix_followup", payload, timeout=120)
                   if not (code == 200 and last.get("done")):
                       raise SystemExit("autofix_followup timed out waiting for agent")
@@ -533,22 +536,27 @@ jobs:
           # mention the marker (e.g. "gate [bigas-autofix] heads").
           msg="$(git log -1 --pretty=%s)"
           if printf '%s' "$msg" | grep -Fq '[bigas-autofix]'; then
-            # Skip only while another Bigas PR review run still owns followup.
+            # Skip only while another review run still owns followup.
             # If that job timed out, recover by reviewing this head instead of
             # leaving the PR stuck with a stale Blockers comment (BIG-292).
+            # gh api has no --argjson (that flag is jq's). Pipe into jq.
+            # Match this run's workflow name so callers that are not named
+            # "Bigas PR review" still see their in-flight owner job.
+            # If the API or jq fails, assume a run is in flight (echo 1).
+            # echo 0 would start review and cancel that owner job.
             other="$(
               gh api "repos/${GITHUB_REPOSITORY}/actions/runs?event=pull_request&per_page=30" \
-                --jq --argjson n "${PR_NUMBER}" --argjson cur "${CURRENT_RUN_ID}" '
+                | jq --argjson n "${PR_NUMBER}" --argjson cur "${CURRENT_RUN_ID}" --arg wf "${GITHUB_WORKFLOW}" '
                   [
-                    .workflow_runs[]
+                    .workflow_runs[]?
                     | select(
                         .id != $cur
-                        and .name == "Bigas PR review"
+                        and (.name == $wf or .name == "Bigas PR review")
                         and (.status == "in_progress" or .status == "queued")
                         and ([.pull_requests[]?.number] | index($n) != null)
                       )
                   ] | length
-                ' 2>/dev/null || echo 0
+                ' 2>/dev/null || echo 1
             )"
             if [ "${other:-0}" != "0" ]; then
               echo "continue=false" >> "$GITHUB_OUTPUT"
