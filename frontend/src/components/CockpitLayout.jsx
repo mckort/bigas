@@ -2037,7 +2037,10 @@ export default function CockpitLayout({
         persistSnapshot({ marketing: res })
         return res
       })
-      .catch(() => setMarketing(null))
+      .catch(() => {
+        marketingRef.current = null
+        setMarketing(null)
+      })
     const tasks = [moneyTask, marketingTask]
     if (refresh) tasks.push(load({ refreshGoals: true }))
     await Promise.allSettled(tasks)
@@ -2063,7 +2066,8 @@ export default function CockpitLayout({
     seenUserId.current = cacheUserId
     loadShell()
     load()
-  }, [cacheUserId, load, loadShell])
+    loadMoney()
+  }, [cacheUserId, load, loadMoney, loadShell])
 
   const showToast = useCallback((message, action) => {
     setToast({ message, action })
