@@ -151,14 +151,13 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [seeding, setSeeding] = useState(false)
+  const [seedingSeries, setSeedingSeries] = useState('')
   const [scheduleHour, setScheduleHour] = useState(14)
   const [weekdaysOnly, setWeekdaysOnly] = useState(true)
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
-    setNotice('')
     try {
       const [list, sched, summary] = await Promise.all([
         fetchSocialPosts({ projectKey, ensureCatalog: true }),
@@ -201,12 +200,20 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
   }, [posts])
 
   const runSeed = async (series) => {
-    setSeeding(true)
+    setSeedingSeries(series)
     setError('')
     setNotice('')
     try {
       const result = await seedSocialPosts(series)
-      await load()
+      const nextKey =
+        series === 'vfa-product-updates' ? 'VFA' : series === 'ai-team-tips' ? 'BIG' : ''
+      if (nextKey && nextKey !== projectKey) {
+        setLoading(true)
+        setPosts([])
+        setProjectKey(nextKey)
+      } else {
+        await load()
+      }
       const label =
         series === 'vfa-product-updates'
           ? 'VFA product updates'
@@ -221,12 +228,13 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
     } catch (e) {
       setError(e.message || 'Seed failed')
     } finally {
-      setSeeding(false)
+      setSeedingSeries('')
     }
   }
 
   const saveSchedule = async () => {
     setError('')
+    setNotice('')
     try {
       await updateSocialPostsSchedule(projectKey, {
         post_hour_utc: Number(scheduleHour),
@@ -274,7 +282,10 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
               <select
                 className="rounded-lg border border-border bg-bg px-3 py-2 min-h-[44px]"
                 value={projectKey}
-                onChange={(e) => setProjectKey(e.target.value)}
+                onChange={(e) => {
+                  setNotice('')
+                  setProjectKey(e.target.value)
+                }}
               >
                 {projectOptions.map((k) => (
                   <option key={k} value={k}>
@@ -286,18 +297,18 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
             <button
               type="button"
               onClick={() => runSeed('ai-team-tips')}
-              disabled={seeding}
+              disabled={Boolean(seedingSeries)}
               className="px-4 py-2 rounded-lg btn-secondary text-sm min-h-[44px]"
             >
-              {seeding ? 'Loading catalog…' : 'Load AI team tips'}
+              {seedingSeries === 'ai-team-tips' ? 'Loading catalog…' : 'Load AI team tips'}
             </button>
             <button
               type="button"
               onClick={() => runSeed('vfa-product-updates')}
-              disabled={seeding}
+              disabled={Boolean(seedingSeries)}
               className="px-4 py-2 rounded-lg btn-secondary text-sm min-h-[44px]"
             >
-              {seeding ? 'Loading catalog…' : 'Load VFA product updates'}
+              {seedingSeries === 'vfa-product-updates' ? 'Loading catalog…' : 'Load VFA product updates'}
             </button>
           </div>
           {schedule && (
