@@ -140,7 +140,8 @@ def test_vfa_product_updates_catalog():
     assert catalog["project_key"] == "VFA"
     assert catalog["account"] == "vcfieldassistan"
     posts = catalog.get("posts") or []
-    assert len(posts) == 9
+    assert len(posts) == 3
+    assert [p.get("id") for p in posts] == ["kq-01", "adt-01", "pos-01"]
     for item in posts:
         text = str(item.get("text") or "")
         assert text
@@ -150,9 +151,9 @@ def test_vfa_product_updates_catalog():
 def test_seed_vfa_product_updates(service):
     result = service.seed_series("vfa-product-updates")
     assert result["ok"] is True
-    assert result["seeded"] == 9
+    assert result["seeded"] == 3
     posts = service.list_posts(project_key="VFA")
-    assert len(posts) == 9
+    assert len(posts) == 3
     assert all(p["account"] == "vcfieldassistan" for p in posts)
     assert all(p["status"] == "scheduled" for p in posts)
 
@@ -265,7 +266,7 @@ def test_seed_mcp_requires_owner_key_even_when_access_mode_is_open(monkeypatch):
         )
         assert seeded.status_code == 200
         body = seeded.get_json()
-        assert body["seeded"] == 9
+        assert body["seeded"] == 3
         assert body["project_key"] == "VFA"
     finally:
         store_mod._store = previous

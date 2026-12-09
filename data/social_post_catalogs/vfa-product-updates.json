@@ -13,56 +13,20 @@
     {
       "id": "kq-01",
       "pillar": "Key questions",
-      "text": "Most diligence notes bury the questions that would kill the deal.\n\nVC Field Assistant now puts key questions under the investment thesis—with answers when you have them—and can sync open ones into your DD checklist.\n\nLiving analysis that stays honest. vcfieldassistant.com",
+      "text": "New under the investment thesis in VC Field Assistant: key questions.\n\nOpen diligence questions sit beside the thesis, with answers when you have them. Sync open ones into the DD checklist.\n\nvcfieldassistant.com #VentureCapital #DueDiligence",
       "tags": ["VentureCapital", "DueDiligence"]
-    },
-    {
-      "id": "kq-02",
-      "pillar": "Key questions",
-      "text": "Your thesis ages. The open questions shouldn't vanish into Slack.\n\nKey questions now live under the investment thesis in VC Field Assistant, with answers when filled, and a path into the DD checklist.\n\nvcfieldassistant.com",
-      "tags": ["AngelInvesting", "VC"]
-    },
-    {
-      "id": "kq-03",
-      "pillar": "Key questions",
-      "text": "Diligence isn't only scores and sections—it's the questions still unanswered.\n\nVC Field Assistant identifies key questions from living analysis, shows them under the thesis, and can push them to your DD checklist.\n\nvcfieldassistant.com",
-      "tags": ["Startups", "Investing"]
     },
     {
       "id": "adt-01",
       "pillar": "AI deal thoughts",
-      "text": "Your deal memo has the team's call. What about a second set of eyes?\n\nVC Field Assistant can attach AI deal thoughts: lean view + ranked reasons next to the recommendation. Thought partner—not a vote.\n\nvcfieldassistant.com",
-      "tags": ["DealMemo", "VC"]
-    },
-    {
-      "id": "adt-02",
-      "pillar": "AI deal thoughts",
-      "text": "Before IC, stress-test the memo without rewriting it.\n\nAI deal thoughts on the VC Field Assistant deal memo: a second opinion with ranked reasons beside your team's call. Not advice. A thought partner.\n\nvcfieldassistant.com",
+      "text": "New on the deal memo in VC Field Assistant: AI deal thoughts.\n\nA lean take and ranked reasons beside your team's call. Separate from the recommendation. Not advice.\n\nvcfieldassistant.com #InvestmentCommittee #VentureCapital",
       "tags": ["InvestmentCommittee", "VentureCapital"]
-    },
-    {
-      "id": "adt-03",
-      "pillar": "AI deal thoughts",
-      "text": "Team recommendation ≠ AI recommendation.\n\nOn the deal memo, VC Field Assistant keeps AI deal thoughts as an optional second opinion—lean take, ranked reasons—clearly separate from your call.\n\nvcfieldassistant.com",
-      "tags": ["AngelInvesting", "AI"]
     },
     {
       "id": "pos-01",
       "pillar": "Positioning",
-      "text": "Category, differentiation, why you win—often scattered across slides.\n\nLiving analysis in VC Field Assistant now includes Positioning by default, next to the rest of diligence—not a separate deck.\n\nvcfieldassistant.com",
+      "text": "Living analysis in VC Field Assistant now includes Positioning by default.\n\nCategory, differentiation, and why the company wins—next to thesis, market, and competition.\n\nvcfieldassistant.com #Positioning #VC",
       "tags": ["Positioning", "VC"]
-    },
-    {
-      "id": "pos-02",
-      "pillar": "Positioning",
-      "text": "How does this company frame its category—and does that hold?\n\nVC Field Assistant adds a Positioning section to living analysis by default, so positioning sits with thesis, market, and competition.\n\nvcfieldassistant.com",
-      "tags": ["DueDiligence", "Startups"]
-    },
-    {
-      "id": "pos-03",
-      "pillar": "Positioning",
-      "text": "Positioning belongs in the system of record, not only the pitch.\n\nNew default in VC Field Assistant living analysis: Positioning—how the company frames the category and where it claims to win.\n\nvcfieldassistant.com",
-      "tags": ["VentureCapital", "Product"]
     }
   ]
 }
