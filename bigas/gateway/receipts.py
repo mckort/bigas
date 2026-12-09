@@ -121,15 +121,28 @@ def _save_receipt(receipt: Dict[str, Any]) -> Dict[str, Any]:
     return receipt
 
 
-def _close_idle_adhoc() -> None:
+def _pending_approvals(receipt: Dict[str, Any]) -> bool:
+    approvals = receipt.get("approvals") or {}
+    requested = int(approvals.get("requested") or 0)
+    decided = int(approvals.get("granted") or 0) + int(approvals.get("denied") or 0)
+    return requested > decided
+
+
+def _close_idle_runs() -> None:
+    """Time out idle ad-hoc and card runs (skip runs waiting on owner approval)."""
     store = get_gateway_store()
     now = _now()
     for row in store.list_receipts(status=STATUS_IN_PROGRESS, limit=200):
-        if not row.get("ad_hoc"):
+        if _pending_approvals(row):
             continue
         last = as_epoch(row.get("last_activity_at") or row.get("started_at"))
         if now - last >= IDLE_SECONDS:
             _finalize(row, STATUS_TIMED_OUT, "timed out", outcome="timed out")
+
+
+def _close_idle_adhoc() -> None:
+    """Backward-compatible alias used by older tests and call sites."""
+    _close_idle_runs()
 
 
 def _ensure_run(agent: Dict[str, Any], card_id: str = "", *, force_new: bool = False) -> Dict[str, Any]:
@@ -250,6 +263,23 @@ def _maybe_close_deploy(receipt: Dict[str, Any], tool: str, status_code: int, bo
     _finalize(receipt, STATUS_COMPLETED, outcome="deploy done")
 
 
+def _maybe_close_from_release(
+    receipt: Dict[str, Any],
+    tool: str,
+    *,
+    decision: str,
+    status_code: Optional[int],
+) -> None:
+    """Close the card run when the agent explicitly releases its claim."""
+    if tool != "release_ticket" or decision != "allowed":
+        return
+    if status_code is None or not (200 <= status_code < 400):
+        return
+    if receipt.get("status") != STATUS_IN_PROGRESS:
+        return
+    _finalize(receipt, STATUS_COMPLETED, outcome="claim released")
+
+
 def on_tool(
     agent: Dict[str, Any],
     tool: str,
@@ -267,7 +297,7 @@ def on_tool(
     args = dict(arguments or {})
     try:
         with _lock:
-            _close_idle_adhoc()
+            _close_idle_runs()
             card_id = extract_card_id(args)
             isolated = tool == "run_up_next"
             receipt = _ensure_run(agent, card_id, force_new=isolated)
@@ -313,6 +343,9 @@ def on_tool(
             if decision == "allowed" and status_code is not None:
                 _maybe_close_from_pr(receipt, tool, status_code, response_body)
                 _maybe_close_deploy(receipt, tool, status_code, response_body)
+                _maybe_close_from_release(
+                    receipt, tool, decision=decision, status_code=status_code
+                )
                 if isolated and receipt.get("status") == STATUS_IN_PROGRESS:
                     ok = status_code < 400
                     _finalize(
@@ -382,7 +415,7 @@ def list_receipts(
     limit: int = 50,
     cursor: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    _close_idle_adhoc()
+    _close_idle_runs()
     store = get_gateway_store()
     rows = store.list_receipts(
         agent_id=agent_id,

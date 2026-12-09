@@ -3,7 +3,7 @@ import { fetchAgentRuns } from '../lib/api'
 import PanelFilters from './PanelFilters'
 import RunReceiptCard from './RunReceiptCard'
 
-const OUTCOMES = ['', 'PR opened', 'PR reviewed', 'card moved', 'deploy done', 'failed', 'aborted', 'completed', 'timed out']
+const OUTCOMES = ['', 'PR opened', 'PR reviewed', 'card moved', 'claim released', 'deploy done', 'failed', 'aborted', 'completed', 'timed out']
 
 export default function AgentRunsPanel({
   Section,

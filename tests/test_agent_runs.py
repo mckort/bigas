@@ -124,12 +124,99 @@ def test_ad_hoc_idle_timeout(monkeypatch):
     rec = receipts._ensure_run(agent)
     rec["last_activity_at"] = time.time() - receipts.IDLE_SECONDS - 5
     receipts._save_receipt(rec)
-    receipts._close_idle_adhoc()
+    receipts._close_idle_runs()
     stored = receipts.get_receipt(rec["id"])
     assert stored["status"] == receipts.STATUS_TIMED_OUT
     assert stored["outcome"] == "timed out"
     items, _ = receipts.list_receipts(outcome="timed out")
     assert [row["id"] for row in items] == [rec["id"]]
+
+
+def test_card_run_idle_timeout():
+    agent, _ = gw.connect_agent("grok", "propose")
+    receipts.on_tool(
+        agent,
+        "claim_ticket",
+        decision="allowed",
+        arguments={"issue_key": "BIG-290"},
+        status_code=200,
+    )
+    open_run = receipts.list_receipts(card_id="BIG-290")[0][0]
+    assert open_run["status"] == receipts.STATUS_IN_PROGRESS
+    open_run["last_activity_at"] = time.time() - receipts.IDLE_SECONDS - 5
+    receipts._save_receipt(open_run)
+    receipts._close_idle_runs()
+    stored = receipts.get_receipt(open_run["id"])
+    assert stored["status"] == receipts.STATUS_TIMED_OUT
+    assert stored["outcome"] == "timed out"
+
+
+def test_card_run_idle_skips_pending_approval():
+    agent, _ = gw.connect_agent("grok", "operate")
+    receipts.on_tool(
+        agent,
+        "update_ticket",
+        decision="held",
+        arguments={"issue_key": "BIG-290", "status": "Done"},
+        approval_id="apr_hold",
+    )
+    held = receipts.list_receipts(card_id="BIG-290")[0][0]
+    held["last_activity_at"] = time.time() - receipts.IDLE_SECONDS - 5
+    receipts._save_receipt(held)
+    receipts._close_idle_runs()
+    stored = receipts.get_receipt(held["id"])
+    assert stored["status"] == receipts.STATUS_IN_PROGRESS
+    assert stored["outcome"] == ""
+
+
+def test_release_ticket_closes_card_run():
+    agent, _ = gw.connect_agent("grok", "propose")
+    receipts.on_tool(
+        agent,
+        "claim_ticket",
+        decision="allowed",
+        arguments={"issue_key": "BIG-290"},
+        status_code=200,
+    )
+    receipts.on_tool(
+        agent,
+        "lookup_ticket",
+        decision="allowed",
+        arguments={"issue_key": "BIG-290"},
+        status_code=200,
+    )
+    receipts.on_tool(
+        agent,
+        "release_ticket",
+        decision="allowed",
+        arguments={"issue_key": "BIG-290"},
+        status_code=200,
+    )
+    run = receipts.list_receipts(card_id="BIG-290")[0][0]
+    assert run["status"] == receipts.STATUS_COMPLETED
+    assert run["outcome"] == "claim released"
+    assert {"tool": "release_ticket", "count": 1} in run["tools_used"]
+
+
+def test_failed_release_ticket_leaves_run_open():
+    agent, _ = gw.connect_agent("grok", "propose")
+    receipts.on_tool(
+        agent,
+        "claim_ticket",
+        decision="allowed",
+        arguments={"issue_key": "BIG-291"},
+        status_code=200,
+    )
+    receipts.on_tool(
+        agent,
+        "release_ticket",
+        decision="allowed",
+        arguments={"issue_key": "BIG-291"},
+        status_code=409,
+    )
+    run = receipts.list_receipts(card_id="BIG-291")[0][0]
+    assert run["status"] == receipts.STATUS_IN_PROGRESS
+    assert run["outcome"] == ""
 
 
 def test_list_receipts_outcome_filter():

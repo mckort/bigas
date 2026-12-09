@@ -180,12 +180,12 @@ Each outside-agent execution becomes a **run receipt** you can review in the coc
 | Tools | Count and breakdown of MCP tools called on the run |
 | Approvals | Requested, granted, and denied operate-tier holds |
 | Cost | Sum of spend recorded on gateway calls for the run; **unknown** when nothing was reported |
-| Outcome | For example `PR opened`, `PR reviewed`, `card moved`, `deploy done`, `failed`, `timed out` |
+| Outcome | For example `PR opened`, `PR reviewed`, `card moved`, `claim released`, `deploy done`, `failed`, `timed out` |
 
 **When a run starts and ends**
 
-- **Card work:** from `update_ticket` into an in-progress column until an allowed move off that column succeeds, a PR is opened or reviewed, or work fails. A move that is waiting on approval does not close the run.
-- **Ad-hoc MCP session:** one run per agent until 15 minutes idle, then it closes as `timed out`.
+- **Card work:** from a card-scoped tool (claim, status move, …) until an allowed move off an in-progress column succeeds, a PR is opened or reviewed, `release_ticket` succeeds (`claim released`), deploy finishes, or work fails. A move that is waiting on approval does not close the run.
+- **Idle timeout:** any in-progress run (card or ad-hoc) with no tool activity for 15 minutes closes as `timed out`, except while an operate approval is still pending.
 - **Scheduled `run_up_next`:** one isolated run per execution.
 
 Raw tool audit rows expire after **7 days**. Compact receipts live in `gateway_agent_runs` for **one year** (Firestore TTL on `expire_at` when deployed). Run lists order by `started_at` descending. Deploy the `gateway_agent_runs` composite indexes in `firestore.indexes.json` (each of `agent_id`, `card_id`, `status`, and `outcome`, plus the combined cockpit filters, with `started_at` descending) or those filtered lists fail once the collection is large enough to need the index.
