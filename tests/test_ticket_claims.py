@@ -310,7 +310,7 @@ def _internal_automation(monkeypatch):
 
 
 def test_failed_claim_does_not_release(monkeypatch):
-    """A skipped acquire must not run finish_automation_claim in finally."""
+    """A skipped acquire must not run complete_automation_claim in finally."""
     from bigas.tickets.claims import TicketClaimError
 
     auto, adapter, idem, quota = _internal_automation(monkeypatch)
@@ -323,7 +323,7 @@ def test_failed_claim_does_not_release(monkeypatch):
 
     monkeypatch.setattr("bigas.tickets.claims.try_automation_claim", _fail_claim)
     monkeypatch.setattr(
-        "bigas.tickets.claims.finish_automation_claim",
+        "bigas.tickets.claims.complete_automation_claim",
         _finish_must_not_run,
     )
 
@@ -344,6 +344,256 @@ def test_failed_claim_does_not_release(monkeypatch):
     adapter.add_comment.assert_called_once()
 
 
+def test_claim_display_name_friendly_labels():
+    from bigas.tickets.claims import claim_display_name
+
+    assert claim_display_name("bigas-internal-worker") == "Bigas implement"
+    assert claim_display_name("owner-key") == "Owner"
+    assert claim_display_name("owner-oauth:marcus@example.com") == "Owner"
+    assert claim_display_name(
+        "grok-growth",
+        ticket={"assignee": {"id": "grok-growth", "display_name": "Grok Growth", "type": "agent"}},
+    ) == "Grok Growth"
+    assert claim_display_name("grok-growth") == "Grok Growth"
+
+
+def test_implement_cursor_still_running_detection():
+    from bigas.tickets.claims import implement_cursor_still_running
+
+    assert implement_cursor_still_running(
+        {"agent_url": "https://cursor.com/agents/abc", "outcome": None}
+    )
+    assert implement_cursor_still_running(
+        {
+            "agent_url": "https://cursor.com/agents/abc",
+            "outcome": {"kind": "running", "status": "RUNNING"},
+        }
+    )
+    assert not implement_cursor_still_running(
+        {
+            "agent_url": "https://cursor.com/agents/abc",
+            "outcome": {"kind": "pr_opened", "pr_url": "https://github.com/o/r/pull/1"},
+        }
+    )
+    assert not implement_cursor_still_running(
+        {"agent_url": "https://cursor.com/agents/abc", "outcome": {"kind": "failed"}}
+    )
+    assert not implement_cursor_still_running({"outcome": {"status": "RUNNING"}})
+
+
+def test_complete_automation_claim_holds_when_implement_still_running():
+    from bigas.tickets.claims import (
+        claim_is_active,
+        complete_automation_claim,
+        try_automation_claim,
+    )
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-920")
+    ok, reason = try_automation_claim("BIG-920")
+    assert ok, reason
+    action = complete_automation_claim(
+        "BIG-920",
+        handler="implement",
+        result={
+            "agent_url": "https://cursor.com/agents/abc",
+            "agent_id": "abc",
+            "outcome": {"status": "RUNNING"},
+        },
+    )
+    assert action == "held"
+    ticket = store.get_ticket_by_key("BIG-920")
+    assert claim_is_active(ticket)
+    assert ticket.get("claimed_by") == "bigas-internal-worker"
+
+
+def test_complete_automation_claim_does_not_report_held_when_heartbeat_fails(monkeypatch):
+    """A store error must not claim the TTL was extended, and must not release."""
+    from bigas.tickets.claims import (
+        claim_is_active,
+        complete_automation_claim,
+        try_automation_claim,
+    )
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-929")
+    ok, reason = try_automation_claim("BIG-929")
+    assert ok, reason
+    expires_before = store.get_ticket_by_key("BIG-929").get("claim_expires_at")
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("transient store failure")
+
+    monkeypatch.setattr("bigas.tickets.claims.TicketClaimService.heartbeat", boom)
+    action = complete_automation_claim(
+        "BIG-929",
+        handler="implement",
+        result={
+            "agent_url": "https://cursor.com/agents/abc",
+            "agent_id": "abc",
+            "outcome": {"status": "RUNNING"},
+        },
+    )
+    assert action == "unextended"
+    ticket = store.get_ticket_by_key("BIG-929")
+    assert claim_is_active(ticket)
+    assert ticket.get("claimed_by") == "bigas-internal-worker"
+    assert ticket.get("claim_expires_at") == expires_before
+
+
+def test_complete_automation_claim_releases_after_pr():
+    from bigas.tickets.claims import (
+        claim_is_active,
+        complete_automation_claim,
+        try_automation_claim,
+    )
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-921")
+    ok, reason = try_automation_claim("BIG-921")
+    assert ok, reason
+    action = complete_automation_claim(
+        "BIG-921",
+        handler="implement",
+        result={
+            "agent_url": "https://cursor.com/agents/abc",
+            "outcome": {
+                "kind": "pr_opened",
+                "pr_url": "https://github.com/mckort/bigas/pull/1",
+            },
+        },
+    )
+    assert action == "released"
+    assert not claim_is_active(store.get_ticket_by_key("BIG-921"))
+
+
+def _seed_implement_ticket(store: MemoryTicketStore, key: str) -> None:
+    board = store.create_board("dev-user", name="Bigas", project_key="BIG")
+    created = store.create_ticket(
+        board["board_id"],
+        title="Active implement",
+        key=key,
+        status="In Progress (AI)",
+    )
+    store.update_ticket(
+        created["ticket_id"],
+        agent_url="https://cursor.com/agents/abc",
+    )
+
+
+def test_outside_agent_cannot_claim_while_implement_holds_claim():
+    store = get_ticket_store()
+    _seed_implement_ticket(store, "BIG-922")
+    svc = TicketClaimService()
+    held = svc.claim("BIG-922", claimer_id="bigas-internal-worker", ttl_seconds=600)
+    assert held.get("claimed_by") == "bigas-internal-worker"
+    with pytest.raises(TicketClaimConflict, match="Cursor implement is still running"):
+        svc.claim("BIG-922", claimer_id="grok-growth", ttl_seconds=600)
+    # Owner skips the implement guard, but the worker lease still blocks a takeover.
+    with pytest.raises(TicketClaimConflict, match="already claimed"):
+        svc.claim("BIG-922", claimer_id="owner-key", ttl_seconds=600)
+
+
+def test_outside_agent_can_claim_after_force_release():
+    store = get_ticket_store()
+    _seed_implement_ticket(store, "BIG-923")
+    svc = TicketClaimService()
+    svc.claim("BIG-923", claimer_id="bigas-internal-worker", ttl_seconds=600)
+    svc.release("BIG-923", caller_id="owner-key", force=True)
+    ticket = svc.claim("BIG-923", claimer_id="grok-growth", ttl_seconds=600)
+    assert ticket.get("claimed_by") == "grok-growth"
+    assert ticket.get("agent_url") == "https://cursor.com/agents/abc"
+
+
+def test_outside_agent_can_claim_after_implement_claim_released():
+    """A finished run without a PR leaves agent_url but drops the claim."""
+    store = get_ticket_store()
+    _seed_implement_ticket(store, "BIG-927")
+    svc = TicketClaimService()
+    svc.claim("BIG-927", claimer_id="bigas-internal-worker", ttl_seconds=600)
+    svc.release("BIG-927", caller_id="bigas-internal-worker", force=False)
+    ticket = svc.claim("BIG-927", claimer_id="grok-growth", ttl_seconds=600)
+    assert ticket.get("claimed_by") == "grok-growth"
+
+
+def test_outside_agent_can_claim_when_implement_claim_expired():
+    store = get_ticket_store()
+    _seed_implement_ticket(store, "BIG-928")
+    svc = TicketClaimService()
+    svc.claim("BIG-928", claimer_id="bigas-internal-worker", ttl_seconds=1)
+    time.sleep(1.2)
+    ticket = svc.claim("BIG-928", claimer_id="grok-growth", ttl_seconds=600)
+    assert ticket.get("claimed_by") == "grok-growth"
+
+
+def test_complete_automation_claim_releases_when_implement_crashes():
+    """An empty result is the exception path and must not heartbeat a leftover agent URL."""
+    from bigas.tickets.claims import (
+        claim_is_active,
+        complete_automation_claim,
+        try_automation_claim,
+    )
+
+    store = get_ticket_store()
+    _seed_implement_ticket(store, "BIG-924")
+    ok, reason = try_automation_claim("BIG-924")
+    assert ok, reason
+    action = complete_automation_claim("BIG-924", handler="implement", result={})
+    assert action == "released"
+    assert not claim_is_active(store.get_ticket_by_key("BIG-924"))
+
+
+def test_complete_automation_claim_releases_when_implement_reports_error():
+    from bigas.tickets.claims import (
+        claim_is_active,
+        complete_automation_claim,
+        try_automation_claim,
+    )
+
+    store = get_ticket_store()
+    _seed_implement_ticket(store, "BIG-925")
+    ok, reason = try_automation_claim("BIG-925")
+    assert ok, reason
+    action = complete_automation_claim(
+        "BIG-925",
+        handler="implement",
+        result={
+            "ok": False,
+            "error": "github checkout failed",
+            "agent_url": "https://cursor.com/agents/abc",
+        },
+    )
+    assert action == "released"
+    assert not claim_is_active(store.get_ticket_by_key("BIG-925"))
+
+
+def test_complete_automation_claim_releases_on_finished_no_pr():
+    from bigas.tickets.claims import (
+        claim_is_active,
+        complete_automation_claim,
+        try_automation_claim,
+    )
+
+    store = get_ticket_store()
+    _seed_implement_ticket(store, "BIG-926")
+    ok, reason = try_automation_claim("BIG-926")
+    assert ok, reason
+    action = complete_automation_claim(
+        "BIG-926",
+        handler="implement",
+        result={
+            "ok": True,
+            "agent_url": "https://cursor.com/agents/abc",
+            "outcome": {"kind": "finished_no_pr", "status": "FINISHED"},
+        },
+    )
+    assert action == "released"
+    ticket = store.get_ticket_by_key("BIG-926")
+    assert not claim_is_active(ticket)
+    claimed = TicketClaimService().claim("BIG-926", claimer_id="grok-growth", ttl_seconds=600)
+    assert claimed.get("claimed_by") == "grok-growth"
+
+
 def test_up_next_gate_error_stays_on_result(monkeypatch):
     """A gate failure after a successful AI run must not escape the handler."""
     from bigas.tickets.automation import InternalTicketAutomation
@@ -360,8 +610,8 @@ def test_up_next_gate_error_stays_on_result(monkeypatch):
 
     monkeypatch.setattr("bigas.tickets.claims.try_automation_claim", lambda *_a, **_k: (True, ""))
     monkeypatch.setattr(
-        "bigas.tickets.claims.finish_automation_claim",
-        lambda *args, **_kwargs: finished.append(args[0] if args else ""),
+        "bigas.tickets.claims.complete_automation_claim",
+        lambda issue_key, **_kwargs: finished.append(issue_key) or "released",
     )
     monkeypatch.setattr("bigas.tickets.automation.ResearchDescribeHandler", OkHandler)
     monkeypatch.setattr(InternalTicketAutomation, "_notify_pm", lambda self, *_a, **_k: None)

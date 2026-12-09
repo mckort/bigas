@@ -21,6 +21,15 @@ from bigas.tickets.actors import (
 CLAIM_AUDIT_MAX = 100
 INTERNAL_AUTOMATION_AGENT = "bigas-internal-worker"
 DEFAULT_TTL_SECONDS = 7200
+# Friendly badge labels for well-known claim holders (raw id → UI text).
+CLAIM_DISPLAY_LABELS = {
+    INTERNAL_AUTOMATION_AGENT: "Bigas implement",
+    "owner-key": "Owner",
+}
+_TERMINAL_IMPLEMENT_KINDS = frozenset({"pr_opened", "finished_no_pr", "failed"})
+_TERMINAL_IMPLEMENT_STATUSES = frozenset(
+    {"CANCELLED", "EXPIRED", "FINISHED", "ERROR", "FAILED", "COMPLETED"}
+)
 
 # Gateway dispatch runs the tool in a nested request. The agent dict is kept
 # here so that request can copy it onto flask.g.gateway_agent.
@@ -354,6 +363,10 @@ class TicketClaimService:
         key = (issue_key or "").strip().upper()
         if not key:
             raise TicketClaimError("issue_key is required")
+        existing = self._store.get_ticket_by_key(key)
+        if existing is None:
+            raise TicketClaimError(f"Ticket {key} not found")
+        guard_outside_agent_claim(existing, claimer_id)
         ttl = ttl_seconds if ttl_seconds is not None else default_claim_ttl_seconds()
         # keep_assignee leaves the card's assignee alone (internal automation).
         actor = None if keep_assignee else (assignee or _claim_assignee(claimer_id))
@@ -403,6 +416,136 @@ class TicketClaimService:
         return ticket
 
 
+def is_privileged_claimer(claimer_id: str) -> bool:
+    """Owner credentials and internal automation may claim during an active Cursor run."""
+    claimer = (claimer_id or "").strip().lower()
+    if not claimer:
+        return False
+    if claimer == INTERNAL_AUTOMATION_AGENT:
+        return True
+    if claimer == "owner-key" or claimer.startswith("owner-oauth:") or claimer.startswith("owner-"):
+        return True
+    return False
+
+
+def claim_display_name(claimed_by: str, *, ticket: Optional[Dict[str, Any]] = None) -> str:
+    """Human-readable claim badge label for board / API."""
+    holder = (claimed_by or "").strip()
+    if not holder:
+        return ""
+    known = CLAIM_DISPLAY_LABELS.get(holder.lower())
+    if known:
+        return known
+    if holder.lower().startswith("owner-oauth:"):
+        return "Owner"
+    if ticket:
+        assignee = ticket.get("assignee") if isinstance(ticket.get("assignee"), dict) else {}
+        if str(assignee.get("id") or "").strip().lower() == holder.lower():
+            display = str(assignee.get("display_name") or "").strip()
+            if display:
+                return display
+    return holder.replace("-", " ").replace("_", " ").strip().title() or holder
+
+
+def implement_cursor_still_running(result: Optional[Dict[str, Any]]) -> bool:
+    """True when ImplementHandler returned while the Cursor cloud agent is still working."""
+    if not isinstance(result, dict):
+        return False
+    agent_url = str(result.get("agent_url") or "").strip()
+    agent_id = str(result.get("agent_id") or "").strip()
+    if not agent_url and not agent_id:
+        return False
+    outcome = result.get("outcome")
+    if not isinstance(outcome, dict) or not outcome:
+        # Launched, but sync-wait timed out without a classified outcome.
+        return True
+    if str(outcome.get("pr_url") or "").strip():
+        return False
+    kind = str(outcome.get("kind") or "").strip().lower()
+    if kind in _TERMINAL_IMPLEMENT_KINDS:
+        return False
+    status = str(outcome.get("status") or "").strip().upper()
+    if status in _TERMINAL_IMPLEMENT_STATUSES:
+        return False
+    return True
+
+
+def ticket_has_active_implement_run(ticket: Optional[Dict[str, Any]]) -> bool:
+    """Board still shows an unfinished Cursor implement (In Progress + agent, no PR)."""
+    if not ticket:
+        return False
+    from bigas.tickets.review import infer_agent_url
+
+    if not infer_agent_url(ticket):
+        return False
+    status = str(ticket.get("status") or "").strip().lower()
+    if "in progress" not in status:
+        return False
+    review = ticket.get("review") if isinstance(ticket.get("review"), dict) else {}
+    if str(review.get("pr_url") or "").strip():
+        return False
+    if str(ticket.get("pr_created_at") or "").strip():
+        return False
+    return True
+
+
+def _implement_result_failed(result: Optional[Dict[str, Any]]) -> bool:
+    """True when this handler result is a crash or an explicit failure.
+
+    An exception leaves ``result`` as ``{}``. A payload with ``ok`` false or
+    ``error`` set is a failed run even if it still carries an agent URL.
+    """
+    if not isinstance(result, dict) or not result:
+        return True
+    if result.get("ok") is False:
+        return True
+    if str(result.get("error") or "").strip():
+        return True
+    return False
+
+
+def should_hold_implement_claim(
+    result: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Hold the worker claim only when this result shows Cursor still running.
+
+    A failed or empty result must not extend the claim from a leftover agent
+    URL already stored on the card.
+    """
+    if _implement_result_failed(result):
+        return False
+    return implement_cursor_still_running(result)
+
+
+def guard_outside_agent_claim(ticket: Dict[str, Any], claimer_id: str) -> None:
+    """Outside Agents may not claim a card while the implement worker still holds it.
+
+    A leftover agent URL after force-release, claim expiry, or a finished run
+    (including one that ended without a pull request) is not an active lock.
+    """
+    claimer = (claimer_id or "").strip().lower()
+    if is_privileged_claimer(claimer):
+        return
+    holder = str(ticket.get("claimed_by") or "").strip().lower()
+    if holder and holder == claimer and claim_is_active(ticket):
+        return
+    if not (claim_is_active(ticket) and holder == INTERNAL_AUTOMATION_AGENT):
+        return
+    if not ticket_has_active_implement_run(ticket):
+        return
+    from bigas.tickets.review import infer_agent_url
+
+    url = infer_agent_url(ticket) or "Cursor agent"
+    raise TicketClaimConflict(
+        (
+            f"Cursor implement is still running on this card ({url}). "
+            "Outside agents cannot claim it until the run finishes or the owner force-releases."
+        ),
+        claimed_by=holder or INTERNAL_AUTOMATION_AGENT,
+        claim_expires_at=str(ticket.get("claim_expires_at") or ""),
+    )
+
+
 def try_automation_claim(
     issue_key: str,
     *,
@@ -436,3 +579,36 @@ def finish_automation_claim(
         TicketClaimService().release(issue_key, caller_id=agent_id, force=False)
     except Exception:
         pass
+
+
+def complete_automation_claim(
+    issue_key: str,
+    *,
+    handler: str = "",
+    result: Optional[Dict[str, Any]] = None,
+    agent_id: str = INTERNAL_AUTOMATION_AGENT,
+) -> str:
+    """Release after Research/Design, or hold/heartbeat when Implement is still running.
+
+    Returns ``held`` when the claim TTL was extended, ``released`` when the
+    claim was dropped, or ``unextended`` when a hold was required but the
+    heartbeat did not persist. Never raises.
+    """
+    handler_key = (handler or "").strip().lower()
+    is_implement = handler_key in {"implement", "implementation"}
+    if is_implement and should_hold_implement_claim(result):
+        try:
+            TicketClaimService().heartbeat(issue_key, caller_id=agent_id)
+        except Exception:
+            logger.exception(
+                "Failed to heartbeat implement claim for %s; TTL was not extended",
+                issue_key,
+            )
+            return "unextended"
+        logger.info(
+            "Holding implement claim on %s while Cursor agent is still running",
+            issue_key,
+        )
+        return "held"
+    finish_automation_claim(issue_key, agent_id=agent_id)
+    return "released"

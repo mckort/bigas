@@ -292,9 +292,10 @@ class JiraAutomationService:
             )
 
         from bigas.tickets.config import use_internal_board
-        from bigas.tickets.claims import finish_automation_claim, try_automation_claim
+        from bigas.tickets.claims import complete_automation_claim, try_automation_claim
 
         claim_active = False
+        result: Dict[str, Any] = {}
         if use_internal_board():
             ok_claim, claim_reason = try_automation_claim(issue_key)
             if not ok_claim:
@@ -390,7 +391,7 @@ class JiraAutomationService:
             )
         finally:
             if claim_active:
-                finish_automation_claim(issue_key)
+                complete_automation_claim(issue_key, handler=handler, result=result)
 
         # Success: keep cache_key claimed so Automation retries stay no-ops
         result["quota_used"] = used

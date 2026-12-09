@@ -104,7 +104,10 @@ function TokenAndSetup({ token, instructions }) {
     <div className="space-y-3">
       <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
         <p className="text-sm font-semibold">Copy the token now</p>
-        <p className="text-xs text-muted">Bigas shows it once. Put it in the agent's secrets, not in chat.</p>
+        <p className="text-xs text-muted">
+          Bigas shows it once. Put it in <b>this outside agent&apos;s</b> secrets (Grok Bot, a limited MCP client), not in chat.
+          Your own Cursor Desktop should keep using your <b>owner access key</b> — not this token — or claims will show up as this agent.
+        </p>
         <div className="flex gap-2 items-center mt-2">
           <code className="text-xs break-all flex-1 bg-bg rounded px-2 py-1.5 border border-border">{token}</code>
           <CopyButton text={token} />
@@ -132,6 +135,7 @@ function TokenAndSetup({ token, instructions }) {
               <CopyButton text={current.code} />
             </div>
           </div>
+          {current.note ? <p className="text-xs text-muted mb-1.5">{current.note}</p> : null}
           <pre className="text-xs bg-bg border border-border rounded-lg p-3 whitespace-pre-wrap break-all">{current.code}</pre>
           <p className="text-xs text-muted mt-2">
             Then ask the agent to call <code>gateway_whoami</code>. It answers with what it may do.
@@ -425,10 +429,15 @@ function ConnectForm({ levels, catalog, onDone, showToast }) {
           required
           autoFocus
         />
-        <p className="text-xs text-muted mt-1">A short name you will recognise in approvals and the activity log.</p>
+        <p className="text-xs text-muted mt-1">
+          A short name you will recognise in approvals and the activity log (example: <code>grok-growth</code> for Grok Bot).
+        </p>
       </div>
       <LevelPicker levels={levels} value={level} onChange={setLevel} name="gw-new-level" />
-      <p className="text-xs text-muted">Start low. You can raise the level later without a new token.</p>
+      <p className="text-xs text-muted">
+        Start low. You can raise the level later without a new token. This Connect flow is for Outside Agents only —
+        Desktop Cursor and Claude with full access use your owner access key under Access, not this token.
+      </p>
       <div>
         <p className="text-sm font-medium mb-1">Projects (optional)</p>
         <p className="text-xs text-muted mb-2">Default is none. Pick only what this agent should touch.</p>
@@ -1202,7 +1211,8 @@ export default function OutsideAgents({ gateway, Section, Drawer, mobileTab, sho
           <div className="py-4 text-center">
             <p className="font-semibold">No outside agents yet</p>
             <p className="text-sm text-muted">
-              Connect Grok or another MCP client with a limited level. Your own Cursor and Claude keep full access.
+              Connect Grok Bot or another limited MCP client. Your own Cursor Desktop and Claude keep full access via the
+              owner access key — do not paste an Outside Agents token into that Cursor MCP config.
             </p>
           </div>
         ) : (

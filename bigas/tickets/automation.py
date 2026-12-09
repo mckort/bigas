@@ -107,14 +107,16 @@ class InternalTicketAutomation:
             )
             return {"ok": True, "skipped": True, "reason": "daily_quota_exceeded"}
 
-        from bigas.tickets.claims import finish_automation_claim, try_automation_claim
+        from bigas.tickets.claims import complete_automation_claim, try_automation_claim
 
         jira = self._adapter
-        # Up next gate must run AFTER finish_automation_claim. Otherwise Design
+        # Up next gate must run AFTER complete_automation_claim. Otherwise Design
         # still holds the worker claim when Implement tries to claim again, and
         # a nested In Progress (AI) run can crash before launching Cursor.
         # Claim itself stays outside try/finally so a failed acquire does not
         # release a lock this invocation never held.
+        # Implement may *hold* the claim (heartbeat) when Cursor is still running
+        # after sync-wait timeout — do not release early for Outside Agents.
         pending_gate: Optional[str] = None
         result: Dict[str, Any] = {}
         ok_claim, claim_reason = try_automation_claim(issue_key)
@@ -177,7 +179,7 @@ class InternalTicketAutomation:
                 pass
             return {"ok": False, "error": str(exc), "issue_key": issue_key}
         finally:
-            finish_automation_claim(issue_key)
+            complete_automation_claim(issue_key, handler=handler, result=result)
 
         if pending_gate:
             try:

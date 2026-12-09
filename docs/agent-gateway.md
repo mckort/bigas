@@ -1,6 +1,18 @@
 # Outside agents (agent gateway)
 
-Let Grok, a script, or any other MCP client use Bigas with limits you choose. Your own Cursor and Claude keep working exactly as before.
+Let Grok Bot, a script, or any other MCP client use Bigas with limits you choose. Your own Cursor Desktop and Claude keep working exactly as before — with the **owner access key**, not an Outside Agents token.
+
+## Owner Cursor vs Outside Agents
+
+| Client | Credential | Claims show as |
+|---|---|---|
+| Your Cursor Desktop / Claude (full access) | `BIGAS_ACCESS_KEYS` / cockpit **Access** | `Owner` |
+| Board → In Progress (AI) cloud implement | internal | `Bigas implement` |
+| Grok Bot / limited MCP (`grok-growth`, …) | `bga_…` from **Outside agents → Connect** | that agent id (e.g. `Grok Growth`) |
+
+Do **not** put an Outside Agents `bga_` token into your owner Cursor `mcp.json`. That makes every `claim_ticket` look like Grok Bot while a cloud implement may still be running.
+
+While Bigas implement holds an active claim and the card is still In Progress (AI) with an agent URL and no pull request, Outside Agents cannot claim that card. The owner can force-release that claim. After a force-release, an expired claim, or a finished run that releases the claim (including a run that ends without a pull request), Outside Agents can claim the card.
 
 ## Quick start (about 3 minutes)
 
@@ -18,8 +30,8 @@ Let Grok, a script, or any other MCP client use Bigas with limits you choose. Yo
    to run if `BIGAS_AGENT_GATEWAY` is missing, so a stale secret cannot silently
    turn Outside agents off.
 
-2. In the cockpit, find **Outside agents** and press **Connect**. Name the agent (`grok-growth`), pick a level, press **Connect**.
-3. Copy the token and the setup for your client (Grok API, Grok Build, Claude Code, Cursor or curl). Then ask the agent to call `gateway_whoami`. It answers with what it may do.
+2. In the cockpit, find **Outside agents** and press **Connect**. Name the agent (`grok-growth` for Grok Bot), pick a level, press **Connect**.
+3. Copy the token into **that** client's secrets (Grok API, Grok Build, Claude Code limited session, or a dedicated Cursor MCP entry for the bot). Do not replace your owner Cursor access key. Then ask the agent to call `gateway_whoami`.
 4. Open the agent in Outside agents to raise a limit (for example proposals per day) without changing the level defaults for everyone.
 
 Prefer the terminal? `python -m bigas.gateway connect grok-growth --level propose` prints the same.
