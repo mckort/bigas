@@ -3,8 +3,14 @@ from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
 
-from bigas.access import verify_scheduled_task_auth
+from bigas.access import (
+    is_valid_mcp_credential,
+    provided_mcp_credential,
+    unauthorized_response,
+    verify_scheduled_task_auth,
+)
 from bigas.chat.auth import require_chat_auth
+from bigas.social_posts.catalog import valid_series_name
 from bigas.social_posts.service import SocialPostsError, SocialPostsService
 
 social_posts_bp = Blueprint("social_posts_bp", __name__)
@@ -12,6 +18,24 @@ social_posts_bp = Blueprint("social_posts_bp", __name__)
 
 def _service() -> SocialPostsService:
     return SocialPostsService()
+
+
+def _reject_series(series: str):
+    """400 when ``series`` is empty or not a catalog slug. None when it is safe."""
+    name = (series or "").strip()
+    if not name:
+        return jsonify({"ok": False, "error": "series is required"}), 400
+    if not valid_series_name(name):
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "error": "series must be a catalog slug (letters, numbers, underscore, or hyphen)",
+                }
+            ),
+            400,
+        )
+    return None
 
 
 @social_posts_bp.route("/api/social-posts", methods=["GET"])
@@ -60,8 +84,12 @@ def social_posts_schedule():
 @social_posts_bp.route("/api/social-posts/seed", methods=["POST"])
 @require_chat_auth
 def social_posts_seed():
+    """Seed from the signed-in cockpit. The browser does not hold the owner access key."""
     body = request.get_json(silent=True) or {}
     series = str(body.get("series") or "ai-team-tips").strip()
+    rejected = _reject_series(series)
+    if rejected is not None:
+        return rejected
     force = bool(body.get("force"))
     try:
         result = _service().seed_series(series, force=force)
@@ -108,3 +136,24 @@ def post_scheduled_social_tool():
     result = _service().publish_due(project_key=project_key, limit=limit, dry_run=dry_run)
     status = 200 if result.get("ok", True) else 503
     return jsonify(result), status
+
+
+@social_posts_bp.route("/mcp/tools/seed_social_posts", methods=["POST"])
+def seed_social_posts_tool():
+    """Load a versioned catalog series into the /social-posts queue (owner access key)."""
+    # Required even when BIGAS_ACCESS_MODE is open. verify_bigas_access_key
+    # skips the check in that mode, and this route is not a public path only
+    # while the mode is restricted.
+    if not is_valid_mcp_credential(provided_mcp_credential()):
+        return unauthorized_response({"detail": "Invalid or missing access key"})
+    body = request.get_json(silent=True) or {}
+    series = str(body.get("series") or "").strip()
+    rejected = _reject_series(series)
+    if rejected is not None:
+        return rejected
+    force = bool(body.get("force"))
+    try:
+        result = _service().seed_series(series, force=force)
+    except SocialPostsError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify(result)
