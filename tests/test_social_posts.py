@@ -121,6 +121,19 @@ def test_catalog_json_valid():
     assert len(payload["posts"]) == 10
 
 
+def test_load_catalog_rejects_path_traversal():
+    probe = Path(__file__).resolve().parents[1] / "data" / "traversal-probe.json"
+    probe.write_text('{"project_key": "NOPE", "posts": []}', encoding="utf-8")
+    try:
+        assert load_catalog("../traversal-probe") is None
+        assert load_catalog("..\\traversal-probe") is None
+        assert load_catalog("ai-team-tips/../../data/traversal-probe") is None
+        assert load_catalog("") is None
+    finally:
+        probe.unlink(missing_ok=True)
+    assert load_catalog("ai-team-tips")["project_key"] == "BIG"
+
+
 def test_vfa_product_updates_catalog():
     catalog = load_catalog("vfa-product-updates")
     assert catalog is not None
@@ -196,6 +209,92 @@ def test_ensure_catalog_only_seeds_matching_project(service):
     seeded = service.list_posts(project_key="BIG", ensure_catalog=True)
     assert len(seeded) == 10
     assert service.list_posts(ensure_catalog=True)
+
+
+def _social_client(monkeypatch, *, mode="open"):
+    monkeypatch.setenv("GA4_PROPERTY_ID", "test-property")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("CHAT_ENABLED", "true")
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    monkeypatch.setenv("CHAT_AUTH_MODE", "dev")
+    monkeypatch.setenv("CHAT_DEV_TOKEN", "test-dev-token")
+    from app import create_app
+    from bigas.social_posts import store as store_mod
+    from bigas.social_posts.store import MemorySocialPostStore
+
+    previous = store_mod._store
+    store_mod._store = MemorySocialPostStore()
+    app = create_app()
+    app.config["TESTING"] = True
+    app.config["BIGAS_ACCESS_MODE"] = mode
+    app.config["BIGAS_ACCESS_KEYS"] = {"owner-key"}
+    app.config["BIGAS_ACCESS_HEADER"] = "X-Bigas-Access-Key"
+    return app.test_client(), store_mod, previous
+
+
+def test_seed_mcp_requires_owner_key_even_when_access_mode_is_open(monkeypatch):
+    client, store_mod, previous = _social_client(monkeypatch, mode="open")
+    try:
+        denied = client.post(
+            "/mcp/tools/seed_social_posts",
+            json={"series": "vfa-product-updates", "force": True},
+        )
+        assert denied.status_code == 401
+        assert store_mod._store.list_posts() == []
+
+        traversal = client.post(
+            "/mcp/tools/seed_social_posts",
+            json={"series": "../traversal-probe"},
+            headers={"X-Bigas-Access-Key": "owner-key"},
+        )
+        assert traversal.status_code == 400
+        assert "slug" in traversal.get_json()["error"]
+        assert store_mod._store.list_posts() == []
+
+        missing = client.post(
+            "/mcp/tools/seed_social_posts",
+            json={},
+            headers={"X-Bigas-Access-Key": "owner-key"},
+        )
+        assert missing.status_code == 400
+
+        seeded = client.post(
+            "/mcp/tools/seed_social_posts",
+            json={"series": "vfa-product-updates"},
+            headers={"X-Bigas-Access-Key": "owner-key"},
+        )
+        assert seeded.status_code == 200
+        body = seeded.get_json()
+        assert body["seeded"] == 9
+        assert body["project_key"] == "VFA"
+    finally:
+        store_mod._store = previous
+
+
+def test_seed_api_uses_chat_auth_and_rejects_unsafe_series(monkeypatch):
+    client, store_mod, previous = _social_client(monkeypatch, mode="restricted")
+    try:
+        denied = client.post("/api/social-posts/seed", json={"series": "ai-team-tips"})
+        assert denied.status_code == 401
+
+        bad = client.post(
+            "/api/social-posts/seed",
+            json={"series": "../secrets"},
+            headers={"Authorization": "Bearer test-dev-token"},
+        )
+        assert bad.status_code == 400
+        assert store_mod._store.list_posts() == []
+
+        seeded = client.post(
+            "/api/social-posts/seed",
+            json={"series": "ai-team-tips"},
+            headers={"Authorization": "Bearer test-dev-token"},
+        )
+        assert seeded.status_code == 200
+        assert seeded.get_json()["seeded"] == 10
+        assert seeded.get_json()["project_key"] == "BIG"
+    finally:
+        store_mod._store = previous
 
 
 def test_claim_post_single_winner(store):
