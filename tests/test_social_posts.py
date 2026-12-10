@@ -68,8 +68,9 @@ def test_publish_due_posts_via_fake_x(service):
     seen = {}
 
     class FakeX:
-        def post_thread(self, account, tweets):
+        def post_thread(self, account, tweets, *, media_ids=None):
             assert account == "bigasmyaiteam"
+            assert media_ids is None
             seen["status"] = service.get_post(post["post_id"])["status"]
             return ["999"]
 
@@ -89,6 +90,88 @@ def test_publish_due_posts_via_fake_x(service):
     assert loaded["x_tweet_id"] == "999"
     again = service.publish_due(project_key="BIG", limit=1)
     assert again["posted"] == []
+
+
+def test_add_and_publish_with_images(service, monkeypatch):
+    from bigas.tickets.attachments import InMemoryAttachmentBlobStore
+
+    blobs = InMemoryAttachmentBlobStore()
+    monkeypatch.setattr(
+        "bigas.social_posts.images.get_attachment_blob_store",
+        lambda: blobs,
+    )
+
+    uploaded = []
+
+    class FakeX:
+        def upload_media(self, account, data, *, filename, content_type=""):
+            assert account == "bigasmyaiteam"
+            assert data.startswith(b"\x89PNG")
+            mid = f"media-{len(uploaded) + 1}"
+            uploaded.append({"filename": filename, "media_id": mid})
+            return mid
+
+        def post_thread(self, account, tweets, *, media_ids=None):
+            assert media_ids == ["media-1"]
+            return ["42"]
+
+        def configured_accounts(self):
+            return ["bigasmyaiteam"]
+
+    service._x = FakeX()
+    service.seed_series("ai-team-tips")
+    post = service.list_posts(project_key="BIG")[0]
+    # Minimal PNG header is enough for our upload path (no image decode).
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    image = service.add_image(
+        post["post_id"],
+        filename="shot.png",
+        content_type="image/png",
+        data=png,
+    )
+    assert image["id"]
+    loaded = service.get_post(post["post_id"])
+    assert len(loaded["images"]) == 1
+    record, data = service.get_image_bytes(post["post_id"], image["id"])
+    assert record["filename"] == "shot.png"
+    assert data == png
+
+    service._store.patch_post(post["post_id"], {"scheduled_at": "2000-01-01T14:00:00+00:00"})
+    result = service.publish_due(project_key="BIG", limit=1)
+    assert result["posted"]
+    assert uploaded[0]["filename"] == "shot.png"
+
+    service.delete_image(post["post_id"], image["id"])
+    assert service.get_post(post["post_id"])["images"] == []
+
+
+def test_add_image_rejects_fifth(service, monkeypatch):
+    from bigas.social_posts.service import SocialPostsError
+    from bigas.tickets.attachments import InMemoryAttachmentBlobStore
+
+    blobs = InMemoryAttachmentBlobStore()
+    monkeypatch.setattr(
+        "bigas.social_posts.images.get_attachment_blob_store",
+        lambda: blobs,
+    )
+    service.seed_series("ai-team-tips")
+    post = service.list_posts(project_key="BIG")[0]
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
+    for i in range(4):
+        service.add_image(
+            post["post_id"],
+            filename=f"shot-{i}.png",
+            content_type="image/png",
+            data=png,
+        )
+    with pytest.raises(SocialPostsError) as exc:
+        service.add_image(
+            post["post_id"],
+            filename="shot-5.png",
+            content_type="image/png",
+            data=png,
+        )
+    assert "At most 4" in str(exc.value)
 
 
 def test_summary_counts(service):

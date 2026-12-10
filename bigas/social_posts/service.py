@@ -3,14 +3,24 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from bigas.providers.notifications.x import XProvider, clamp_tweet
 from bigas.social_posts.accounts import account_for_project
 from bigas.social_posts.catalog import load_catalog
+from bigas.social_posts.images import (
+    MAX_IMAGES_PER_POST,
+    build_image_record,
+    delete_image_bytes,
+    image_blob_name,
+    load_image_bytes,
+    store_image_bytes,
+    validate_social_image,
+)
 from bigas.social_posts.models import normalize_post, normalize_schedule
 from bigas.social_posts.schedule import assign_series_schedule, due_posts
 from bigas.social_posts.store import get_social_post_store, new_post_id
+from bigas.tickets.attachments import AttachmentError
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +100,99 @@ class SocialPostsService:
         if not row:
             raise SocialPostsError("Post not found")
         return row
+
+    def add_image(
+        self,
+        post_id: str,
+        *,
+        filename: str,
+        content_type: Optional[str],
+        data: bytes,
+        uploaded_by: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        row = self.get_post(post_id)
+        images = list(row.get("images") or [])
+        try:
+            safe_name, mime = validate_social_image(
+                filename=filename,
+                content_type=content_type,
+                size_bytes=len(data or b""),
+                existing_count=len(images),
+            )
+        except AttachmentError as exc:
+            raise SocialPostsError(str(exc)) from exc
+        record = build_image_record(
+            filename=safe_name,
+            content_type=mime,
+            size_bytes=len(data or b""),
+            storage_path="",
+            uploaded_by=uploaded_by,
+        )
+        path = image_blob_name(post_id, record["id"], safe_name)
+        record["storage_path"] = path
+        store_image_bytes(path, data or b"", mime)
+        images.append(record)
+        updated = self._store.patch_post(
+            post_id,
+            {"images": images[:MAX_IMAGES_PER_POST], "updated_at": _utcnow()},
+        )
+        if not updated:
+            delete_image_bytes(path)
+            raise SocialPostsError("Post not found")
+        return record
+
+    def delete_image(self, post_id: str, image_id: str) -> Dict[str, Any]:
+        row = self.get_post(post_id)
+        image_id = (image_id or "").strip()
+        images = list(row.get("images") or [])
+        match = next((item for item in images if item.get("id") == image_id), None)
+        if not match:
+            raise SocialPostsError("Image not found")
+        remaining = [item for item in images if item.get("id") != image_id]
+        updated = self._store.patch_post(
+            post_id,
+            {"images": remaining, "updated_at": _utcnow()},
+        )
+        if not updated:
+            raise SocialPostsError("Post not found")
+        path = str(match.get("storage_path") or "").strip()
+        if path:
+            delete_image_bytes(path)
+        return match
+
+    def get_image_bytes(self, post_id: str, image_id: str) -> Tuple[Dict[str, Any], bytes]:
+        row = self.get_post(post_id)
+        image_id = (image_id or "").strip()
+        match = next(
+            (item for item in (row.get("images") or []) if item.get("id") == image_id),
+            None,
+        )
+        if not match:
+            raise SocialPostsError("Image not found")
+        path = str(match.get("storage_path") or "").strip()
+        data = load_image_bytes(path) if path else None
+        if data is None:
+            raise SocialPostsError("Image not found")
+        return match, data
+
+    def _media_ids_for_post(self, account: str, images: List[Dict[str, Any]]) -> List[str]:
+        media_ids: List[str] = []
+        for item in (images or [])[:MAX_IMAGES_PER_POST]:
+            path = str(item.get("storage_path") or "").strip()
+            data = load_image_bytes(path) if path else None
+            if not data:
+                raise SocialPostsError(
+                    f"Missing image bytes for {item.get('filename') or item.get('id')}"
+                )
+            media_ids.append(
+                self._x.upload_media(
+                    account,
+                    data,
+                    filename=str(item.get("filename") or "image.jpg"),
+                    content_type=str(item.get("content_type") or ""),
+                )
+            )
+        return media_ids
 
     def get_schedule(self, project_key: str, channel: str = "x") -> Dict[str, Any]:
         stored = self._store.get_schedule(project_key, channel)
@@ -267,7 +370,8 @@ class SocialPostsService:
                 failed.append({"post_id": post_id, "error": "Missing text or X account"})
                 continue
             try:
-                ids = self._x.post_thread(account, [text])
+                media_ids = self._media_ids_for_post(account, list(claimed.get("images") or []))
+                ids = self._x.post_thread(account, [text], media_ids=media_ids or None)
             except Exception as exc:
                 logger.error("Scheduled social post failed for %s", post_id, exc_info=True)
                 self._store.patch_post(

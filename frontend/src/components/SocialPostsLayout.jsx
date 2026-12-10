@@ -1,17 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  deleteSocialPostImage,
+  fetchSocialPostImageBlob,
   fetchSocialPosts,
   fetchSocialPostsSchedule,
   fetchSocialPostsSummary,
   patchSocialPost,
   seedSocialPosts,
   updateSocialPostsSchedule,
+  uploadSocialPostImage,
 } from '../lib/api'
 import { fromDatetimeLocalValue, toDatetimeLocalValue } from '../lib/datetimeLocal'
 import { SettingsButton } from './AgentSettings'
 import ThemeToggle from './ThemeToggle'
 
 const STATUSES = ['scheduled', 'publishing', 'posted', 'paused', 'failed', 'cancelled']
+const MAX_IMAGES = 4
+const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif'
+
+/** Non-scheduled groups under expandable headlines (paused first, then the rest). */
+const ARCHIVE_STATUS_ORDER = ['paused', 'publishing', 'failed', 'cancelled', 'posted']
 
 function formatWhen(iso) {
   if (!iso) return '—'
@@ -28,24 +36,94 @@ function formatWhen(iso) {
   }
 }
 
-function isPostedStatus(status) {
-  return status === 'posted'
+function compareScheduledAsc(a, b) {
+  const aAt = a.scheduled_at || ''
+  const bAt = b.scheduled_at || ''
+  if (aAt && bAt && aAt !== bAt) return aAt < bAt ? -1 : 1
+  if (aAt && !bAt) return -1
+  if (!aAt && bAt) return 1
+  return (a.sort_order || 0) - (b.sort_order || 0)
+}
+
+function compareArchiveDesc(a, b) {
+  const aAt = a.status_changed_at || a.posted_at || a.updated_at || a.scheduled_at || ''
+  const bAt = b.status_changed_at || b.posted_at || b.updated_at || b.scheduled_at || ''
+  if (aAt && bAt && aAt !== bAt) return aAt > bAt ? -1 : 1
+  return (b.sort_order || 0) - (a.sort_order || 0)
+}
+
+function statusHeadline(status) {
+  if (status === 'paused') return 'Paused'
+  if (status === 'publishing') return 'Publishing'
+  if (status === 'failed') return 'Failed'
+  if (status === 'cancelled') return 'Cancelled'
+  if (status === 'posted') return 'Posted'
+  return status
+}
+
+function formatImageSize(bytes) {
+  const n = Number(bytes) || 0
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function PostImagePreview({ postId, image }) {
+  const [url, setUrl] = useState('')
+  const [loadError, setLoadError] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    let objectUrl = ''
+    setUrl('')
+    setLoadError(false)
+    fetchSocialPostImageBlob(postId, image.id)
+      .then((blob) => {
+        if (cancelled) return
+        objectUrl = URL.createObjectURL(blob)
+        setUrl(objectUrl)
+      })
+      .catch(() => {
+        if (!cancelled) setLoadError(true)
+      })
+    return () => {
+      cancelled = true
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [postId, image.id])
+
+  if (loadError) {
+    return <p className="text-xs text-red-600">Could not load preview</p>
+  }
+  if (!url) return <p className="text-xs text-muted">Loading preview…</p>
+  return (
+    <img
+      src={url}
+      alt={image.filename || 'Tweet image'}
+      className="max-h-40 w-full object-contain rounded-lg bg-bg border border-border"
+    />
+  )
 }
 
 function PostCard({ post, onSaved, defaultCollapsed = false }) {
   const [text, setText] = useState(post.text || '')
   const [status, setStatus] = useState(post.status || 'scheduled')
   const [scheduledAt, setScheduledAt] = useState(toDatetimeLocalValue(post.scheduled_at))
+  const [images, setImages] = useState(post.images || [])
   const [saving, setSaving] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState(!defaultCollapsed)
+  const fileInputRef = useRef(null)
   const detailsId = `social-post-${post.post_id}`
+  const canEditImages = status !== 'posted'
 
   useEffect(() => {
     setText(post.text || '')
     setStatus(post.status || 'scheduled')
     setScheduledAt(toDatetimeLocalValue(post.scheduled_at))
-  }, [post.post_id, post.text, post.status, post.scheduled_at])
+    setImages(post.images || [])
+  }, [post.post_id, post.text, post.status, post.scheduled_at, post.images])
 
   useEffect(() => {
     setExpanded(!defaultCollapsed)
@@ -67,6 +145,47 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
     }
   }
 
+  const uploadImages = async (fileList) => {
+    const files = Array.from(fileList || []).filter(Boolean)
+    if (!files.length || !canEditImages) return
+    setUploading(true)
+    setError('')
+    const next = [...images]
+    const errors = []
+    try {
+      for (const file of files) {
+        if (next.length >= MAX_IMAGES) {
+          errors.push(`At most ${MAX_IMAGES} images per tweet`)
+          break
+        }
+        try {
+          const data = await uploadSocialPostImage(post.post_id, file)
+          if (data.image) next.push(data.image)
+        } catch (e) {
+          errors.push(e.message || `Could not upload ${file.name}`)
+        }
+      }
+      setImages(next)
+      onSaved({ ...post, images: next })
+      if (errors.length) setError(errors.join('; '))
+    } finally {
+      setUploading(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
+  const removeImage = async (imageId) => {
+    setError('')
+    try {
+      await deleteSocialPostImage(post.post_id, imageId)
+      const next = images.filter((img) => img.id !== imageId)
+      setImages(next)
+      onSaved({ ...post, images: next })
+    } catch (e) {
+      setError(e.message || 'Could not remove image')
+    }
+  }
+
   return (
     <article className="rounded-xl border border-border bg-elevated p-3 sm:p-4 flex flex-col gap-2 min-w-0">
       <button
@@ -79,6 +198,7 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
         <span className="min-w-0 flex-1 block">
           <span className="text-xs text-muted block">
             {post.catalog_id || post.post_id} · {post.pillar || 'Tip'} · {text.length} chars
+            {images.length ? ` · ${images.length} image${images.length === 1 ? '' : 's'}` : ''}
           </span>
           <span className="text-[11px] text-muted block">
             @{post.account || '?'} · {formatWhen(post.scheduled_at)}
@@ -121,6 +241,45 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
               onChange={(e) => setScheduledAt(e.target.value)}
             />
           </div>
+          <div className="flex flex-col gap-2 pt-1 border-t border-border">
+            <p className="text-xs text-muted">
+              Images ({images.length}/{MAX_IMAGES}) — attached when this post publishes to X
+            </p>
+            {images.map((image) => (
+              <div key={image.id} className="rounded-lg border border-border bg-bg p-2 flex flex-col gap-2">
+                <div className="flex items-start justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
+                    <p className="text-sm truncate">{image.filename}</p>
+                    <p className="text-[11px] text-muted">{formatImageSize(image.size_bytes)}</p>
+                  </div>
+                  {canEditImages ? (
+                    <button
+                      type="button"
+                      onClick={() => removeImage(image.id)}
+                      className="text-xs text-muted hover:text-red-600 min-h-[32px] px-2 shrink-0"
+                    >
+                      Remove
+                    </button>
+                  ) : null}
+                </div>
+                <PostImagePreview postId={post.post_id} image={image} />
+              </div>
+            ))}
+            {canEditImages && images.length < MAX_IMAGES ? (
+              <label className="block w-full border border-dashed border-border rounded-lg px-3 py-3 text-center text-sm min-h-[44px] cursor-pointer hover:bg-bg">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept={IMAGE_ACCEPT}
+                  multiple
+                  className="sr-only"
+                  disabled={uploading}
+                  onChange={(e) => uploadImages(e.target.files)}
+                />
+                {uploading ? 'Uploading…' : 'Attach image'}
+              </label>
+            ) : null}
+          </div>
           {post.x_url && (
             <a href={post.x_url} className="text-sm text-accent break-all" target="_blank" rel="noreferrer">
               View on X
@@ -140,6 +299,40 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
         <div id={detailsId} hidden />
       )}
     </article>
+  )
+}
+
+function StatusArchiveSection({ status, posts, onSaved }) {
+  const [open, setOpen] = useState(false)
+  const sectionId = `social-status-${status}`
+  if (!posts.length) return null
+  return (
+    <section className="flex flex-col gap-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={sectionId}
+        onClick={() => setOpen((v) => !v)}
+        className="w-full min-h-[44px] text-left flex items-center justify-between gap-2 rounded-lg border border-border bg-elevated px-3 py-2"
+      >
+        <span className="text-sm font-semibold">
+          {statusHeadline(status)}
+          <span className="text-muted font-normal"> · {posts.length}</span>
+        </span>
+        <span aria-hidden="true" className="text-muted text-xs">
+          {open ? '▴' : '▾'}
+        </span>
+      </button>
+      {open ? (
+        <div id={sectionId} className="grid gap-3">
+          {posts.map((post) => (
+            <PostCard key={post.post_id} post={post} onSaved={onSaved} defaultCollapsed />
+          ))}
+        </div>
+      ) : (
+        <div id={sectionId} hidden />
+      )}
+    </section>
   )
 }
 
@@ -189,14 +382,23 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
     return Array.from(keys).sort()
   }, [projectSummaries, posts, projectKey])
 
-  const sortedPosts = useMemo(() => {
-    const active = []
-    const posted = []
+  const { scheduledPosts, archiveByStatus } = useMemo(() => {
+    const scheduled = []
+    const archive = Object.fromEntries(ARCHIVE_STATUS_ORDER.map((s) => [s, []]))
     for (const post of posts) {
-      if (isPostedStatus(post.status)) posted.push(post)
-      else active.push(post)
+      const status = post.status || 'scheduled'
+      if (status === 'scheduled') scheduled.push(post)
+      else if (archive[status]) archive[status].push(post)
+      else {
+        if (!archive.cancelled) archive.cancelled = []
+        archive.cancelled.push(post)
+      }
     }
-    return [...active, ...posted]
+    scheduled.sort(compareScheduledAsc)
+    for (const status of ARCHIVE_STATUS_ORDER) {
+      archive[status].sort(compareArchiveDesc)
+    }
+    return { scheduledPosts: scheduled, archiveByStatus: archive }
   }, [posts])
 
   const runSeed = async (series) => {
@@ -273,8 +475,8 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
       <main className="flex-1 overflow-y-auto">
         <div className="min-h-0 flex flex-col gap-4 p-4 pb-24 lg:pb-6 max-w-3xl mx-auto w-full">
           <p className="text-sm text-muted max-w-prose">
-            Queued tips and announcements per project and X account. Edit copy, pause a slot, or adjust cadence before the
-            cron posts.
+            Queued tips and announcements per project and X account. Edit copy, attach images, pause a slot, or adjust
+            cadence before the cron posts. Posted, failed, and cancelled rows drop off after 7 days; scheduled and paused stay.
           </p>
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
             <label className="flex flex-col gap-1 text-sm flex-1 min-w-[8rem]">
@@ -346,16 +548,28 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
           {!loading && !error && posts.length === 0 && (
             <p className="text-sm text-muted">No posts yet. Load the AI team tips catalog to fill the queue.</p>
           )}
-          <div className="grid gap-3">
-            {sortedPosts.map((post) => (
-              <PostCard
-                key={post.post_id}
-                post={post}
+          {!loading && scheduledPosts.length > 0 && (
+            <section className="flex flex-col gap-3">
+              <h2 className="text-sm font-semibold">
+                Scheduled
+                <span className="text-muted font-normal"> · {scheduledPosts.length}</span>
+              </h2>
+              <div className="grid gap-3">
+                {scheduledPosts.map((post) => (
+                  <PostCard key={post.post_id} post={post} onSaved={onSaved} />
+                ))}
+              </div>
+            </section>
+          )}
+          {!loading &&
+            ARCHIVE_STATUS_ORDER.map((status) => (
+              <StatusArchiveSection
+                key={status}
+                status={status}
+                posts={archiveByStatus[status] || []}
                 onSaved={onSaved}
-                defaultCollapsed={isPostedStatus(post.status)}
               />
             ))}
-          </div>
         </div>
       </main>
     </div>

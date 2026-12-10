@@ -170,6 +170,39 @@ def test_post_thread_uses_reply_ids():
     assert calls[1]["in_reply_to_tweet_id"] == "1"
 
 
+def test_post_thread_attaches_media_ids_to_first_tweet():
+    calls = []
+
+    class FakeClient:
+        def create_tweet(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(data={"id": str(len(calls))})
+
+    class FakeMediaApi:
+        def media_upload(self, **kwargs):
+            return SimpleNamespace(media_id_string="777")
+
+    provider = XProvider(
+        credentials={
+            "demo": XAccountCredentials(
+                account="demo",
+                api_key="k",
+                api_secret="s",
+                access_token="t",
+                access_secret="ts",
+            )
+        },
+        client_factory=lambda _creds: FakeClient(),
+        media_api_factory=lambda _creds: FakeMediaApi(),
+    )
+    media_id = provider.upload_media("demo", b"fake-bytes", filename="a.png")
+    assert media_id == "777"
+    ids = provider.post_thread("demo", ["hello", "reply"], media_ids=[media_id])
+    assert ids == ["1", "2"]
+    assert calls[0]["media_ids"] == ["777"]
+    assert "media_ids" not in calls[1]
+
+
 def test_extract_json_and_skip_draft():
     parsed = _extract_json('{"skip": true, "reason": "only chores", "tweets": []}')
     assert parsed["skip"] is True
