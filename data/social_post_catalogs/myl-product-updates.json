@@ -1,0 +1,32 @@
+{
+  "series": "myl-product-updates",
+  "title": "My Life's Deed product updates",
+  "project_key": "MYL",
+  "channel": "x",
+  "account": "mylifesdeed",
+  "cadence": {
+    "weekdays_only": true,
+    "post_hour_utc": 14,
+    "minutes_between_posts": 0
+  },
+  "posts": [
+    {
+      "id": "life-01",
+      "pillar": "Lifetime journal",
+      "text": "Donations. Volunteer hours. Small acts of kindness.\n\nMy Life's Deed is a personal journal for the good you do—tracked over a lifetime, not just a tax year.\n\nmylifesdeed.com #Volunteering #Giving",
+      "tags": ["Volunteering", "Giving"]
+    },
+    {
+      "id": "pdf-01",
+      "pillar": "Volunteer PDF",
+      "text": "Need proof of volunteer hours for school or a scholarship?\n\nMy Life's Deed exports a clean PDF from the hours you already logged.\n\nmylifesdeed.com #VolunteerHours #Scholarship",
+      "tags": ["VolunteerHours", "Scholarship"]
+    },
+    {
+      "id": "kind-01",
+      "pillar": "Acts of kindness",
+      "text": "Not every good deed has a receipt.\n\nLog acts of kindness beside donations and volunteering—one timeline of how you show up.\n\nmylifesdeed.com #Kindness #Community",
+      "tags": ["Kindness", "Community"]
+    }
+  ]
+}

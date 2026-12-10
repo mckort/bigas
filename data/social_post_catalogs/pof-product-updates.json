@@ -1,0 +1,32 @@
+{
+  "series": "pof-product-updates",
+  "title": "Pass or Fund product updates",
+  "project_key": "POF",
+  "channel": "x",
+  "account": "passorfund",
+  "cadence": {
+    "weekdays_only": true,
+    "post_hour_utc": 14,
+    "minutes_between_posts": 0
+  },
+  "posts": [
+    {
+      "id": "case-01",
+      "pillar": "Deal cases",
+      "text": "One real European early-stage deal every other week.\n\nPass or Fund walks the same diligence steps investors use—then you vote Pass or Fund before you see the calls.\n\npassorfund.com #VentureCapital #AngelInvesting",
+      "tags": ["VentureCapital", "AngelInvesting"]
+    },
+    {
+      "id": "guest-01",
+      "pillar": "Guest vs Bayes",
+      "text": "A guest investor calls. Bayes (an AI investor) calls separately. Readers vote.\n\nA year later, Pass or Fund looks back. Learning from the process—not a tip sheet.\n\npassorfund.com #StartupInvesting #DueDiligence",
+      "tags": ["StartupInvesting", "DueDiligence"]
+    },
+    {
+      "id": "vfa-01",
+      "pillar": "Same framework",
+      "text": "Every Pass or Fund case follows the steps VC Field Assistant runs on your own pipeline.\n\nPractice judgment on public deals. Apply the same lens to your leads.\n\npassorfund.com #VC #Learning",
+      "tags": ["VC", "Learning"]
+    }
+  ]
+}

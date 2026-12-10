@@ -136,9 +136,20 @@ Each catalog under `data/social_post_catalogs/*.json`:
 
 Runtime queue rows add `scheduled_at`, `status`, and X post ids after publish.
 
+## Other catalog series
+
+| Series | Project | X account | File |
+| --- | --- | --- | --- |
+| `ai-team-tips` | BIG | `@bigasmyaiteam` | `ai-team-tips.json` |
+| `vfa-product-updates` | VFA | `@vcfieldassistan` | `vfa-product-updates.json` |
+| `myl-product-updates` | MYL | `@mylifesdeed` | `myl-product-updates.json` |
+| `pof-product-updates` | POF | `@passorfund` | `pof-product-updates.json` |
+
+Load any series from `/social-posts`, or `POST /api/social-posts/seed` / MCP `seed_social_posts` with that `series` id. Publishing needs the handle in `X_ACCOUNTS` (and credentials); map with `X_ACCOUNT_PROJECT_MAP` when aliases are ambiguous.
+
 ## Ops
 
-- **Seed:** `POST /api/social-posts/seed` with body `{ "series": "ai-team-tips" }` (idempotent), or MCP `seed_social_posts`.
+- **Seed:** `POST /api/social-posts/seed` with body `{ "series": "ai-team-tips" }` (idempotent), or MCP `seed_social_posts`. Same for `vfa-product-updates`, `myl-product-updates`, `pof-product-updates`.
 - **Refresh copy after catalog edits:** seed with `force: true`, or edit each row in `/social-posts` / MCP `update_social_post` (catalog seed skips an already-loaded series).
 - **List / pause / cancel:** MCP `list_social_posts` and `update_social_post` (`status=paused` or `cancelled`). No hard delete.
 - **Publish due:** Cloud Scheduler calls `POST /mcp/tools/post_scheduled_social` (same access key as other cron jobs). Only rows with a valid `scheduled_at` at or before now are sent. Each row is marked `publishing` before the X call so a retry does not post it twice.

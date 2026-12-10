@@ -206,7 +206,15 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
     try {
       const result = await seedSocialPosts(series)
       const nextKey =
-        series === 'vfa-product-updates' ? 'VFA' : series === 'ai-team-tips' ? 'BIG' : ''
+        series === 'vfa-product-updates'
+          ? 'VFA'
+          : series === 'ai-team-tips'
+            ? 'BIG'
+            : series === 'myl-product-updates'
+              ? 'MYL'
+              : series === 'pof-product-updates'
+                ? 'POF'
+                : ''
       if (nextKey && nextKey !== projectKey) {
         setLoading(true)
         setPosts([])
@@ -219,7 +227,11 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
           ? 'VFA product updates'
           : series === 'ai-team-tips'
             ? 'AI team tips'
-            : series
+            : series === 'myl-product-updates'
+              ? 'MYL product updates'
+              : series === 'pof-product-updates'
+                ? 'POF product updates'
+                : series
       if (result?.skipped) {
         setNotice(`${label} are already loaded.`)
       } else if (result?.seeded) {
@@ -310,6 +322,22 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
             >
               {seedingSeries === 'vfa-product-updates' ? 'Loading catalog…' : 'Load VFA product updates'}
             </button>
+            <button
+              type="button"
+              onClick={() => runSeed('myl-product-updates')}
+              disabled={Boolean(seedingSeries)}
+              className="px-4 py-2 rounded-lg btn-secondary text-sm min-h-[44px]"
+            >
+              {seedingSeries === 'myl-product-updates' ? 'Loading catalog…' : 'Load MYL product updates'}
+            </button>
+            <button
+              type="button"
+              onClick={() => runSeed('pof-product-updates')}
+              disabled={Boolean(seedingSeries)}
+              className="px-4 py-2 rounded-lg btn-secondary text-sm min-h-[44px]"
+            >
+              {seedingSeries === 'pof-product-updates' ? 'Loading catalog…' : 'Load POF product updates'}
+            </button>
           </div>
           {schedule && (
             <section className="rounded-xl border border-border bg-elevated p-3 sm:p-4 flex flex-col gap-3">
@@ -344,7 +372,9 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
           {notice && <p className="text-sm text-muted">{notice}</p>}
           {error && <p className="text-sm text-red-600">{error}</p>}
           {!loading && !error && posts.length === 0 && (
-            <p className="text-sm text-muted">No posts yet. Load the AI team tips catalog to fill the queue.</p>
+            <p className="text-sm text-muted">
+              No posts yet. Load a catalog (AI team tips, VFA, MYL, or POF) to fill the queue.
+            </p>
           )}
           <div className="grid gap-3">
             {sortedPosts.map((post) => (
