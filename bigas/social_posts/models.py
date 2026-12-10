@@ -9,6 +9,8 @@ from bigas.providers.notifications.x import TWEET_MAX_CHARS
 
 _CHANNELS = frozenset({"x"})
 _STATUSES = frozenset({"scheduled", "publishing", "posted", "paused", "failed", "cancelled"})
+# Public alias for MCP/API validation (same set as normalize_post).
+SOCIAL_POST_STATUSES = _STATUSES
 
 
 def _utcnow() -> str:
