@@ -27,7 +27,8 @@ import {
   shipConfirmPrompt,
 } from '../lib/deployProgress'
 import { WEEKLY_ACTIONS, cursorPrompt, openAgentThread, sendToAgent, timeAgo } from '../lib/cockpit'
-import { readCockpitCache, writeCockpitCache } from '../lib/cockpitCache'
+import { currentAuthIdentity, isDevMode } from '../lib/auth'
+import { clearOtherCockpitCaches, cockpitCacheUserId, readCockpitCache, writeCockpitCache } from '../lib/cockpitCache'
 import { agentTileSummary, agentTimeLabel, mergeAgentStatus } from '../lib/agentStatus'
 import { cycleTimeLabel, formatHours } from '../lib/cycleTime'
 import { featureEnabled } from '../lib/features'
@@ -1915,7 +1916,20 @@ export default function CockpitLayout({
   onDiscussTicket,
   onLogout,
 }) {
-  const [boot] = useState(() => readCockpitCache())
+  const cacheUserId =
+    cockpitCacheUserId(user) ||
+    cockpitCacheUserId(currentAuthIdentity()) ||
+    (isDevMode() && user?.email === 'signed-in' ? 'dev@bigas.local' : '')
+  const cacheUserIdRef = useRef(cacheUserId)
+  cacheUserIdRef.current = cacheUserId
+  const seenUserId = useRef(cacheUserId)
+  const [sessionUserId, setSessionUserId] = useState(cacheUserId)
+  const [boot] = useState(() => {
+    if (!cacheUserId) return null
+    const cached = readCockpitCache(Date.now(), cacheUserId)
+    if (!cached || cached.userId !== cacheUserId) return null
+    return cached
+  })
   const [data, setData] = useState(boot?.data ?? null)
   const [error, setError] = useState('')
   const [tab, setTab] = useState('week')
@@ -1941,20 +1955,36 @@ export default function CockpitLayout({
   const didRehydrate = useRef(false)
   const moneyRef = useRef(money)
   const marketingRef = useRef(marketing)
-  moneyRef.current = money
-  marketingRef.current = marketing
   const [pollTrack, setPollTrack] = useState({ threadId: '', phase: '', since: '', token: 0 })
   // Ship key with an in-memory progress tracker (survives closing the drawer).
   const [trackedShipKey, setTrackedShipKey] = useState('')
   useEffect(() => () => clearTimeout(toastTimer.current), [])
+  moneyRef.current = money
+  marketingRef.current = marketing
+  if (cacheUserId !== sessionUserId) {
+    setSessionUserId(cacheUserId)
+    const cached = cacheUserId ? readCockpitCache(Date.now(), cacheUserId) : null
+    const ok = cached && cached.userId === cacheUserId ? cached : null
+    moneyRef.current = ok?.money ?? null
+    marketingRef.current = ok?.marketing ?? null
+    fullReady.current = Boolean(ok?.data) && !ok?.data?.partial
+    setData(ok?.data ?? null)
+    setMoney(ok?.money ?? null)
+    setMarketing(ok?.marketing ?? null)
+    setError('')
+  }
 
   const persistSnapshot = useCallback((next = {}) => {
+    const userId = cacheUserIdRef.current
+    if (!userId) return
     writeCockpitCache({
+      userId,
       data: next.data,
       // Merge the latest money/marketing so a fast spend fetch is not lost when
       // the board snapshot lands a moment later (or the other way around).
-      money: next.money !== undefined ? next.money : moneyRef.current,
-      marketing: next.marketing !== undefined ? next.marketing : marketingRef.current,
+      // Null means that fetch has not finished; leave the stored value alone.
+      money: next.money !== undefined ? next.money : moneyRef.current ?? undefined,
+      marketing: next.marketing !== undefined ? next.marketing : marketingRef.current ?? undefined,
     })
   }, [])
 
@@ -1965,12 +1995,10 @@ export default function CockpitLayout({
         if (prev && !prev.partial) return prev
         return res
       })
-      setError('')
-      persistSnapshot({ data: res })
     } catch (err) {
       if (!fullReady.current) setError(err.message || 'Could not load the cockpit')
     }
-  }, [persistSnapshot])
+  }, [])
 
   const load = useCallback(async ({ refreshGoals = false, quiet = false } = {}) => {
     if (!quiet) setCockpitRefreshing(true)
@@ -1982,7 +2010,9 @@ export default function CockpitLayout({
       setError('')
       persistSnapshot({ data: next })
     } catch (err) {
-      if (!fullReady.current) setError(err.message || 'Could not load the cockpit')
+      // Quiet polls keep the last good view. Initial load and explicit refresh
+      // must show the failure even when a cached snapshot is on screen.
+      if (!quiet || !fullReady.current) setError(err.message || 'Could not load the cockpit')
     } finally {
       if (!quiet) setCockpitRefreshing(false)
       setNow(Date.now())
@@ -2007,7 +2037,10 @@ export default function CockpitLayout({
         persistSnapshot({ marketing: res })
         return res
       })
-      .catch(() => setMarketing(null))
+      .catch(() => {
+        marketingRef.current = null
+        setMarketing(null)
+      })
     const tasks = [moneyTask, marketingTask]
     if (refresh) tasks.push(load({ refreshGoals: true }))
     await Promise.allSettled(tasks)
@@ -2026,6 +2059,15 @@ export default function CockpitLayout({
     }, POLL_MS)
     return () => clearInterval(id)
   }, [load, loadShell])
+
+  useEffect(() => {
+    if (cacheUserId) clearOtherCockpitCaches(cacheUserId)
+    if (seenUserId.current === cacheUserId) return
+    seenUserId.current = cacheUserId
+    loadShell()
+    load()
+    loadMoney()
+  }, [cacheUserId, load, loadMoney, loadShell])
 
   const showToast = useCallback((message, action) => {
     setToast({ message, action })
@@ -2891,12 +2933,14 @@ export default function CockpitLayout({
           <img src="/bigas-logo.png" alt="" className="h-9 w-9 rounded-lg object-cover" />
           <div className="min-w-0 flex-1">
             <h1 className="font-bold leading-tight">Cockpit</h1>
-            <p className="text-xs text-muted truncate flex items-center gap-1.5">
-              {!data
-                ? 'Loading…'
-                : counts.needs == null
-                  ? 'Loading what needs you…'
-                  : `${counts.needs} waiting on you · ${counts.working} running`}
+            <p className="text-xs text-muted flex items-center gap-1.5 min-w-0">
+              <span className="truncate min-w-0">
+                {!data
+                  ? 'Loading…'
+                  : counts.needs == null
+                    ? 'Loading what needs you…'
+                    : `${counts.needs} waiting on you · ${counts.working} running`}
+              </span>
               {data && cockpitRefreshing && <RefreshSpinner label="Updating cockpit" />}
             </p>
           </div>
