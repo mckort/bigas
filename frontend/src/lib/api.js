@@ -529,12 +529,14 @@ export async function patchSocialPost(postId, body) {
   })
 }
 
-export async function uploadSocialPostImage(postId, file) {
+export async function uploadSocialPostImage(postId, file, { altText = '' } = {}) {
   const token = getToken()
   const headers = {}
   if (token) headers.Authorization = `Bearer ${token}`
   const form = new FormData()
   form.append('file', file)
+  const description = String(altText || '').trim()
+  if (description) form.append('alt_text', description)
   const res = await fetch(`/api/social-posts/${encodeURIComponent(postId)}/images`, {
     method: 'POST',
     headers,

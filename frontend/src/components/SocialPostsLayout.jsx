@@ -16,7 +16,8 @@ import ThemeToggle from './ThemeToggle'
 
 const STATUSES = ['scheduled', 'publishing', 'posted', 'paused', 'failed', 'cancelled']
 const MAX_IMAGES = 4
-const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif'
+const IMAGE_ACCEPT = 'image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif'
+const PHOTO_ACCEPT = 'image/png,image/jpeg,.png,.jpg,.jpeg'
 
 /** Non-scheduled groups under expandable headlines (paused first, then the rest). */
 const ARCHIVE_STATUS_ORDER = ['paused', 'publishing', 'failed', 'cancelled', 'posted']
@@ -61,8 +62,26 @@ function statusHeadline(status) {
   return status
 }
 
+function isGifFile(file) {
+  const type = String(file?.type || '').toLowerCase()
+  const name = String(file?.name || '').toLowerCase()
+  return type === 'image/gif' || name.endsWith('.gif')
+}
+
+function isWebpFile(file) {
+  const type = String(file?.type || '').toLowerCase()
+  const name = String(file?.name || '').toLowerCase()
+  return type === 'image/webp' || name.endsWith('.webp')
+}
+
+function isGifImage(image) {
+  const type = String(image?.content_type || '').toLowerCase()
+  const name = String(image?.filename || '').toLowerCase()
+  return type === 'image/gif' || name.endsWith('.gif')
+}
+
 function formatImageSize(bytes) {
-  const n = Number(bytes) || 0
+  const n = Math.max(0, Number(bytes) || 0)
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`
   return `${(n / (1024 * 1024)).toFixed(1)} MB`
@@ -99,7 +118,7 @@ function PostImagePreview({ postId, image }) {
   return (
     <img
       src={url}
-      alt={image.filename || 'Tweet image'}
+      alt={image.alt_text || image.filename || 'Tweet image'}
       className="max-h-40 w-full object-contain rounded-lg bg-bg border border-border"
     />
   )
@@ -110,20 +129,26 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
   const [status, setStatus] = useState(post.status || 'scheduled')
   const [scheduledAt, setScheduledAt] = useState(toDatetimeLocalValue(post.scheduled_at))
   const [images, setImages] = useState(post.images || [])
+  const [altText, setAltText] = useState('')
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState(!defaultCollapsed)
   const fileInputRef = useRef(null)
+  const uploadingRef = useRef(false)
   const detailsId = `social-post-${post.post_id}`
-  const canEditImages = status !== 'posted'
+  const canEditImages = status !== 'posted' && status !== 'publishing'
+  const hasGif = images.some(isGifImage)
 
   useEffect(() => {
     setText(post.text || '')
     setStatus(post.status || 'scheduled')
     setScheduledAt(toDatetimeLocalValue(post.scheduled_at))
+  }, [post.post_id, post.text, post.status, post.scheduled_at])
+
+  useEffect(() => {
     setImages(post.images || [])
-  }, [post.post_id, post.text, post.status, post.scheduled_at, post.images])
+  }, [post.post_id, post.images])
 
   useEffect(() => {
     setExpanded(!defaultCollapsed)
@@ -147,11 +172,29 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
 
   const uploadImages = async (fileList) => {
     const files = Array.from(fileList || []).filter(Boolean)
-    if (!files.length || !canEditImages) return
+    if (!files.length || !canEditImages || uploadingRef.current) return
+    if (files.some(isWebpFile)) {
+      setError('WebP images are not supported on X. Use PNG, JPEG, or GIF.')
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      return
+    }
+    const batchGifs = files.filter(isGifFile).length
+    if (
+      batchGifs > 1 ||
+      (batchGifs === 1 && (files.length > 1 || images.length > 0)) ||
+      (hasGif && files.length > 0)
+    ) {
+      setError('A GIF must be the only image on a post')
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      return
+    }
+    uploadingRef.current = true
     setUploading(true)
     setError('')
     const next = [...images]
     const errors = []
+    let pendingAlt = altText.trim().slice(0, 1000)
+    let usedAlt = false
     try {
       for (const file of files) {
         if (next.length >= MAX_IMAGES) {
@@ -159,22 +202,29 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
           break
         }
         try {
-          const data = await uploadSocialPostImage(post.post_id, file)
-          if (data.image) next.push(data.image)
+          const data = await uploadSocialPostImage(post.post_id, file, { altText: pendingAlt })
+          if (data.image) {
+            next.push(data.image)
+            if (pendingAlt) usedAlt = true
+            pendingAlt = ''
+          }
         } catch (e) {
           errors.push(e.message || `Could not upload ${file.name}`)
         }
       }
       setImages(next)
+      if (usedAlt) setAltText('')
       onSaved({ ...post, images: next })
       if (errors.length) setError(errors.join('; '))
     } finally {
+      uploadingRef.current = false
       setUploading(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
     }
   }
 
   const removeImage = async (imageId) => {
+    if (uploadingRef.current) return
     setError('')
     try {
       await deleteSocialPostImage(post.post_id, imageId)
@@ -217,16 +267,18 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
       {expanded ? (
         <div id={detailsId} className="flex flex-col gap-2">
           <textarea
-            className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[120px]"
+            className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[120px] disabled:opacity-60"
             value={text}
             onChange={(e) => setText(e.target.value)}
             maxLength={280}
+            disabled={uploading}
           />
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <select
-              className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] flex-1"
+              className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] flex-1 disabled:opacity-60"
               value={status}
               onChange={(e) => setStatus(e.target.value)}
+              disabled={uploading}
             >
               {STATUSES.map((s) => (
                 <option key={s} value={s}>
@@ -236,14 +288,15 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
             </select>
             <input
               type="datetime-local"
-              className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] flex-1"
+              className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] flex-1 disabled:opacity-60"
               value={scheduledAt}
               onChange={(e) => setScheduledAt(e.target.value)}
+              disabled={uploading}
             />
           </div>
-          <div className="flex flex-col gap-2 pt-1 border-t border-border">
+          <div className="flex flex-col gap-2 pt-1 border-t border-border" aria-busy={uploading}>
             <p className="text-xs text-muted">
-              Images ({images.length}/{MAX_IMAGES}) — attached when this post publishes to X
+              Images ({images.length}/{MAX_IMAGES}) — PNG, JPEG, or one GIF. Attached when this post publishes.
             </p>
             {images.map((image) => (
               <div key={image.id} className="rounded-lg border border-border bg-bg p-2 flex flex-col gap-2">
@@ -251,12 +304,16 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
                   <div className="min-w-0">
                     <p className="text-sm truncate">{image.filename}</p>
                     <p className="text-[11px] text-muted">{formatImageSize(image.size_bytes)}</p>
+                    {image.alt_text ? (
+                      <p className="text-[11px] text-muted line-clamp-2">{image.alt_text}</p>
+                    ) : null}
                   </div>
                   {canEditImages ? (
                     <button
                       type="button"
                       onClick={() => removeImage(image.id)}
-                      className="text-xs text-muted hover:text-red-600 min-h-[32px] px-2 shrink-0"
+                      disabled={uploading}
+                      className="text-xs text-muted hover:text-red-600 min-h-[32px] px-2 shrink-0 disabled:opacity-50"
                     >
                       Remove
                     </button>
@@ -265,19 +322,33 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
                 <PostImagePreview postId={post.post_id} image={image} />
               </div>
             ))}
-            {canEditImages && images.length < MAX_IMAGES ? (
-              <label className="block w-full border border-dashed border-border rounded-lg px-3 py-3 text-center text-sm min-h-[44px] cursor-pointer hover:bg-bg">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept={IMAGE_ACCEPT}
-                  multiple
-                  className="sr-only"
-                  disabled={uploading}
-                  onChange={(e) => uploadImages(e.target.files)}
-                />
-                {uploading ? 'Uploading…' : 'Attach image'}
-              </label>
+            {canEditImages && !hasGif && images.length < MAX_IMAGES ? (
+              <>
+                <label className="flex flex-col gap-1 text-xs text-muted">
+                  Alt text
+                  <input
+                    type="text"
+                    value={altText}
+                    maxLength={1000}
+                    disabled={uploading}
+                    placeholder="Describe the next image for screen readers"
+                    onChange={(e) => setAltText(e.target.value)}
+                    className="rounded-lg border border-border bg-bg px-3 py-2 text-sm text-text min-h-[44px] disabled:opacity-60"
+                  />
+                </label>
+                <label className="block w-full border border-dashed border-border rounded-lg px-3 py-3 text-center text-sm min-h-[44px] cursor-pointer hover:bg-bg">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept={images.length > 0 ? PHOTO_ACCEPT : IMAGE_ACCEPT}
+                    multiple
+                    className="sr-only"
+                    disabled={uploading}
+                    onChange={(e) => uploadImages(e.target.files)}
+                  />
+                  {uploading ? 'Uploading…' : 'Attach image'}
+                </label>
+              </>
             ) : null}
           </div>
           {post.x_url && (
@@ -289,7 +360,7 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
           <button
             type="button"
             onClick={save}
-            disabled={saving}
+            disabled={saving || uploading}
             className="self-start px-4 py-2 rounded-lg bg-accent text-white text-sm font-medium min-h-[44px] disabled:opacity-50"
           >
             {saving ? 'Saving…' : 'Save post'}
