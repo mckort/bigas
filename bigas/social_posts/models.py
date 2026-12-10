@@ -14,7 +14,7 @@ RETAINED_SOCIAL_POST_STATUSES = frozenset({"scheduled", "paused"})
 # Deleted after SOCIAL_POST_TERMINAL_TTL_DAYS in that status (see service.purge_stale_posts).
 TERMINAL_SOCIAL_POST_STATUSES = _STATUSES - RETAINED_SOCIAL_POST_STATUSES
 SOCIAL_POST_TERMINAL_TTL_DAYS = 7
-# Public alias for API validation (same set as normalize_post).
+# Public alias for MCP/API validation (same set as normalize_post).
 SOCIAL_POST_STATUSES = _STATUSES
 
 

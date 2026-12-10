@@ -19,5 +19,6 @@ Editorial rewrite rules: [x-tips-rewrite-prompt.md](./x-tips-rewrite-prompt.md) 
 
 ## Ops
 
-- **Seed:** `POST /api/social-posts/seed` with `{ "series": "vfa-product-updates" }` (or **Load VFA product updates** on `/social-posts`).
-- **Refresh copy after catalog edits:** seed with `force: true`, or edit rows in `/social-posts`.
+- **Seed:** `POST /api/social-posts/seed` with `{ "series": "vfa-product-updates" }` (or **Load VFA product updates** on `/social-posts`), or MCP `seed_social_posts`.
+- **Refresh copy after catalog edits:** seed with `force: true`, or edit rows in `/social-posts` / MCP `update_social_post`.
+- **Inspect / cancel leftovers:** MCP `list_social_posts` (`project_key=VFA`) then `update_social_post` with `status=cancelled` or `paused`. Force seed does not delete old catalog ids.
