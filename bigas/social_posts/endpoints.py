@@ -11,6 +11,7 @@ from bigas.access import (
 )
 from bigas.chat.auth import require_chat_auth
 from bigas.social_posts.catalog import valid_series_name
+from bigas.social_posts.models import SOCIAL_POST_STATUSES
 from bigas.social_posts.service import SocialPostsError, SocialPostsService
 
 social_posts_bp = Blueprint("social_posts_bp", __name__)
@@ -18,6 +19,13 @@ social_posts_bp = Blueprint("social_posts_bp", __name__)
 
 def _service() -> SocialPostsService:
     return SocialPostsService()
+
+
+def _require_mcp_owner():
+    """Owner access key required even when BIGAS_ACCESS_MODE is open."""
+    if not is_valid_mcp_credential(provided_mcp_credential()):
+        return unauthorized_response({"detail": "Invalid or missing access key"})
+    return None
 
 
 def _reject_series(series: str):
@@ -31,6 +39,29 @@ def _reject_series(series: str):
                 {
                     "ok": False,
                     "error": "series must be a catalog slug (letters, numbers, underscore, or hyphen)",
+                }
+            ),
+            400,
+        )
+    return None
+
+
+def _reject_status(status: str | None, *, required: bool = False):
+    """400 when status is set but not a known queue status. None when ok/empty."""
+    raw = (status or "").strip().lower()
+    if not raw:
+        if required:
+            return jsonify({"ok": False, "error": "status is required"}), 400
+        return None
+    if raw not in SOCIAL_POST_STATUSES:
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "error": (
+                        "status must be one of: "
+                        + ", ".join(sorted(SOCIAL_POST_STATUSES))
+                    ),
                 }
             ),
             400,
@@ -141,11 +172,9 @@ def post_scheduled_social_tool():
 @social_posts_bp.route("/mcp/tools/seed_social_posts", methods=["POST"])
 def seed_social_posts_tool():
     """Load a versioned catalog series into the /social-posts queue (owner access key)."""
-    # Required even when BIGAS_ACCESS_MODE is open. verify_bigas_access_key
-    # skips the check in that mode, and this route is not a public path only
-    # while the mode is restricted.
-    if not is_valid_mcp_credential(provided_mcp_credential()):
-        return unauthorized_response({"detail": "Invalid or missing access key"})
+    denied = _require_mcp_owner()
+    if denied is not None:
+        return denied
     body = request.get_json(silent=True) or {}
     series = str(body.get("series") or "").strip()
     rejected = _reject_series(series)
@@ -157,3 +186,73 @@ def seed_social_posts_tool():
     except SocialPostsError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     return jsonify(result)
+
+
+@social_posts_bp.route("/mcp/tools/list_social_posts", methods=["POST"])
+def list_social_posts_tool():
+    """List queued social posts (owner access key). Does not publish."""
+    denied = _require_mcp_owner()
+    if denied is not None:
+        return denied
+    body = request.get_json(silent=True) or {}
+    project_key = str(body.get("project_key") or "").strip().upper() or None
+    channel = str(body.get("channel") or "").strip().lower() or None
+    status = str(body.get("status") or "").strip().lower() or None
+    bad_status = _reject_status(status)
+    if bad_status is not None:
+        return bad_status
+    posts = _service().list_posts(
+        project_key=project_key,
+        channel=channel,
+        status=status,
+        ensure_catalog=False,
+    )
+    return jsonify({"ok": True, "count": len(posts), "posts": posts})
+
+
+@social_posts_bp.route("/mcp/tools/update_social_post", methods=["POST"])
+def update_social_post_tool():
+    """Edit or cancel/pause a queued social post (owner access key). Does not publish."""
+    denied = _require_mcp_owner()
+    if denied is not None:
+        return denied
+    body = request.get_json(silent=True) or {}
+    post_id = str(body.get("post_id") or "").strip()
+    if not post_id:
+        return jsonify({"ok": False, "error": "post_id is required"}), 400
+    fields = {
+        k: body[k]
+        for k in (
+            "text",
+            "status",
+            "scheduled_at",
+            "account",
+            "tags",
+            "pillar",
+            "sort_order",
+        )
+        if k in body
+    }
+    if not fields:
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "error": (
+                        "Provide at least one of: text, status, scheduled_at, "
+                        "account, tags, pillar, sort_order"
+                    ),
+                }
+            ),
+            400,
+        )
+    if "status" in fields:
+        bad_status = _reject_status(str(fields.get("status") or ""), required=True)
+        if bad_status is not None:
+            return bad_status
+        fields["status"] = str(fields["status"]).strip().lower()
+    try:
+        row = _service().update_post(post_id, fields)
+    except SocialPostsError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    return jsonify({"ok": True, "post": row})

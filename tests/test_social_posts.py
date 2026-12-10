@@ -298,6 +298,74 @@ def test_seed_api_uses_chat_auth_and_rejects_unsafe_series(monkeypatch):
         store_mod._store = previous
 
 
+def test_list_and_update_social_posts_mcp(monkeypatch):
+    client, store_mod, previous = _social_client(monkeypatch, mode="open")
+    headers = {"X-Bigas-Access-Key": "owner-key"}
+    try:
+        denied = client.post("/mcp/tools/list_social_posts", json={"project_key": "VFA"})
+        assert denied.status_code == 401
+
+        seed = client.post(
+            "/mcp/tools/seed_social_posts",
+            json={"series": "vfa-product-updates"},
+            headers=headers,
+        )
+        assert seed.status_code == 200
+
+        bad_status = client.post(
+            "/mcp/tools/list_social_posts",
+            json={"project_key": "VFA", "status": "nope"},
+            headers=headers,
+        )
+        assert bad_status.status_code == 400
+
+        listed = client.post(
+            "/mcp/tools/list_social_posts",
+            json={"project_key": "VFA", "status": "scheduled"},
+            headers=headers,
+        )
+        assert listed.status_code == 200
+        body = listed.get_json()
+        assert body["ok"] is True
+        assert body["count"] == 3
+        post_id = body["posts"][0]["post_id"]
+
+        missing_fields = client.post(
+            "/mcp/tools/update_social_post",
+            json={"post_id": post_id},
+            headers=headers,
+        )
+        assert missing_fields.status_code == 400
+
+        cancelled = client.post(
+            "/mcp/tools/update_social_post",
+            json={"post_id": post_id, "status": "cancelled"},
+            headers=headers,
+        )
+        assert cancelled.status_code == 200
+        assert cancelled.get_json()["post"]["status"] == "cancelled"
+
+        remaining = client.post(
+            "/mcp/tools/list_social_posts",
+            json={"project_key": "VFA", "status": "scheduled"},
+            headers=headers,
+        )
+        assert remaining.get_json()["count"] == 2
+
+        edited = client.post(
+            "/mcp/tools/update_social_post",
+            json={
+                "post_id": remaining.get_json()["posts"][0]["post_id"],
+                "text": "Edited VFA social post for MCP test.",
+            },
+            headers=headers,
+        )
+        assert edited.status_code == 200
+        assert edited.get_json()["post"]["text"].startswith("Edited VFA")
+    finally:
+        store_mod._store = previous
+
+
 def test_claim_post_single_winner(store):
     store.put_post(
         {
