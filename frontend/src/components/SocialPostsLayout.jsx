@@ -13,6 +13,9 @@ import ThemeToggle from './ThemeToggle'
 
 const STATUSES = ['scheduled', 'publishing', 'posted', 'paused', 'failed', 'cancelled']
 
+/** Non-scheduled groups under expandable headlines (paused first, then the rest). */
+const ARCHIVE_STATUS_ORDER = ['paused', 'publishing', 'failed', 'cancelled', 'posted']
+
 function formatWhen(iso) {
   if (!iso) return '—'
   try {
@@ -28,8 +31,29 @@ function formatWhen(iso) {
   }
 }
 
-function isPostedStatus(status) {
-  return status === 'posted'
+function compareScheduledAsc(a, b) {
+  const aAt = a.scheduled_at || ''
+  const bAt = b.scheduled_at || ''
+  if (aAt && bAt && aAt !== bAt) return aAt < bAt ? -1 : 1
+  if (aAt && !bAt) return -1
+  if (!aAt && bAt) return 1
+  return (a.sort_order || 0) - (b.sort_order || 0)
+}
+
+function compareArchiveDesc(a, b) {
+  const aAt = a.status_changed_at || a.posted_at || a.updated_at || a.scheduled_at || ''
+  const bAt = b.status_changed_at || b.posted_at || b.updated_at || b.scheduled_at || ''
+  if (aAt && bAt && aAt !== bAt) return aAt > bAt ? -1 : 1
+  return (b.sort_order || 0) - (a.sort_order || 0)
+}
+
+function statusHeadline(status) {
+  if (status === 'paused') return 'Paused'
+  if (status === 'publishing') return 'Publishing'
+  if (status === 'failed') return 'Failed'
+  if (status === 'cancelled') return 'Cancelled'
+  if (status === 'posted') return 'Posted'
+  return status
 }
 
 function PostCard({ post, onSaved, defaultCollapsed = false }) {
@@ -143,6 +167,40 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
   )
 }
 
+function StatusArchiveSection({ status, posts, onSaved }) {
+  const [open, setOpen] = useState(false)
+  const sectionId = `social-status-${status}`
+  if (!posts.length) return null
+  return (
+    <section className="flex flex-col gap-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={sectionId}
+        onClick={() => setOpen((v) => !v)}
+        className="w-full min-h-[44px] text-left flex items-center justify-between gap-2 rounded-lg border border-border bg-elevated px-3 py-2"
+      >
+        <span className="text-sm font-semibold">
+          {statusHeadline(status)}
+          <span className="text-muted font-normal"> · {posts.length}</span>
+        </span>
+        <span aria-hidden="true" className="text-muted text-xs">
+          {open ? '▴' : '▾'}
+        </span>
+      </button>
+      {open ? (
+        <div id={sectionId} className="grid gap-3">
+          {posts.map((post) => (
+            <PostCard key={post.post_id} post={post} onSaved={onSaved} defaultCollapsed />
+          ))}
+        </div>
+      ) : (
+        <div id={sectionId} hidden />
+      )}
+    </section>
+  )
+}
+
 export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettings }) {
   const [posts, setPosts] = useState([])
   const [projectSummaries, setProjectSummaries] = useState([])
@@ -189,14 +247,19 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
     return Array.from(keys).sort()
   }, [projectSummaries, posts, projectKey])
 
-  const sortedPosts = useMemo(() => {
-    const active = []
-    const posted = []
+  const { scheduledPosts, archiveByStatus } = useMemo(() => {
+    const scheduled = []
+    const archive = Object.fromEntries(ARCHIVE_STATUS_ORDER.map((s) => [s, []]))
     for (const post of posts) {
-      if (isPostedStatus(post.status)) posted.push(post)
-      else active.push(post)
+      const status = post.status || 'scheduled'
+      if (status === 'scheduled') scheduled.push(post)
+      else if (archive[status]) archive[status].push(post)
     }
-    return [...active, ...posted]
+    scheduled.sort(compareScheduledAsc)
+    for (const status of ARCHIVE_STATUS_ORDER) {
+      archive[status].sort(compareArchiveDesc)
+    }
+    return { scheduledPosts: scheduled, archiveByStatus: archive }
   }, [posts])
 
   const runSeed = async (series) => {
@@ -274,7 +337,7 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
         <div className="min-h-0 flex flex-col gap-4 p-4 pb-24 lg:pb-6 max-w-3xl mx-auto w-full">
           <p className="text-sm text-muted max-w-prose">
             Queued tips and announcements per project and X account. Edit copy, pause a slot, or adjust cadence before the
-            cron posts.
+            cron posts. Posted, failed, and cancelled rows drop off after 7 days; scheduled and paused stay.
           </p>
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
             <label className="flex flex-col gap-1 text-sm flex-1 min-w-[8rem]">
@@ -346,16 +409,28 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
           {!loading && !error && posts.length === 0 && (
             <p className="text-sm text-muted">No posts yet. Load the AI team tips catalog to fill the queue.</p>
           )}
-          <div className="grid gap-3">
-            {sortedPosts.map((post) => (
-              <PostCard
-                key={post.post_id}
-                post={post}
+          {!loading && scheduledPosts.length > 0 && (
+            <section className="flex flex-col gap-3">
+              <h2 className="text-sm font-semibold">
+                Scheduled
+                <span className="text-muted font-normal"> · {scheduledPosts.length}</span>
+              </h2>
+              <div className="grid gap-3">
+                {scheduledPosts.map((post) => (
+                  <PostCard key={post.post_id} post={post} onSaved={onSaved} />
+                ))}
+              </div>
+            </section>
+          )}
+          {!loading &&
+            ARCHIVE_STATUS_ORDER.map((status) => (
+              <StatusArchiveSection
+                key={status}
+                status={status}
+                posts={archiveByStatus[status] || []}
                 onSaved={onSaved}
-                defaultCollapsed={isPostedStatus(post.status)}
               />
             ))}
-          </div>
         </div>
       </main>
     </div>

@@ -4,9 +4,27 @@ from __future__ import annotations
 import os
 import threading
 import uuid
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from bigas.social_posts.models import normalize_post, normalize_schedule, schedule_doc_id
+
+
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _with_status_change(current: Dict[str, Any], fields: Dict[str, Any]) -> Dict[str, Any]:
+    """Stamp ``status_changed_at`` when ``status`` actually changes."""
+    merged = {**fields}
+    next_status = merged.get("status")
+    if next_status is None:
+        return merged
+    prev = str(current.get("status") or "").strip().lower()
+    nxt = str(next_status or "").strip().lower()
+    if nxt and nxt != prev and "status_changed_at" not in merged:
+        merged["status_changed_at"] = _utcnow()
+    return merged
 
 
 class MemorySocialPostStore:
@@ -60,12 +78,20 @@ class MemorySocialPostStore:
             current = self._posts.get((post_id or "").strip())
             if not current:
                 return None
-            merged = {**current, **fields}
+            merged = {**current, **_with_status_change(current, fields)}
             norm = normalize_post(merged, default_project=current.get("project_key") or "")
             if not norm:
                 return None
             self._posts[post_id] = norm
             return dict(norm)
+
+    def delete_post(self, post_id: str) -> bool:
+        key = (post_id or "").strip()
+        with self._lock:
+            if key not in self._posts:
+                return False
+            del self._posts[key]
+            return True
 
     def claim_post(
         self,
@@ -81,7 +107,7 @@ class MemorySocialPostStore:
             current = self._posts.get(key)
             if not current or str(current.get("status") or "") != expected:
                 return None
-            merged = {**current, **fields}
+            merged = {**current, **_with_status_change(current, fields)}
             norm = normalize_post(merged, default_project=current.get("project_key") or "")
             if not norm or str(norm.get("status") or "") == str(current.get("status") or ""):
                 return None
@@ -183,8 +209,18 @@ class FirestoreSocialPostStore:
         current = self.get_post(post_id)
         if not current:
             return None
-        merged = {**current, **fields}
+        merged = {**current, **_with_status_change(current, fields)}
         return self.put_post(merged)
+
+    def delete_post(self, post_id: str) -> bool:
+        key = (post_id or "").strip()
+        if not key:
+            return False
+        snap = self._posts.document(key).get()
+        if not snap.exists:
+            return False
+        self._posts.document(key).delete()
+        return True
 
     def claim_post(
         self,
@@ -210,7 +246,7 @@ class FirestoreSocialPostStore:
             current = snap.to_dict() or {}
             if str(current.get("status") or "") != expected:
                 return None
-            merged = {**current, **fields}
+            merged = {**current, **_with_status_change(current, fields)}
             norm = normalize_post(merged, default_project=current.get("project_key") or "")
             if not norm or str(norm.get("status") or "") == str(current.get("status") or ""):
                 return None
