@@ -11,7 +11,7 @@ import pytest
 
 from bigas.providers.notifications.x import TWEET_MAX_CHARS
 from bigas.social_posts.catalog import load_catalog
-from bigas.social_posts.models import SOCIAL_POST_TERMINAL_TTL_DAYS
+from bigas.social_posts.models import SOCIAL_POST_TERMINAL_TTL_DAYS, normalize_post
 from bigas.social_posts.schedule import due_posts
 from bigas.social_posts.service import SocialPostsService
 from bigas.social_posts.store import MemorySocialPostStore
@@ -393,6 +393,69 @@ def test_purge_stale_terminal_posts_keeps_scheduled_and_paused(service, store):
     assert set(purged["deleted"]) == {"drop-posted", "drop-cancelled"}
     ids = {row["post_id"] for row in store.list_posts(project_key="BIG")}
     assert ids == {"keep-scheduled", "keep-paused", "keep-recent-failed"}
+
+
+def test_publish_due_dry_run_does_not_delete_stale_posts(service, store):
+    now = datetime.now(timezone.utc)
+    old = (now - timedelta(days=SOCIAL_POST_TERMINAL_TTL_DAYS + 2)).isoformat()
+    store.put_post(
+        {
+            "post_id": "stale-posted",
+            "project_key": "BIG",
+            "text": "Already live and old",
+            "status": "posted",
+            "account": "bigasmyaiteam",
+            "status_changed_at": old,
+            "created_at": old,
+            "updated_at": old,
+        }
+    )
+    out = service.publish_due(dry_run=True, limit=1)
+    assert out["dry_run"] is True
+    assert out["purged"] == 0
+    assert store.get_post("stale-posted") is not None
+
+
+def test_list_and_summary_do_not_delete_stale_posts(service, store):
+    now = datetime.now(timezone.utc)
+    old = (now - timedelta(days=SOCIAL_POST_TERMINAL_TTL_DAYS + 2)).isoformat()
+    store.put_post(
+        {
+            "post_id": "stale-failed",
+            "project_key": "BIG",
+            "text": "Failed long ago",
+            "status": "failed",
+            "account": "bigasmyaiteam",
+            "status_changed_at": old,
+            "error": "boom",
+        }
+    )
+    listed = service.list_posts(project_key="BIG")
+    assert any(row["post_id"] == "stale-failed" for row in listed)
+    service.summary()
+    assert store.get_post("stale-failed") is not None
+    purged = service.purge_stale_posts(now=now)
+    assert purged["deleted"] == ["stale-failed"]
+    assert store.get_post("stale-failed") is None
+
+
+def test_missing_updated_at_keeps_created_at_as_status_anchor(service, store):
+    now = datetime.now(timezone.utc)
+    old = (now - timedelta(days=SOCIAL_POST_TERMINAL_TTL_DAYS + 3)).isoformat()
+    raw = {
+        "post_id": "legacy-posted",
+        "project_key": "BIG",
+        "text": "No updated_at on the raw row",
+        "status": "posted",
+        "account": "bigasmyaiteam",
+        "created_at": old,
+    }
+    normalized = normalize_post(raw)
+    assert normalized["updated_at"] == old
+    assert normalized["status_changed_at"] == old
+    store.put_post(raw)
+    purged = service.purge_stale_posts(now=now)
+    assert purged["deleted"] == ["legacy-posted"]
 
 
 def test_status_change_stamps_status_changed_at(service, store):

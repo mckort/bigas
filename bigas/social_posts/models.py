@@ -76,12 +76,15 @@ def normalize_post(raw: Any, *, default_project: str = "") -> Optional[Dict[str,
     except (TypeError, ValueError):
         sort_order = 0
     created_at = str(raw.get("created_at") or "").strip() or _utcnow()
-    updated_at = str(raw.get("updated_at") or "").strip() or _utcnow()
+    raw_updated = str(raw.get("updated_at") or "").strip()
+    # Keep a missing updated_at equal to created_at. Filling it with "now" made
+    # status_changed_at look fresh and hid terminal posts from the retention purge.
+    updated_at = raw_updated or created_at
     posted_at = str(raw.get("posted_at") or "").strip() or None
     status_changed_at = (
         str(raw.get("status_changed_at") or "").strip()
         or posted_at
-        or updated_at
+        or raw_updated
         or created_at
     )
     return {

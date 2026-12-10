@@ -57,8 +57,11 @@ class SocialPostsService:
         """Delete terminal-status posts older than the retention window.
 
         Keeps ``scheduled`` and ``paused`` forever. Removes ``posted``, ``failed``,
-        ``cancelled``, and ``publishing`` once ``status_changed_at`` (or fallbacks)
-        is older than ``SOCIAL_POST_TERMINAL_TTL_DAYS``.
+        ``cancelled``, and ``publishing`` once ``status_changed_at`` is older than
+        ``SOCIAL_POST_TERMINAL_TTL_DAYS``. ``normalize_post`` always fills that
+        field (from ``posted_at``, a stored ``updated_at``, or ``created_at``).
+
+        Call this from a worker (non-dry-run ``publish_due``), not from reads.
         """
         cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=SOCIAL_POST_TERMINAL_TTL_DAYS)
         deleted: List[str] = []
@@ -66,15 +69,7 @@ class SocialPostsService:
             status = str(row.get("status") or "").strip().lower()
             if status not in TERMINAL_SOCIAL_POST_STATUSES:
                 continue
-            anchor = _parse_iso(
-                str(
-                    row.get("status_changed_at")
-                    or row.get("posted_at")
-                    or row.get("updated_at")
-                    or row.get("created_at")
-                    or ""
-                )
-            )
+            anchor = _parse_iso(str(row.get("status_changed_at") or ""))
             if anchor is None:
                 continue
             if anchor.tzinfo is None:
@@ -98,7 +93,6 @@ class SocialPostsService:
         status: Optional[str] = None,
         ensure_catalog: bool = False,
     ) -> List[Dict[str, Any]]:
-        self.purge_stale_posts()
         rows = self._store.list_posts(project_key=project_key, channel=channel, status=status)
         if ensure_catalog and not rows:
             catalog = load_catalog("ai-team-tips")
@@ -223,7 +217,6 @@ class SocialPostsService:
         }
 
     def summary(self) -> Dict[str, Any]:
-        self.purge_stale_posts()
         rows = self._store.list_posts()
         by_project: Dict[str, Dict[str, Any]] = {}
         for row in rows:
@@ -272,7 +265,7 @@ class SocialPostsService:
         limit: int = 5,
         dry_run: bool = False,
     ) -> Dict[str, Any]:
-        purged = self.purge_stale_posts()
+        purged = self.purge_stale_posts() if not dry_run else {"deleted": [], "count": 0}
         rows = self._store.list_posts(project_key=project_key, status="scheduled")
         candidates = due_posts(rows)[: max(1, min(limit, 20))]
         if dry_run:

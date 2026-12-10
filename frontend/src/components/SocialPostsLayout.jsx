@@ -44,6 +44,8 @@ function compareArchiveDesc(a, b) {
   const aAt = a.status_changed_at || a.posted_at || a.updated_at || a.scheduled_at || ''
   const bAt = b.status_changed_at || b.posted_at || b.updated_at || b.scheduled_at || ''
   if (aAt && bAt && aAt !== bAt) return aAt > bAt ? -1 : 1
+  if (aAt && !bAt) return -1
+  if (!aAt && bAt) return 1
   return (b.sort_order || 0) - (a.sort_order || 0)
 }
 
@@ -408,6 +410,15 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
           {error && <p className="text-sm text-red-600">{error}</p>}
           {!loading && !error && posts.length === 0 && (
             <p className="text-sm text-muted">No posts yet. Load the AI team tips catalog to fill the queue.</p>
+          )}
+          {!loading && !error && posts.length > 0 && scheduledPosts.length === 0 && (
+            <section className="flex flex-col gap-2">
+              <h2 className="text-sm font-semibold">
+                Scheduled
+                <span className="text-muted font-normal"> · 0</span>
+              </h2>
+              <p className="text-sm text-muted">Nothing scheduled right now.</p>
+            </section>
           )}
           {!loading && scheduledPosts.length > 0 && (
             <section className="flex flex-col gap-3">
