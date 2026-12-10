@@ -24,7 +24,7 @@ export function mergeShipPending(prevShip, nextShip) {
       pending: prevPending,
       pending_count: prev.pending_count ?? prevPending.length,
       deploy_ready: Boolean(prev.deploy_ready || row.deploy_ready),
-      ahead: prev.ahead ?? null,
+      ahead: row.ahead ?? null,
     }
   })
 }

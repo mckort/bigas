@@ -17,6 +17,7 @@ test('mergeShipPending keeps prior Next deploy while ahead is unknown', () => {
   assert.equal(merged[0].pending[0].key, 'BIG-1')
   assert.equal(merged[0].pending_count, 1)
   assert.equal(merged[0].deploy_ready, true)
+  assert.equal(merged[0].ahead, null)
 })
 
 test('mergeShipPending clears Next deploy when ahead is false', () => {
