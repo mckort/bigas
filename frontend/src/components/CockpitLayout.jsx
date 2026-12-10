@@ -27,6 +27,7 @@ import {
   shipConfirmPrompt,
 } from '../lib/deployProgress'
 import { WEEKLY_ACTIONS, cursorPrompt, openAgentThread, sendToAgent, timeAgo } from '../lib/cockpit'
+import { mergeCockpitShipData } from '../lib/shipPending'
 import { currentAuthIdentity, isDevMode } from '../lib/auth'
 import { clearOtherCockpitCaches, cockpitCacheUserId, readCockpitCache, writeCockpitCache } from '../lib/cockpitCache'
 import { agentTileSummary, agentTimeLabel, mergeAgentStatus } from '../lib/agentStatus'
@@ -593,20 +594,37 @@ function pendingHref(url) {
   return ''
 }
 
-function PendingChanges({ items, count }) {
+function PendingChanges({ items, count, ahead, checking = false }) {
   const [expanded, setExpanded] = useState(false)
   const list = (Array.isArray(items) ? items : []).filter((item) => {
     const parts = pendingParts(item)
     return parts.key || parts.title
   })
-  if (!list.length) return null
+  if (!list.length) {
+    // ahead=null means the git compare is not in this payload yet (shell / timeout).
+    // Only show the placeholder while a refresh is in flight — not forever.
+    if (!checking) return null
+    return (
+      <div className="mt-2.5 min-w-0">
+        <p className="text-[10px] uppercase tracking-wider text-muted font-semibold">Next deploy</p>
+        <p className="text-[11px] text-muted mt-1 flex items-center gap-1.5">
+          <RefreshSpinner label="Checking undeployed changes" />
+          Checking for undeployed changes…
+        </p>
+      </div>
+    )
+  }
   const shown = expanded ? list : list.slice(0, PENDING_SHOWN)
   const hidden = list.length - shown.length
   const commitTotal = Math.max(Number(count) || 0, list.length)
   const extraCommits = commitTotal > list.length ? commitTotal - list.length : 0
+  const staleWhileUnknown = checking || (ahead !== true && ahead !== false)
   return (
     <div className="mt-2.5 min-w-0">
-      <p className="text-[10px] uppercase tracking-wider text-muted font-semibold">Next deploy</p>
+      <p className="text-[10px] uppercase tracking-wider text-muted font-semibold flex items-center gap-1.5">
+        Next deploy
+        {staleWhileUnknown && <RefreshSpinner label="Updating next deploy" />}
+      </p>
       <ul className="mt-1 space-y-0.5" aria-label="Changes in the next deploy">
         {shown.map((item, i) => {
           const { key, title } = pendingParts(item)
@@ -699,7 +717,17 @@ function shipExternalLinks(row, { running } = {}) {
   return links
 }
 
-function ShipCard({ row, steps = [], busy, localTracking, onCommand, onOpenProgress, onReview, onReleaseMode }) {
+function ShipCard({
+  row,
+  steps = [],
+  busy,
+  localTracking,
+  checkingPending = false,
+  onCommand,
+  onOpenProgress,
+  onReview,
+  onReleaseMode,
+}) {
   const isDev = row.release_mode === 'development'
   const primary = row.mode === 'versioned' ? row.commands[0] : stagingPrimaryCommand(row)
   const others = row.commands.filter((c) => c !== primary)
@@ -835,7 +863,12 @@ function ShipCard({ row, steps = [], busy, localTracking, onCommand, onOpenProgr
           </button>
         )}
       </div>
-      <PendingChanges items={row.pending} count={row.pending_count} />
+      <PendingChanges
+        items={row.pending}
+        count={row.pending_count}
+        ahead={row.ahead}
+        checking={checkingPending}
+      />
       <p className="text-[11px] text-muted mt-auto pt-3">{latestDeployLine(row.latest_deploy)}</p>
     </div>
   )
@@ -1953,12 +1986,14 @@ export default function CockpitLayout({
   const commandRun = useRef(null)
   const commandPollErrors = useRef(0)
   const didRehydrate = useRef(false)
+  const dataRef = useRef(boot?.data ?? null)
   const moneyRef = useRef(money)
   const marketingRef = useRef(marketing)
   const [pollTrack, setPollTrack] = useState({ threadId: '', phase: '', since: '', token: 0 })
   // Ship key with an in-memory progress tracker (survives closing the drawer).
   const [trackedShipKey, setTrackedShipKey] = useState('')
   useEffect(() => () => clearTimeout(toastTimer.current), [])
+  dataRef.current = data
   moneyRef.current = money
   marketingRef.current = marketing
   if (cacheUserId !== sessionUserId) {
@@ -1967,6 +2002,7 @@ export default function CockpitLayout({
     const ok = cached && cached.userId === cacheUserId ? cached : null
     moneyRef.current = ok?.money ?? null
     marketingRef.current = ok?.marketing ?? null
+    dataRef.current = ok?.data ?? null
     fullReady.current = Boolean(ok?.data) && !ok?.data?.partial
     setData(ok?.data ?? null)
     setMoney(ok?.money ?? null)
@@ -1991,10 +2027,11 @@ export default function CockpitLayout({
   const loadShell = useCallback(async () => {
     try {
       const res = await fetchCockpit('shell')
-      setData((prev) => {
-        if (prev && !prev.partial) return prev
-        return res
-      })
+      const prev = dataRef.current
+      if (prev && !prev.partial) return
+      const merged = mergeCockpitShipData(prev, res)
+      dataRef.current = merged
+      setData(merged)
     } catch (err) {
       if (!fullReady.current) setError(err.message || 'Could not load the cockpit')
     }
@@ -2005,10 +2042,12 @@ export default function CockpitLayout({
     try {
       const res = await fetchCockpit('needs', { refreshGoals })
       const next = { ...res, partial: false }
+      const merged = mergeCockpitShipData(dataRef.current, next)
       fullReady.current = true
-      setData(next)
+      dataRef.current = merged
+      setData(merged)
       setError('')
-      persistSnapshot({ data: next })
+      persistSnapshot({ data: merged })
     } catch (err) {
       // Quiet polls keep the last good view. Initial load and explicit refresh
       // must show the failure even when a cached snapshot is on screen.
@@ -2108,12 +2147,14 @@ export default function CockpitLayout({
       if (!prev) return prev
       const nextNeeds = prev.needs.filter((n) => n.id !== id)
       const nextSignoff = (prev.signoff || []).filter((n) => n.id !== id)
-      return {
+      const next = {
         ...prev,
         needs: nextNeeds,
         signoff: nextSignoff,
         counts: { ...prev.counts, needs: nextNeeds.length, signoff: nextSignoff.length },
       }
+      dataRef.current = next
+      return next
     })
 
 
@@ -2148,11 +2189,13 @@ export default function CockpitLayout({
             const ticket = item.ticket || {}
             return !closedIds.has(ticket.key) && !closedIds.has(ticket.ticket_id)
           })
-          return {
+          const next = {
             ...prev,
             signoff: nextSignoff,
             counts: { ...prev.counts, signoff: nextSignoff.length },
           }
+          dataRef.current = next
+          return next
         })
         closeDrawer()
         showToast(
@@ -3153,6 +3196,7 @@ export default function CockpitLayout({
                   key={row.key}
                   row={row}
                   steps={data?.ship_steps || []}
+                  checkingPending={Boolean(data?.partial) || cockpitRefreshing}
                   onReleaseMode={(r) => setDrawer({ type: 'go-live', row: r })}
                   busy={busyIds.has(`ship:${row.key}`)}
                   localTracking={isTrackedShipRun(commandRun.current, row.key) || Boolean(trackedShipKey && trackedShipKey === String(row.key || '').toUpperCase())}
