@@ -663,13 +663,17 @@ def _ship_rows(
         board_latest = None if release_error else latest_released_deploy(releases or [])
         github_latest = fresh.get("latest") if isinstance(fresh.get("latest"), dict) else None
         ahead = fresh.get("ahead") if key in freshness else None
+        ahead_flag = ahead if isinstance(ahead, bool) else None
         row["latest_deploy"] = board_latest or github_latest or None
+        # null = git compare not in this payload (shell, or freshness timed out).
+        # The client keeps the last Next deploy list until ahead is known.
+        row["ahead"] = ahead_flag
         row["deploy_ready"] = ship_deploy_ready(
             state=row["state"],
             mode=row["mode"],
             release_mode=row["release_mode"],
             cut_count=cut_count,
-            ahead=ahead if isinstance(ahead, bool) else None,
+            ahead=ahead_flag,
             version=str(row.get("version") or ""),
         )
         items, count = _pending_merged_not_deployed(

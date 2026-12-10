@@ -304,6 +304,8 @@ def test_load_cockpit_shell_does_not_probe_staging(monkeypatch):
     assert calls == []
     assert row["staging_live"] is False
     assert row["primary_prompt"] == "prepare staging GPW-PROD"
+    assert row["ahead"] is None
+    assert row["pending"] == []
 
 
 def test_lookup_staging_live_does_not_wait_out_a_hung_probe(monkeypatch):
@@ -453,10 +455,14 @@ def test_ship_card_lists_merged_tickets_from_undeployed_commits():
         },
     ]
     assert ship["BIG"]["pending_count"] == 1
+    assert ship["BIG"]["ahead"] is True
     assert ship["AURA"]["cut_count"] == 0
     assert ship["AURA"]["pending"][0]["title"] == "Fix the lesson player"
+    assert ship["AURA"]["ahead"] is True
     assert ship["GPW-PROD"]["pending"][0]["title"] == "Update the storefront"
     assert ship["GPW-PROD"]["pending_count"] == 3
+    assert ship["GPW-PROD"]["ahead"] is True
+    assert ship["VFA"]["ahead"] is True
 
 
 def test_pending_keeps_unticketed_commits_and_the_upstream_count():
