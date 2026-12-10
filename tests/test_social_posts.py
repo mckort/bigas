@@ -158,6 +158,54 @@ def test_seed_vfa_product_updates(service):
     assert all(p["status"] == "scheduled" for p in posts)
 
 
+def test_myl_product_updates_catalog():
+    catalog = load_catalog("myl-product-updates")
+    assert catalog is not None
+    assert catalog["project_key"] == "MYL"
+    assert catalog["account"] == "mylifesdeed"
+    posts = catalog.get("posts") or []
+    assert len(posts) == 3
+    assert [p.get("id") for p in posts] == ["life-01", "pdf-01", "kind-01"]
+    for item in posts:
+        text = str(item.get("text") or "")
+        assert text
+        assert len(text) <= TWEET_MAX_CHARS, item.get("id")
+
+
+def test_seed_myl_product_updates(service):
+    result = service.seed_series("myl-product-updates")
+    assert result["ok"] is True
+    assert result["seeded"] == 3
+    posts = service.list_posts(project_key="MYL")
+    assert len(posts) == 3
+    assert all(p["account"] == "mylifesdeed" for p in posts)
+    assert all(p["status"] == "scheduled" for p in posts)
+
+
+def test_pof_product_updates_catalog():
+    catalog = load_catalog("pof-product-updates")
+    assert catalog is not None
+    assert catalog["project_key"] == "POF"
+    assert catalog["account"] == "passorfund"
+    posts = catalog.get("posts") or []
+    assert len(posts) == 3
+    assert [p.get("id") for p in posts] == ["case-01", "guest-01", "vfa-01"]
+    for item in posts:
+        text = str(item.get("text") or "")
+        assert text
+        assert len(text) <= TWEET_MAX_CHARS, item.get("id")
+
+
+def test_seed_pof_product_updates(service):
+    result = service.seed_series("pof-product-updates")
+    assert result["ok"] is True
+    assert result["seeded"] == 3
+    posts = service.list_posts(project_key="POF")
+    assert len(posts) == 3
+    assert all(p["account"] == "passorfund" for p in posts)
+    assert all(p["status"] == "scheduled" for p in posts)
+
+
 def test_due_posts_skips_missing_or_invalid_schedule():
     now = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
     rows = [
