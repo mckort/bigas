@@ -138,6 +138,7 @@ Runtime queue rows add `scheduled_at`, `status`, and X post ids after publish.
 
 ## Ops
 
-- **Seed:** `POST /api/social-posts/seed` with body `{ "series": "ai-team-tips" }` (idempotent).
-- **Refresh copy after catalog edits:** seed with `force: true`, or edit each row in `/social-posts` (catalog seed skips an already-loaded series).
+- **Seed:** `POST /api/social-posts/seed` with body `{ "series": "ai-team-tips" }` (idempotent), or MCP `seed_social_posts`.
+- **Refresh copy after catalog edits:** seed with `force: true`, or edit each row in `/social-posts` / MCP `update_social_post` (catalog seed skips an already-loaded series).
+- **List / pause / cancel:** MCP `list_social_posts` and `update_social_post` (`status=paused` or `cancelled`). No hard delete.
 - **Publish due:** Cloud Scheduler calls `POST /mcp/tools/post_scheduled_social` (same access key as other cron jobs). Only rows with a valid `scheduled_at` at or before now are sent. Each row is marked `publishing` before the X call so a retry does not post it twice.

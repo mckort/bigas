@@ -12,7 +12,7 @@ import pytest
 from bigas.providers.notifications.x import TWEET_MAX_CHARS
 from bigas.social_posts.catalog import load_catalog
 from bigas.social_posts.schedule import due_posts
-from bigas.social_posts.service import SocialPostsService
+from bigas.social_posts.service import SocialPostsError, SocialPostsService
 from bigas.social_posts.store import MemorySocialPostStore
 
 
@@ -294,6 +294,110 @@ def test_seed_api_uses_chat_auth_and_rejects_unsafe_series(monkeypatch):
         assert seeded.status_code == 200
         assert seeded.get_json()["seeded"] == 10
         assert seeded.get_json()["project_key"] == "BIG"
+    finally:
+        store_mod._store = previous
+
+
+def test_list_and_update_social_posts_mcp(monkeypatch):
+    client, store_mod, previous = _social_client(monkeypatch, mode="open")
+    headers = {"X-Bigas-Access-Key": "owner-key"}
+    try:
+        denied = client.post("/mcp/tools/list_social_posts", json={"project_key": "VFA"})
+        assert denied.status_code == 401
+
+        seed = client.post(
+            "/mcp/tools/seed_social_posts",
+            json={"series": "vfa-product-updates"},
+            headers=headers,
+        )
+        assert seed.status_code == 200
+
+        bad_status = client.post(
+            "/mcp/tools/list_social_posts",
+            json={"project_key": "VFA", "status": "nope"},
+            headers=headers,
+        )
+        assert bad_status.status_code == 400
+
+        listed = client.post(
+            "/mcp/tools/list_social_posts",
+            json={"project_key": "VFA", "status": "scheduled"},
+            headers=headers,
+        )
+        assert listed.status_code == 200
+        body = listed.get_json()
+        assert body["ok"] is True
+        assert body["count"] == 3
+        post_id = body["posts"][0]["post_id"]
+
+        missing_fields = client.post(
+            "/mcp/tools/update_social_post",
+            json={"post_id": post_id},
+            headers=headers,
+        )
+        assert missing_fields.status_code == 400
+
+        cancelled = client.post(
+            "/mcp/tools/update_social_post",
+            json={"post_id": post_id, "status": "cancelled"},
+            headers=headers,
+        )
+        assert cancelled.status_code == 200
+        assert cancelled.get_json()["post"]["status"] == "cancelled"
+
+        remaining = client.post(
+            "/mcp/tools/list_social_posts",
+            json={"project_key": "VFA", "status": "scheduled"},
+            headers=headers,
+        )
+        assert remaining.get_json()["count"] == 2
+
+        edited = client.post(
+            "/mcp/tools/update_social_post",
+            json={
+                "post_id": remaining.get_json()["posts"][0]["post_id"],
+                "text": "Edited VFA social post for MCP test.",
+            },
+            headers=headers,
+        )
+        assert edited.status_code == 200
+        assert edited.get_json()["post"]["text"].startswith("Edited VFA")
+
+        missing = client.post(
+            "/mcp/tools/update_social_post",
+            json={"post_id": "does-not-exist", "text": "Hello"},
+            headers=headers,
+        )
+        assert missing.status_code == 404
+        assert "not found" in missing.get_json()["error"].lower()
+
+        def _reject_update(self, post_id, fields):
+            raise SocialPostsError("text is too long")
+
+        monkeypatch.setattr(SocialPostsService, "update_post", _reject_update)
+        invalid = client.post(
+            "/mcp/tools/update_social_post",
+            json={"post_id": post_id, "text": "Hello"},
+            headers=headers,
+        )
+        assert invalid.status_code == 400
+        assert invalid.get_json()["error"] == "text is too long"
+
+        listed_array = client.post(
+            "/mcp/tools/list_social_posts",
+            json=[],
+            headers=headers,
+        )
+        assert listed_array.status_code == 200
+        assert listed_array.get_json()["ok"] is True
+
+        updated_array = client.post(
+            "/mcp/tools/update_social_post",
+            json=[],
+            headers=headers,
+        )
+        assert updated_array.status_code == 400
+        assert updated_array.get_json()["error"] == "post_id is required"
     finally:
         store_mod._store = previous
 
