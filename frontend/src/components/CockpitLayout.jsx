@@ -20,10 +20,13 @@ import {
   applyDeployUpdate,
   canReuseShipProgressRun,
   commandForShipRow,
+  deployConfirmForFinishedPrepare,
   deployProgressLines,
   emptyDeployRun,
+  isPrepareDeployCommand,
   isTrackedShipRun,
   pipelineForProject,
+  shipCommandText,
   shipConfirmPrompt,
 } from '../lib/deployProgress'
 import { WEEKLY_ACTIONS, cursorPrompt, openAgentThread, sendToAgent, timeAgo } from '../lib/cockpit'
@@ -1985,6 +1988,9 @@ export default function CockpitLayout({
   const commandRunToken = useRef(0)
   const commandRun = useRef(null)
   const commandPollErrors = useRef(0)
+  // True only after a prepare command this drawer started flips to done.
+  // Opening an already-finished command must not replace the log with Deploy.
+  const promotePrepareOnFinish = useRef(false)
   const didRehydrate = useRef(false)
   const dataRef = useRef(boot?.data ?? null)
   const moneyRef = useRef(money)
@@ -2319,6 +2325,7 @@ export default function CockpitLayout({
           label: row.detail || 'Deploy',
           prompt: (sameShip ? current?.prompt : '') || '',
         })
+      if (!sameShip) promotePrepareOnFinish.current = false
       if (sameShip) {
         if (open) setDrawer({ type: 'command', row, cmd, run: current })
         return
@@ -2334,6 +2341,7 @@ export default function CockpitLayout({
         threadId,
         since,
         prompt: cmd.prompt || '',
+        command: cmd.prompt || '',
         projectKey,
         token,
         deployPoll: true,
@@ -2352,7 +2360,12 @@ export default function CockpitLayout({
           { pendingSend: false, deployPoll },
         )
         commandPollErrors.current = 0
-        publishCommandRun(next)
+        // A finished first snapshot is a log. A still-running one can promote
+        // when it later reaches done. The synthetic working phase before this
+        // fetch must not count as that finish.
+        const live = next.phase === 'working' || next.phase === 'confirm'
+        if (!live) promotePrepareOnFinish.current = false
+        publishCommandRun({ ...next, trackFinish: live })
         if (next.phase === 'done' || next.phase === 'confirm') setTimeout(load, 500)
       } catch (err) {
         if (commandRunToken.current !== token) return
@@ -2404,6 +2417,7 @@ export default function CockpitLayout({
     async (row, cmd, text) => {
       const prompt = (text || cmd?.prompt || '').trim()
       if (!prompt) return
+      promotePrepareOnFinish.current = false
       const projectKey = String(row?.key || '').trim().toUpperCase()
       const token = commandRunToken.current + 1
       commandRunToken.current = token
@@ -2431,6 +2445,8 @@ export default function CockpitLayout({
         ).trim(),
         since,
         prompt: (sameShip && previous.prompt) || prompt,
+        command: prompt,
+        trackFinish: true,
         projectKey,
         messages: sameShip ? previous.messages || [] : [],
         error: '',
@@ -2450,13 +2466,15 @@ export default function CockpitLayout({
         if (commandRunToken.current !== token) return
         const incoming = Array.isArray(res.messages) ? res.messages : res.message ? [res.message] : []
         const deployPoll = Boolean(res.deploy_poll_active) || res.status === 'in_progress'
-        publishCommandRun(
-          applyDeployUpdate(
-            { ...commandRun.current, threadId, projectKey },
-            incoming,
-            { pendingSend: false, deployPoll },
-          ),
+        const updated = applyDeployUpdate(
+          { ...commandRun.current, threadId, projectKey },
+          incoming,
+          { pendingSend: false, deployPoll },
         )
+        if (updated.phase === 'done' && isPrepareDeployCommand(updated.command || prompt)) {
+          promotePrepareOnFinish.current = true
+        }
+        publishCommandRun(updated)
         setTimeout(load, 500)
       } catch (err) {
         if (commandRunToken.current !== token) return
@@ -2533,6 +2551,14 @@ export default function CockpitLayout({
             )
           })
         if (unchanged) return
+        if (
+          wasWorking &&
+          next.phase === 'done' &&
+          next.trackFinish &&
+          isPrepareDeployCommand(next.command || next.prompt)
+        ) {
+          promotePrepareOnFinish.current = true
+        }
         publishCommandRun(next)
         if (wasWorking && (next.phase === 'done' || next.phase === 'confirm')) setTimeout(load, 500)
       } catch (err) {
@@ -2550,26 +2576,32 @@ export default function CockpitLayout({
     }
   }, [pollTrack.threadId, pollTrack.phase, pollTrack.since, pollTrack.token, load, publishCommandRun, reportCommandPollError])
 
-  // If prepare flipped to Finished before the yes-prompt landed, promote the
-  // open drawer to the deploy confirm once Needs you has the pending.
+  // If a prepare this drawer started flipped to Finished before the yes-prompt
+  // landed, promote that drawer to the deploy confirm once Needs you has it.
+  // A status command, or opening an already-finished log, stays put.
   useEffect(() => {
-    if (drawer?.type !== 'command' || drawer?.run?.phase !== 'done') return
-    const key = String(drawer?.row?.key || '').trim().toUpperCase()
-    if (!key) return
-    const pending = (data?.needs || []).find(
-      (item) =>
-        item?.type === 'deploy_confirm' &&
-        String(item.project_key || '')
-          .trim()
-          .toUpperCase() === key,
-    )
-    if (!pending) return
+    const pending = deployConfirmForFinishedPrepare({
+      armed: promotePrepareOnFinish.current,
+      drawer,
+      needs: data?.needs,
+    })
+    if (!pending) {
+      if (
+        drawer?.type === 'command' &&
+        drawer?.run?.phase === 'done' &&
+        !isPrepareDeployCommand(shipCommandText(drawer))
+      ) {
+        promotePrepareOnFinish.current = false
+      }
+      return
+    }
+    promotePrepareOnFinish.current = false
     commandRunToken.current += 1
     commandRun.current = null
     setTrackedShipKey('')
     setPollTrack({ threadId: '', phase: '', since: '', token: 0 })
     setDrawer({ type: 'deploy', item: pending })
-  }, [data?.needs, drawer?.type, drawer?.run?.phase, drawer?.row?.key])
+  }, [data?.needs, drawer])
 
   const openNeed = (item) => {
     if (item.type === 'heartbeat') {
@@ -3227,6 +3259,7 @@ export default function CockpitLayout({
                       openCommandProgress(r, { open: true })
                       return
                     }
+                    promotePrepareOnFinish.current = false
                     commandRunToken.current += 1
                     commandRun.current = null
                     setTrackedShipKey('')
