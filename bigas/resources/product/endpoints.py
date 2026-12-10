@@ -1645,6 +1645,87 @@ def get_manifest():
                 },
             },
             {
+                "name": "list_social_posts",
+                "description": (
+                    "List queued social posts from /social-posts (project, channel, status filters). "
+                    "Does not publish. Use update_social_post to edit text/schedule or set status "
+                    "paused/cancelled. Prefer project_key=VFA or BIG when cleaning a catalog."
+                ),
+                "path": "/mcp/tools/list_social_posts",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_key": {
+                            "type": "string",
+                            "description": "Optional board project key filter (e.g. VFA, BIG)",
+                        },
+                        "channel": {
+                            "type": "string",
+                            "description": "Optional channel filter (default all; usually x)",
+                        },
+                        "status": {
+                            "type": "string",
+                            "description": (
+                                "Optional status filter: scheduled, publishing, posted, "
+                                "paused, failed, cancelled"
+                            ),
+                        },
+                    },
+                },
+            },
+            {
+                "name": "update_social_post",
+                "description": (
+                    "Edit a queued social post: text, scheduled_at, or status "
+                    "(paused / cancelled to stop the cron from posting; scheduled to resume). "
+                    "Does not publish. Get post_id from list_social_posts."
+                ),
+                "path": "/mcp/tools/update_social_post",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "post_id": {
+                            "type": "string",
+                            "description": "Queue row id from list_social_posts",
+                        },
+                        "text": {
+                            "type": "string",
+                            "description": "Replacement post body (max 280 chars)",
+                        },
+                        "status": {
+                            "type": "string",
+                            "description": (
+                                "scheduled | publishing | posted | paused | failed | cancelled"
+                            ),
+                        },
+                        "scheduled_at": {
+                            "type": "string",
+                            "description": "ISO-8601 UTC time when the cron may post",
+                        },
+                        "account": {
+                            "type": "string",
+                            "description": "Optional X handle override (without @)",
+                        },
+                        "tags": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Optional tag list",
+                        },
+                        "pillar": {
+                            "type": "string",
+                            "description": "Optional pillar label",
+                        },
+                        "sort_order": {
+                            "type": "integer",
+                            "description": "Optional sort order within the series",
+                        },
+                    },
+                    "required": ["post_id"],
+                },
+            },
+            {
                 "name": "draft_external_publish",
                 "description": (
                     "Draft external publish copy (Dev.to, Hacker News, X) for a board ticket or freeform brief. "

@@ -22,6 +22,9 @@ const PHOTO_ACCEPT = 'image/png,image/jpeg,.png,.jpg,.jpeg'
 /** Non-scheduled groups under expandable headlines (paused first, then the rest). */
 const ARCHIVE_STATUS_ORDER = ['paused', 'publishing', 'failed', 'cancelled', 'posted']
 
+/** Non-scheduled groups under expandable headlines (paused first, then the rest). */
+const ARCHIVE_STATUS_ORDER = ['paused', 'publishing', 'failed', 'cancelled', 'posted']
+
 function formatWhen(iso) {
   if (!iso) return '—'
   try {
@@ -50,6 +53,8 @@ function compareArchiveDesc(a, b) {
   const aAt = a.status_changed_at || a.posted_at || a.updated_at || a.scheduled_at || ''
   const bAt = b.status_changed_at || b.posted_at || b.updated_at || b.scheduled_at || ''
   if (aAt && bAt && aAt !== bAt) return aAt > bAt ? -1 : 1
+  if (aAt && !bAt) return -1
+  if (!aAt && bAt) return 1
   return (b.sort_order || 0) - (a.sort_order || 0)
 }
 
@@ -479,7 +484,15 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
     try {
       const result = await seedSocialPosts(series)
       const nextKey =
-        series === 'vfa-product-updates' ? 'VFA' : series === 'ai-team-tips' ? 'BIG' : ''
+        series === 'vfa-product-updates'
+          ? 'VFA'
+          : series === 'ai-team-tips'
+            ? 'BIG'
+            : series === 'myl-product-updates'
+              ? 'MYL'
+              : series === 'pof-product-updates'
+                ? 'POF'
+                : ''
       if (nextKey && nextKey !== projectKey) {
         setLoading(true)
         setPosts([])
@@ -492,7 +505,11 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
           ? 'VFA product updates'
           : series === 'ai-team-tips'
             ? 'AI team tips'
-            : series
+            : series === 'myl-product-updates'
+              ? 'MYL product updates'
+              : series === 'pof-product-updates'
+                ? 'POF product updates'
+                : series
       if (result?.skipped) {
         setNotice(`${label} are already loaded.`)
       } else if (result?.seeded) {
@@ -583,6 +600,22 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
             >
               {seedingSeries === 'vfa-product-updates' ? 'Loading catalog…' : 'Load VFA product updates'}
             </button>
+            <button
+              type="button"
+              onClick={() => runSeed('myl-product-updates')}
+              disabled={Boolean(seedingSeries)}
+              className="px-4 py-2 rounded-lg btn-secondary text-sm min-h-[44px]"
+            >
+              {seedingSeries === 'myl-product-updates' ? 'Loading catalog…' : 'Load MYL product updates'}
+            </button>
+            <button
+              type="button"
+              onClick={() => runSeed('pof-product-updates')}
+              disabled={Boolean(seedingSeries)}
+              className="px-4 py-2 rounded-lg btn-secondary text-sm min-h-[44px]"
+            >
+              {seedingSeries === 'pof-product-updates' ? 'Loading catalog…' : 'Load POF product updates'}
+            </button>
           </div>
           {schedule && (
             <section className="rounded-xl border border-border bg-elevated p-3 sm:p-4 flex flex-col gap-3">
@@ -617,7 +650,18 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
           {notice && <p className="text-sm text-muted">{notice}</p>}
           {error && <p className="text-sm text-red-600">{error}</p>}
           {!loading && !error && posts.length === 0 && (
-            <p className="text-sm text-muted">No posts yet. Load the AI team tips catalog to fill the queue.</p>
+            <p className="text-sm text-muted">
+              No posts yet. Load a catalog (AI team tips, VFA, MYL, or POF) to fill the queue.
+            </p>
+          )}
+          {!loading && !error && posts.length > 0 && scheduledPosts.length === 0 && (
+            <section className="flex flex-col gap-2">
+              <h2 className="text-sm font-semibold">
+                Scheduled
+                <span className="text-muted font-normal"> · 0</span>
+              </h2>
+              <p className="text-sm text-muted">Nothing scheduled right now.</p>
+            </section>
           )}
           {!loading && scheduledPosts.length > 0 && (
             <section className="flex flex-col gap-3">

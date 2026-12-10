@@ -10,6 +10,13 @@ from bigas.social_posts.images import normalize_images
 
 _CHANNELS = frozenset({"x"})
 _STATUSES = frozenset({"scheduled", "publishing", "posted", "paused", "failed", "cancelled"})
+# Kept indefinitely in the queue UI / store.
+RETAINED_SOCIAL_POST_STATUSES = frozenset({"scheduled", "paused"})
+# Deleted after SOCIAL_POST_TERMINAL_TTL_DAYS in that status (see service.purge_stale_posts).
+TERMINAL_SOCIAL_POST_STATUSES = _STATUSES - RETAINED_SOCIAL_POST_STATUSES
+SOCIAL_POST_TERMINAL_TTL_DAYS = 7
+# Public alias for MCP/API validation (same set as normalize_post).
+SOCIAL_POST_STATUSES = _STATUSES
 
 
 def _utcnow() -> str:
@@ -69,6 +76,18 @@ def normalize_post(raw: Any, *, default_project: str = "") -> Optional[Dict[str,
         sort_order = int(sort_order) if sort_order is not None else 0
     except (TypeError, ValueError):
         sort_order = 0
+    created_at = str(raw.get("created_at") or "").strip() or _utcnow()
+    raw_updated = str(raw.get("updated_at") or "").strip()
+    # Keep a missing updated_at equal to created_at. Filling it with "now" made
+    # status_changed_at look fresh and hid terminal posts from the retention purge.
+    updated_at = raw_updated or created_at
+    posted_at = str(raw.get("posted_at") or "").strip() or None
+    status_changed_at = (
+        str(raw.get("status_changed_at") or "").strip()
+        or posted_at
+        or raw_updated
+        or created_at
+    )
     return {
         "post_id": post_id,
         "project_key": project_key,
@@ -84,10 +103,11 @@ def normalize_post(raw: Any, *, default_project: str = "") -> Optional[Dict[str,
         "sort_order": sort_order,
         "images": normalize_images(raw.get("images")),
         "scheduled_at": str(raw.get("scheduled_at") or "").strip(),
-        "posted_at": str(raw.get("posted_at") or "").strip() or None,
+        "posted_at": posted_at,
         "x_tweet_id": str(raw.get("x_tweet_id") or "").strip() or None,
         "x_url": str(raw.get("x_url") or "").strip() or None,
         "error": str(raw.get("error") or "").strip() or None,
-        "created_at": str(raw.get("created_at") or "").strip() or _utcnow(),
-        "updated_at": str(raw.get("updated_at") or "").strip() or _utcnow(),
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "status_changed_at": status_changed_at,
     }
