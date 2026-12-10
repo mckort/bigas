@@ -195,6 +195,8 @@ def list_social_posts_tool():
     if denied is not None:
         return denied
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        body = {}
     project_key = str(body.get("project_key") or "").strip().upper() or None
     channel = str(body.get("channel") or "").strip().lower() or None
     status = str(body.get("status") or "").strip().lower() or None
@@ -217,6 +219,8 @@ def update_social_post_tool():
     if denied is not None:
         return denied
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        body = {}
     post_id = str(body.get("post_id") or "").strip()
     if not post_id:
         return jsonify({"ok": False, "error": "post_id is required"}), 400
@@ -254,5 +258,6 @@ def update_social_post_tool():
     try:
         row = _service().update_post(post_id, fields)
     except SocialPostsError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 404
+        status = 404 if "not found" in str(exc).lower() else 400
+        return jsonify({"ok": False, "error": str(exc)}), status
     return jsonify({"ok": True, "post": row})

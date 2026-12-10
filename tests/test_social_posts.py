@@ -12,7 +12,7 @@ import pytest
 from bigas.providers.notifications.x import TWEET_MAX_CHARS
 from bigas.social_posts.catalog import load_catalog
 from bigas.social_posts.schedule import due_posts
-from bigas.social_posts.service import SocialPostsService
+from bigas.social_posts.service import SocialPostsError, SocialPostsService
 from bigas.social_posts.store import MemorySocialPostStore
 
 
@@ -362,6 +362,42 @@ def test_list_and_update_social_posts_mcp(monkeypatch):
         )
         assert edited.status_code == 200
         assert edited.get_json()["post"]["text"].startswith("Edited VFA")
+
+        missing = client.post(
+            "/mcp/tools/update_social_post",
+            json={"post_id": "does-not-exist", "text": "Hello"},
+            headers=headers,
+        )
+        assert missing.status_code == 404
+        assert "not found" in missing.get_json()["error"].lower()
+
+        def _reject_update(self, post_id, fields):
+            raise SocialPostsError("text is too long")
+
+        monkeypatch.setattr(SocialPostsService, "update_post", _reject_update)
+        invalid = client.post(
+            "/mcp/tools/update_social_post",
+            json={"post_id": post_id, "text": "Hello"},
+            headers=headers,
+        )
+        assert invalid.status_code == 400
+        assert invalid.get_json()["error"] == "text is too long"
+
+        listed_array = client.post(
+            "/mcp/tools/list_social_posts",
+            json=[],
+            headers=headers,
+        )
+        assert listed_array.status_code == 200
+        assert listed_array.get_json()["ok"] is True
+
+        updated_array = client.post(
+            "/mcp/tools/update_social_post",
+            json=[],
+            headers=headers,
+        )
+        assert updated_array.status_code == 400
+        assert updated_array.get_json()["error"] == "post_id is required"
     finally:
         store_mod._store = previous
 
