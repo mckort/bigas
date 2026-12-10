@@ -2550,6 +2550,27 @@ export default function CockpitLayout({
     }
   }, [pollTrack.threadId, pollTrack.phase, pollTrack.since, pollTrack.token, load, publishCommandRun, reportCommandPollError])
 
+  // If prepare flipped to Finished before the yes-prompt landed, promote the
+  // open drawer to the deploy confirm once Needs you has the pending.
+  useEffect(() => {
+    if (drawer?.type !== 'command' || drawer?.run?.phase !== 'done') return
+    const key = String(drawer?.row?.key || '').trim().toUpperCase()
+    if (!key) return
+    const pending = (data?.needs || []).find(
+      (item) =>
+        item?.type === 'deploy_confirm' &&
+        String(item.project_key || '')
+          .trim()
+          .toUpperCase() === key,
+    )
+    if (!pending) return
+    commandRunToken.current += 1
+    commandRun.current = null
+    setTrackedShipKey('')
+    setPollTrack({ threadId: '', phase: '', since: '', token: 0 })
+    setDrawer({ type: 'deploy', item: pending })
+  }, [data?.needs, drawer?.type, drawer?.run?.phase, drawer?.row?.key])
+
   const openNeed = (item) => {
     if (item.type === 'heartbeat') {
       setDrawer({ type: 'heartbeat', item })

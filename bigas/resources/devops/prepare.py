@@ -1721,6 +1721,13 @@ def _poll_prepare_followup_body(thread_id: str, poll: Dict[str, Any]) -> Dict[st
                 "Ask me to prepare deploy again.",
                 project_key=prep_key,
             )
+        elif phase == "pre_check":
+            _post(
+                thread_id,
+                "⏳ Prepare timed out during the production pre-check. "
+                "Ask me to prepare deploy again.",
+                project_key=prep_key,
+            )
         else:
             _post(
                 thread_id,
@@ -1729,9 +1736,10 @@ def _poll_prepare_followup_body(thread_id: str, poll: Dict[str, Any]) -> Dict[st
                 project_key=prep_key,
             )
         return {"status": "complete", "active": False}
-    # Early cockpit marker while the sync prepare request opens/reviews the PR.
-    # No repo/PR yet — keep AI working + Ship "running" until a later phase.
-    if phase == "preparing":
+    # Early cockpit marker while the sync prepare request opens/reviews the PR,
+    # or while continue_after_main_ready runs the production risk check.
+    # No repo/PR yet (or PR already merged) — keep AI working + Ship "running".
+    if phase in ("preparing", "pre_check"):
         return {"status": "in_progress", "active": True}
 
     repo = poll.get("repo") or ""
@@ -2004,6 +2012,30 @@ def _prepare_result_to_poll(thread_id: str, result: Dict[str, Any]) -> Dict[str,
     return {"status": "complete", "active": False}
 
 
+def _keep_prepare_poll_for_pre_check(
+    thread_id: Optional[str], *, project_key: str, version: str
+) -> None:
+    """Keep ``deploy_poll_active`` true through the production risk check.
+
+    Clearing the prepare poll before the yes-prompt made the cockpit drawer flip
+    to Finished while chat was still risk-checking, so Deploy never appeared.
+    """
+    if not thread_id:
+        return
+    existing = pending_prepare_poll(thread_id, project_key) or {}
+    set_prepare_poll(
+        thread_id,
+        {
+            **existing,
+            "phase": "pre_check",
+            "project_key": project_key,
+            "version": version,
+            # Fresh clock so a long release-PR wait does not instantly time out.
+            "started_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+
+
 def continue_after_main_ready(
     *,
     thread_id: Optional[str],
@@ -2013,18 +2045,19 @@ def continue_after_main_ready(
 ) -> Dict[str, Any]:
     """Risk check + feature report, then confirm or stop if main is empty."""
     key = normalize_project_key(project_key)
-    # Release PR wait is done (or skipped). Drop the prepare poll so Ship can
-    # move to Waiting once pending_deploy is set — including the early
-    # ``preparing`` marker from run_prepare_deploy.
-    # Detached callers pass thread_id=None; the chat store is keyed by thread.
-    if thread_id:
-        clear_prepare_poll(thread_id, project_key=key)
+    # Release PR wait is done (or skipped). Keep the prepare poll in ``pre_check``
+    # until pending_deploy + the yes prompt are posted, so cockpit keeps polling
+    # and can show Deploy in the same drawer. Detached callers pass thread_id=None.
     try:
         ver = normalize_version_name(version)
     except SemverError as exc:
+        if thread_id:
+            clear_prepare_poll(thread_id, project_key=key)
         _complete_pipeline_progress(thread_id)
         _post(thread_id, str(exc))
         return {"status": "complete", "summary": str(exc)}
+
+    _keep_prepare_poll_for_pre_check(thread_id, project_key=key, version=ver)
 
     try:
         from bigas.tickets.releases import ReleaseError, lock_release_for_new_prs
@@ -2094,11 +2127,15 @@ def continue_after_main_ready(
     try:
         risk = check_deployment_risk(project_key=key, head_ref=ship_ref)
     except DevOpsError as exc:
+        if thread_id:
+            clear_prepare_poll(thread_id, project_key=key)
         _complete_pipeline_progress(thread_id)
         _post(thread_id, f"Pre-check failed: {exc}")
         return {"status": "complete", "summary": str(exc)}
     except Exception as exc:
         logger.exception("Prepare pre-check failed")
+        if thread_id:
+            clear_prepare_poll(thread_id, project_key=key)
         _complete_pipeline_progress(thread_id)
         _post(thread_id, f"Pre-check failed: {exc}")
         return {"status": "complete", "summary": str(exc)}
@@ -2129,6 +2166,8 @@ def continue_after_main_ready(
     shipping_commits = list(git.get("commits") or [])
     skipped_merge = (merge_status or "") == "already_on_main"
     if skipped_merge and missing and not shipping_commits:
+        if thread_id:
+            clear_prepare_poll(thread_id, project_key=key)
         _post(
             thread_id,
             "I did not merge a feature branch onto `main`, and "
@@ -2199,6 +2238,9 @@ def continue_after_main_ready(
             f"Reply {yes_hint} to deploy `main`, or {no_hint} to cancel."
         )
     _post(thread_id, prompt)
+    # Pending is set and the confirm is visible — drop prepare so Ship moves to Waiting.
+    if thread_id:
+        clear_prepare_poll(thread_id, project_key=key)
     return {"status": "complete", "summary": risk.get("summary") or ""}
 
 
