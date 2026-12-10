@@ -22,9 +22,6 @@ const PHOTO_ACCEPT = 'image/png,image/jpeg,.png,.jpg,.jpeg'
 /** Non-scheduled groups under expandable headlines (paused first, then the rest). */
 const ARCHIVE_STATUS_ORDER = ['paused', 'publishing', 'failed', 'cancelled', 'posted']
 
-/** Non-scheduled groups under expandable headlines (paused first, then the rest). */
-const ARCHIVE_STATUS_ORDER = ['paused', 'publishing', 'failed', 'cancelled', 'posted']
-
 function formatWhen(iso) {
   if (!iso) return '—'
   try {
