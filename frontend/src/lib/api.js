@@ -529,6 +529,48 @@ export async function patchSocialPost(postId, body) {
   })
 }
 
+export async function uploadSocialPostImage(postId, file, { altText = '' } = {}) {
+  const token = getToken()
+  const headers = {}
+  if (token) headers.Authorization = `Bearer ${token}`
+  const form = new FormData()
+  form.append('file', file)
+  const description = String(altText || '').trim()
+  if (description) form.append('alt_text', description)
+  const res = await fetch(`/api/social-posts/${encodeURIComponent(postId)}/images`, {
+    method: 'POST',
+    headers,
+    body: form,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`)
+  }
+  return data
+}
+
+export async function deleteSocialPostImage(postId, imageId) {
+  return apiFetch(
+    `/api/social-posts/${encodeURIComponent(postId)}/images/${encodeURIComponent(imageId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export async function fetchSocialPostImageBlob(postId, imageId) {
+  const token = getToken()
+  const headers = {}
+  if (token) headers.Authorization = `Bearer ${token}`
+  const res = await fetch(
+    `/api/social-posts/${encodeURIComponent(postId)}/images/${encodeURIComponent(imageId)}`,
+    { headers },
+  )
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data.error || `Request failed (${res.status})`)
+  }
+  return res.blob()
+}
+
 export async function fetchProductionPlan(projectKey, version = '') {
   const qs = version ? `?version=${encodeURIComponent(version)}` : ''
   return apiFetch(`/api/projects/${encodeURIComponent(projectKey)}/production${qs}`)

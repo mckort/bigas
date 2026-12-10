@@ -140,6 +140,73 @@ def social_posts_patch(post_id: str):
     return jsonify({"post": row})
 
 
+@social_posts_bp.route("/api/social-posts/<post_id>/images", methods=["POST"])
+@require_chat_auth
+def social_posts_upload_image(post_id: str):
+    from flask import g
+
+    from bigas.social_posts.images import MAX_IMAGE_BYTES
+    from bigas.tickets.attachments import AttachmentError, read_upload_body
+
+    uploaded = request.files.get("file")
+    if uploaded is None or not (uploaded.filename or "").strip():
+        return jsonify({"error": "file is required"}), 400
+    if request.content_length is not None and request.content_length > MAX_IMAGE_BYTES + 1024:
+        return jsonify({"error": "Image is larger than 5 MB"}), 400
+    try:
+        data = read_upload_body(uploaded, max_bytes=MAX_IMAGE_BYTES)
+    except AttachmentError as exc:
+        return jsonify({"error": str(exc)}), 400
+    chat_user = getattr(g, "chat_user", None) or {}
+    user_id = str(chat_user.get("uid") or "").strip() or None
+    try:
+        image = _service().add_image(
+            post_id,
+            filename=uploaded.filename or "image.jpg",
+            content_type=uploaded.mimetype,
+            data=data,
+            uploaded_by=user_id,
+            alt_text=str(request.form.get("alt_text") or ""),
+        )
+    except SocialPostsError as exc:
+        message = str(exc)
+        status = 404 if "not found" in message.lower() else 400
+        return jsonify({"error": message}), status
+    return jsonify({"image": image}), 201
+
+
+@social_posts_bp.route(
+    "/api/social-posts/<post_id>/images/<image_id>",
+    methods=["GET", "DELETE"],
+)
+@require_chat_auth
+def social_posts_image_detail(post_id: str, image_id: str):
+    from io import BytesIO
+
+    from flask import send_file
+
+    svc = _service()
+    if request.method == "DELETE":
+        try:
+            removed = svc.delete_image(post_id, image_id)
+        except SocialPostsError as exc:
+            message = str(exc)
+            status = 404 if "not found" in message.lower() else 400
+            return jsonify({"error": message}), status
+        return jsonify({"ok": True, "image": removed})
+
+    try:
+        record, data = svc.get_image_bytes(post_id, image_id)
+    except SocialPostsError as exc:
+        return jsonify({"error": str(exc)}), 404
+    return send_file(
+        BytesIO(data),
+        mimetype=record.get("content_type") or "application/octet-stream",
+        as_attachment=False,
+        download_name=record.get("filename") or "image",
+    )
+
+
 @social_posts_bp.route("/api/cockpit/marketing", methods=["GET"])
 @require_chat_auth
 def cockpit_marketing_summary():

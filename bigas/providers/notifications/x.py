@@ -10,13 +10,15 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional
+from io import BytesIO
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from bigas.providers.notifications.base import NotificationChannel
 
 logger = logging.getLogger(__name__)
 
 TWEET_MAX_CHARS = 280
+MAX_MEDIA_PER_TWEET = 4
 
 
 class XProviderError(RuntimeError):
@@ -221,9 +223,11 @@ class XProvider(NotificationChannel):
         *,
         credentials: Optional[Dict[str, XAccountCredentials]] = None,
         client_factory: Optional[Callable[[XAccountCredentials], Any]] = None,
+        media_api_factory: Optional[Callable[[XAccountCredentials], Any]] = None,
     ) -> None:
         self._credentials = credentials if credentials is not None else load_account_credentials()
         self._client_factory = client_factory
+        self._media_api_factory = media_api_factory
 
     @classmethod
     def is_configured(cls) -> bool:
@@ -253,7 +257,62 @@ class XProvider(NotificationChannel):
             logger.error("Failed to post to X account %s", account, exc_info=True)
             return False
 
-    def post_thread(self, account_name: str, tweets: List[str]) -> List[str]:
+    def upload_media(
+        self,
+        account_name: str,
+        data: bytes,
+        *,
+        filename: str,
+        content_type: str = "",
+        alt_text: str = "",
+    ) -> str:
+        """Upload image bytes via the v1.1 media endpoint; returns media_id."""
+        payload = data or b""
+        if not payload:
+            raise XProviderError("No image bytes to upload")
+        creds = self._credentials.get((account_name or "").strip().lstrip("@").lower())
+        if creds is None:
+            raise XProviderError(f"No X credentials configured for account '{account_name}'")
+        api = self._media_api(creds)
+        name = (filename or "image.jpg").strip() or "image.jpg"
+        mime = (content_type or "").split(";", 1)[0].strip().lower()
+        category = (
+            "tweet_gif"
+            if mime == "image/gif" or name.lower().endswith(".gif")
+            else "tweet_image"
+        )
+        # Animated GIFs must use chunked INIT/APPEND/FINALIZE. media_category
+        # is ignored unless chunked=True, and photos stay on the simple upload.
+        upload_kwargs: Dict[str, Any] = {
+            "filename": name,
+            "file": BytesIO(payload),
+            "media_category": category,
+        }
+        if category == "tweet_gif":
+            upload_kwargs["chunked"] = True
+        try:
+            # tweepy.API.media_upload accepts a file-like object via ``file``.
+            media = api.media_upload(**upload_kwargs)
+        except Exception as e:
+            raise XProviderError(f"X media upload failed: {e}") from e
+        media_id = _media_id_from_response(media)
+        if not media_id:
+            raise XProviderError("X media upload returned no media id")
+        description = (alt_text or "").strip()[:1000]
+        if description:
+            try:
+                api.create_media_metadata(media_id, description)
+            except Exception as e:
+                raise XProviderError(f"X media alt text failed: {e}") from e
+        return media_id
+
+    def post_thread(
+        self,
+        account_name: str,
+        tweets: List[str],
+        *,
+        media_ids: Optional[Sequence[str]] = None,
+    ) -> List[str]:
         texts = [clamp_tweet(t) for t in tweets if clamp_tweet(t)]
         if not texts:
             raise XProviderError("No tweet text to post")
@@ -261,12 +320,19 @@ class XProvider(NotificationChannel):
         if creds is None:
             raise XProviderError(f"No X credentials configured for account '{account_name}'")
         client = self._client(creds)
+        first_media = [
+            str(mid).strip()
+            for mid in (media_ids or [])
+            if str(mid).strip()
+        ][:MAX_MEDIA_PER_TWEET]
         posted_ids: List[str] = []
         reply_to: Optional[str] = None
-        for text in texts:
+        for index, text in enumerate(texts):
             kwargs: Dict[str, Any] = {"text": text}
             if reply_to:
                 kwargs["in_reply_to_tweet_id"] = reply_to
+            if index == 0 and first_media:
+                kwargs["media_ids"] = first_media
             try:
                 response = client.create_tweet(**kwargs)
                 tweet_id = _tweet_id_from_response(response)
@@ -300,6 +366,23 @@ class XProvider(NotificationChannel):
             access_token_secret=creds.access_secret,
         )
 
+    def _media_api(self, creds: XAccountCredentials) -> Any:
+        if self._media_api_factory:
+            return self._media_api_factory(creds)
+        try:
+            import tweepy
+        except ImportError as e:
+            raise XProviderError(
+                "tweepy is required to post to X. Install it via requirements.txt."
+            ) from e
+        auth = tweepy.OAuth1UserHandler(
+            creds.api_key,
+            creds.api_secret,
+            creds.access_token,
+            creds.access_secret,
+        )
+        return tweepy.API(auth)
+
 
 def _tweet_id_from_response(response: Any) -> str:
     data = getattr(response, "data", None)
@@ -313,4 +396,17 @@ def _tweet_id_from_response(response: Any) -> str:
         inner = response.get("data") or {}
         if isinstance(inner, dict):
             return str(inner.get("id") or "").strip()
+    return ""
+
+
+def _media_id_from_response(media: Any) -> str:
+    for attr in ("media_id_string", "media_id"):
+        value = getattr(media, attr, None)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    if isinstance(media, dict):
+        for key in ("media_id_string", "media_id"):
+            value = media.get(key)
+            if value is not None and str(value).strip():
+                return str(value).strip()
     return ""

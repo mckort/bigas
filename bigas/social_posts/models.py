@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from bigas.providers.notifications.x import TWEET_MAX_CHARS
+from bigas.social_posts.images import normalize_images
 
 _CHANNELS = frozenset({"x"})
 _STATUSES = frozenset({"scheduled", "publishing", "posted", "paused", "failed", "cancelled"})
@@ -100,6 +101,7 @@ def normalize_post(raw: Any, *, default_project: str = "") -> Optional[Dict[str,
         "pillar": pillar,
         "tags": tags,
         "sort_order": sort_order,
+        "images": normalize_images(raw.get("images")),
         "scheduled_at": str(raw.get("scheduled_at") or "").strip(),
         "posted_at": posted_at,
         "x_tweet_id": str(raw.get("x_tweet_id") or "").strip() or None,
