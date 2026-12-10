@@ -151,5 +151,5 @@ Load any series from `/social-posts`, or `POST /api/social-posts/seed` / MCP `se
 
 - **Seed:** `POST /api/social-posts/seed` with body `{ "series": "ai-team-tips" }` (idempotent), or MCP `seed_social_posts`. Same for `vfa-product-updates`, `myl-product-updates`, `pof-product-updates`.
 - **Refresh copy after catalog edits:** seed with `force: true`, or edit each row in `/social-posts` / MCP `update_social_post` (catalog seed skips an already-loaded series).
-- **List / pause / cancel:** MCP `list_social_posts` and `update_social_post` (`status=paused` or `cancelled`). No hard delete.
-- **Publish due:** Cloud Scheduler calls `POST /mcp/tools/post_scheduled_social` (same access key as other cron jobs). Only rows with a valid `scheduled_at` at or before now are sent. Each row is marked `publishing` before the X call so a retry does not post it twice.
+- **List / pause / cancel:** MCP `list_social_posts` and `update_social_post` (`status=paused` or `cancelled`). Those tools do not delete rows.
+- **Publish due:** Cloud Scheduler calls `POST /mcp/tools/post_scheduled_social` (same access key as other cron jobs). Only rows with a valid `scheduled_at` at or before now are sent. Each row is marked `publishing` before the X call so a retry does not post it twice. That same non-dry-run job deletes posted, failed, cancelled, and stuck publishing rows older than 7 days. Opening the queue does not delete them, and `dry_run: true` does not either.

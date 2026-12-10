@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from bigas.providers.notifications.x import XProvider, clamp_tweet
 from bigas.social_posts.accounts import account_for_project
 from bigas.social_posts.catalog import load_catalog
-from bigas.social_posts.models import normalize_post, normalize_schedule
+from bigas.social_posts.models import (
+    SOCIAL_POST_TERMINAL_TTL_DAYS,
+    TERMINAL_SOCIAL_POST_STATUSES,
+    normalize_post,
+    normalize_schedule,
+)
 from bigas.social_posts.schedule import assign_series_schedule, due_posts
 from bigas.social_posts.store import get_social_post_store, new_post_id
 
@@ -21,6 +26,16 @@ class SocialPostsError(RuntimeError):
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_iso(value: str) -> Optional[datetime]:
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 class SocialPostsService:
@@ -37,6 +52,38 @@ class SocialPostsService:
             except Exception:
                 pass
         return XProvider.is_configured()
+
+    def purge_stale_posts(self, *, now: Optional[datetime] = None) -> Dict[str, Any]:
+        """Delete terminal-status posts older than the retention window.
+
+        Keeps ``scheduled`` and ``paused`` forever. Removes ``posted``, ``failed``,
+        ``cancelled``, and ``publishing`` once ``status_changed_at`` is older than
+        ``SOCIAL_POST_TERMINAL_TTL_DAYS``. ``normalize_post`` always fills that
+        field (from ``posted_at``, a stored ``updated_at``, or ``created_at``).
+
+        Call this from a worker (non-dry-run ``publish_due``), not from reads.
+        """
+        cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=SOCIAL_POST_TERMINAL_TTL_DAYS)
+        deleted: List[str] = []
+        for row in self._store.list_posts():
+            status = str(row.get("status") or "").strip().lower()
+            if status not in TERMINAL_SOCIAL_POST_STATUSES:
+                continue
+            anchor = _parse_iso(str(row.get("status_changed_at") or ""))
+            if anchor is None:
+                continue
+            if anchor.tzinfo is None:
+                anchor = anchor.replace(tzinfo=timezone.utc)
+            if anchor > cutoff:
+                continue
+            post_id = str(row.get("post_id") or "").strip()
+            if not post_id:
+                continue
+            if self._store.delete_post(post_id):
+                deleted.append(post_id)
+        if deleted:
+            logger.info("Purged %s stale social posts", len(deleted))
+        return {"deleted": deleted, "count": len(deleted)}
 
     def list_posts(
         self,
@@ -218,12 +265,14 @@ class SocialPostsService:
         limit: int = 5,
         dry_run: bool = False,
     ) -> Dict[str, Any]:
+        purged = self.purge_stale_posts() if not dry_run else {"deleted": [], "count": 0}
         rows = self._store.list_posts(project_key=project_key, status="scheduled")
         candidates = due_posts(rows)[: max(1, min(limit, 20))]
         if dry_run:
             return {
                 "ok": True,
                 "dry_run": True,
+                "purged": purged.get("count", 0),
                 "due": [
                     {
                         "post_id": r.get("post_id"),
@@ -302,4 +351,9 @@ class SocialPostsService:
                     "project_key": updated.get("project_key") if updated else row.get("project_key"),
                 }
             )
-        return {"ok": not failed or bool(posted), "posted": posted, "failed": failed}
+        return {
+            "ok": not failed or bool(posted),
+            "posted": posted,
+            "failed": failed,
+            "purged": purged.get("count", 0),
+        }
