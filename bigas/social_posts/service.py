@@ -24,9 +24,18 @@ from bigas.tickets.attachments import AttachmentError
 
 logger = logging.getLogger(__name__)
 
+# Posted tweets cannot be edited on X. Publishing races with publish_due.
+_IMAGE_LOCKED_STATUSES = frozenset({"posted", "publishing"})
+
 
 class SocialPostsError(RuntimeError):
     pass
+
+
+def _reject_locked_images(row: Dict[str, Any]) -> None:
+    status = str(row.get("status") or "").strip().lower()
+    if status in _IMAGE_LOCKED_STATUSES:
+        raise SocialPostsError(f"Cannot change images while the post is {status}")
 
 
 def _utcnow() -> str:
@@ -109,8 +118,10 @@ class SocialPostsService:
         content_type: Optional[str],
         data: bytes,
         uploaded_by: Optional[str] = None,
+        alt_text: Optional[str] = None,
     ) -> Dict[str, Any]:
         row = self.get_post(post_id)
+        _reject_locked_images(row)
         images = list(row.get("images") or [])
         try:
             safe_name, mime = validate_social_image(
@@ -118,6 +129,7 @@ class SocialPostsService:
                 content_type=content_type,
                 size_bytes=len(data or b""),
                 existing_count=len(images),
+                existing_images=images,
             )
         except AttachmentError as exc:
             raise SocialPostsError(str(exc)) from exc
@@ -127,15 +139,23 @@ class SocialPostsService:
             size_bytes=len(data or b""),
             storage_path="",
             uploaded_by=uploaded_by,
+            alt_text=alt_text,
         )
         path = image_blob_name(post_id, record["id"], safe_name)
         record["storage_path"] = path
         store_image_bytes(path, data or b"", mime)
         images.append(record)
-        updated = self._store.patch_post(
-            post_id,
-            {"images": images[:MAX_IMAGES_PER_POST], "updated_at": _utcnow()},
-        )
+        try:
+            updated = self._store.patch_post(
+                post_id,
+                {"images": images[:MAX_IMAGES_PER_POST], "updated_at": _utcnow()},
+            )
+        except Exception:
+            try:
+                delete_image_bytes(path)
+            except Exception:
+                logger.exception("Could not delete orphaned social image blob %s", path)
+            raise
         if not updated:
             delete_image_bytes(path)
             raise SocialPostsError("Post not found")
@@ -143,6 +163,7 @@ class SocialPostsService:
 
     def delete_image(self, post_id: str, image_id: str) -> Dict[str, Any]:
         row = self.get_post(post_id)
+        _reject_locked_images(row)
         image_id = (image_id or "").strip()
         images = list(row.get("images") or [])
         match = next((item for item in images if item.get("id") == image_id), None)
@@ -190,6 +211,7 @@ class SocialPostsService:
                     data,
                     filename=str(item.get("filename") or "image.jpg"),
                     content_type=str(item.get("content_type") or ""),
+                    alt_text=str(item.get("alt_text") or ""),
                 )
             )
         return media_ids

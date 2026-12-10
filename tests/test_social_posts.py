@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -93,6 +94,7 @@ def test_publish_due_posts_via_fake_x(service):
 
 
 def test_add_and_publish_with_images(service, monkeypatch):
+    from bigas.social_posts.service import SocialPostsError
     from bigas.tickets.attachments import InMemoryAttachmentBlobStore
 
     blobs = InMemoryAttachmentBlobStore()
@@ -104,11 +106,11 @@ def test_add_and_publish_with_images(service, monkeypatch):
     uploaded = []
 
     class FakeX:
-        def upload_media(self, account, data, *, filename, content_type=""):
+        def upload_media(self, account, data, *, filename, content_type="", alt_text=""):
             assert account == "bigasmyaiteam"
             assert data.startswith(b"\x89PNG")
             mid = f"media-{len(uploaded) + 1}"
-            uploaded.append({"filename": filename, "media_id": mid})
+            uploaded.append({"filename": filename, "media_id": mid, "alt_text": alt_text})
             return mid
 
         def post_thread(self, account, tweets, *, media_ids=None):
@@ -136,13 +138,23 @@ def test_add_and_publish_with_images(service, monkeypatch):
     assert record["filename"] == "shot.png"
     assert data == png
 
+    service.delete_image(post["post_id"], image["id"])
+    assert service.get_post(post["post_id"])["images"] == []
+    image = service.add_image(
+        post["post_id"],
+        filename="shot.png",
+        content_type="image/png",
+        data=png,
+    )
+
     service._store.patch_post(post["post_id"], {"scheduled_at": "2000-01-01T14:00:00+00:00"})
     result = service.publish_due(project_key="BIG", limit=1)
     assert result["posted"]
     assert uploaded[0]["filename"] == "shot.png"
 
-    service.delete_image(post["post_id"], image["id"])
-    assert service.get_post(post["post_id"])["images"] == []
+    with pytest.raises(SocialPostsError, match="posted"):
+        service.delete_image(post["post_id"], image["id"])
+    assert len(service.get_post(post["post_id"])["images"]) == 1
 
 
 def test_add_image_rejects_fifth(service, monkeypatch):
@@ -172,6 +184,172 @@ def test_add_image_rejects_fifth(service, monkeypatch):
             data=png,
         )
     assert "At most 4" in str(exc.value)
+
+
+def _png_bytes() -> bytes:
+    return b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
+
+
+def _use_memory_blobs(monkeypatch):
+    from bigas.tickets.attachments import InMemoryAttachmentBlobStore
+
+    blobs = InMemoryAttachmentBlobStore()
+    monkeypatch.setattr(
+        "bigas.social_posts.images.get_attachment_blob_store",
+        lambda: blobs,
+    )
+    return blobs
+
+
+def test_add_image_rejects_webp(service, monkeypatch):
+    from bigas.social_posts.service import SocialPostsError
+
+    _use_memory_blobs(monkeypatch)
+    service.seed_series("ai-team-tips")
+    post = service.list_posts(project_key="BIG")[0]
+    with pytest.raises(SocialPostsError, match="WebP"):
+        service.add_image(
+            post["post_id"],
+            filename="shot.webp",
+            content_type="image/webp",
+            data=b"RIFF" + b"\x00" * 16,
+        )
+    with pytest.raises(SocialPostsError, match="WebP"):
+        service.add_image(
+            post["post_id"],
+            filename="shot.webp",
+            content_type="image/png",
+            data=_png_bytes(),
+        )
+    assert service.get_post(post["post_id"])["images"] == []
+
+
+def test_add_image_gif_must_be_alone(service, monkeypatch):
+    from bigas.social_posts.service import SocialPostsError
+
+    _use_memory_blobs(monkeypatch)
+    service.seed_series("ai-team-tips")
+    post = service.list_posts(project_key="BIG")[0]
+    gif = b"GIF89a" + b"\x00" * 16
+    service.add_image(
+        post["post_id"],
+        filename="loop.gif",
+        content_type="image/gif",
+        data=gif,
+    )
+    with pytest.raises(SocialPostsError, match="only image"):
+        service.add_image(
+            post["post_id"],
+            filename="second.gif",
+            content_type="image/gif",
+            data=gif,
+        )
+    with pytest.raises(SocialPostsError, match="cannot be combined"):
+        service.add_image(
+            post["post_id"],
+            filename="shot.png",
+            content_type="image/png",
+            data=_png_bytes(),
+        )
+    assert len(service.get_post(post["post_id"])["images"]) == 1
+
+    other = service.list_posts(project_key="BIG")[1]
+    service.add_image(
+        other["post_id"],
+        filename="shot.png",
+        content_type="image/png",
+        data=_png_bytes(),
+    )
+    with pytest.raises(SocialPostsError, match="only image"):
+        service.add_image(
+            other["post_id"],
+            filename="loop.gif",
+            content_type="image/gif",
+            data=gif,
+        )
+
+
+def test_add_image_stores_alt_text_and_publish_passes_it(service, monkeypatch):
+    blobs = _use_memory_blobs(monkeypatch)
+    uploaded = []
+
+    class FakeX:
+        def upload_media(self, account, data, *, filename, content_type="", alt_text=""):
+            uploaded.append({"filename": filename, "alt_text": alt_text, "content_type": content_type})
+            return "media-alt"
+
+        def post_thread(self, account, tweets, *, media_ids=None):
+            assert media_ids == ["media-alt"]
+            return ["7"]
+
+        def configured_accounts(self):
+            return ["bigasmyaiteam"]
+
+    service._x = FakeX()
+    service.seed_series("ai-team-tips")
+    post = service.list_posts(project_key="BIG")[0]
+    image = service.add_image(
+        post["post_id"],
+        filename="chart.png",
+        content_type="image/png",
+        data=_png_bytes(),
+        alt_text="  Weekly   chart  " + ("x" * 1200),
+    )
+    assert image["alt_text"].startswith("Weekly chart ")
+    assert len(image["alt_text"]) == 1000
+    assert blobs.get(image["storage_path"]) == _png_bytes()
+    service._store.patch_post(post["post_id"], {"scheduled_at": "2000-01-01T14:00:00+00:00"})
+    result = service.publish_due(project_key="BIG", limit=1)
+    assert result["posted"]
+    assert uploaded[0]["alt_text"] == image["alt_text"]
+    assert uploaded[0]["content_type"] == "image/png"
+
+
+def test_image_changes_rejected_when_posted_or_publishing(service, monkeypatch):
+    from bigas.social_posts.service import SocialPostsError
+
+    _use_memory_blobs(monkeypatch)
+    service.seed_series("ai-team-tips")
+    post = service.list_posts(project_key="BIG")[0]
+    image = service.add_image(
+        post["post_id"],
+        filename="shot.png",
+        content_type="image/png",
+        data=_png_bytes(),
+    )
+    service._store.patch_post(post["post_id"], {"status": "publishing"})
+    with pytest.raises(SocialPostsError, match="publishing"):
+        service.add_image(
+            post["post_id"],
+            filename="other.png",
+            content_type="image/png",
+            data=_png_bytes(),
+        )
+    with pytest.raises(SocialPostsError, match="publishing"):
+        service.delete_image(post["post_id"], image["id"])
+    service._store.patch_post(post["post_id"], {"status": "posted"})
+    with pytest.raises(SocialPostsError, match="posted"):
+        service.delete_image(post["post_id"], image["id"])
+    assert len(service.get_post(post["post_id"])["images"]) == 1
+
+
+def test_add_image_deletes_blob_when_patch_fails(service, monkeypatch):
+    blobs = _use_memory_blobs(monkeypatch)
+    service.seed_series("ai-team-tips")
+    post = service.list_posts(project_key="BIG")[0]
+
+    def boom(_post_id, _fields):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(service._store, "patch_post", boom)
+    with pytest.raises(RuntimeError, match="db down"):
+        service.add_image(
+            post["post_id"],
+            filename="shot.png",
+            content_type="image/png",
+            data=_png_bytes(),
+        )
+    assert blobs._data == {}
 
 
 def test_summary_counts(service):
@@ -377,6 +555,51 @@ def test_seed_api_uses_chat_auth_and_rejects_unsafe_series(monkeypatch):
         assert seeded.status_code == 200
         assert seeded.get_json()["seeded"] == 10
         assert seeded.get_json()["project_key"] == "BIG"
+    finally:
+        store_mod._store = previous
+
+
+def test_image_endpoint_rejects_webp_and_locked_posts(monkeypatch):
+    blobs = _use_memory_blobs(monkeypatch)
+    client, store_mod, previous = _social_client(monkeypatch)
+    headers = {"Authorization": "Bearer test-dev-token"}
+    try:
+        seeded = client.post(
+            "/api/social-posts/seed",
+            json={"series": "ai-team-tips"},
+            headers=headers,
+        )
+        assert seeded.status_code == 200
+        post_id = store_mod._store.list_posts(project_key="BIG")[0]["post_id"]
+        webp = client.post(
+            f"/api/social-posts/{post_id}/images",
+            data={"file": (BytesIO(b"RIFF" + b"\x00" * 8), "shot.webp")},
+            headers=headers,
+        )
+        assert webp.status_code == 400
+        assert "WebP" in webp.get_json()["error"]
+
+        png = client.post(
+            f"/api/social-posts/{post_id}/images",
+            data={
+                "file": (BytesIO(_png_bytes()), "chart.png"),
+                "alt_text": "  Weekly chart  ",
+            },
+            headers=headers,
+        )
+        assert png.status_code == 201
+        image = png.get_json()["image"]
+        assert image["alt_text"] == "Weekly chart"
+        assert blobs.get(image["storage_path"]) == _png_bytes()
+
+        store_mod._store.patch_post(post_id, {"status": "posted"})
+        removed = client.delete(
+            f"/api/social-posts/{post_id}/images/{image['id']}",
+            headers=headers,
+        )
+        assert removed.status_code == 400
+        assert "posted" in removed.get_json()["error"]
+        assert len(store_mod._store.get_post(post_id)["images"]) == 1
     finally:
         store_mod._store = previous
 

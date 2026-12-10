@@ -135,6 +135,7 @@ def social_posts_upload_image(post_id: str):
             content_type=uploaded.mimetype,
             data=data,
             uploaded_by=user_id,
+            alt_text=str(request.form.get("alt_text") or ""),
         )
     except SocialPostsError as exc:
         message = str(exc)
@@ -158,7 +159,9 @@ def social_posts_image_detail(post_id: str, image_id: str):
         try:
             removed = svc.delete_image(post_id, image_id)
         except SocialPostsError as exc:
-            return jsonify({"error": str(exc)}), 404
+            message = str(exc)
+            status = 404 if "not found" in message.lower() else 400
+            return jsonify({"error": message}), status
         return jsonify({"ok": True, "image": removed})
 
     try:

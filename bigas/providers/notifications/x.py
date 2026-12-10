@@ -264,6 +264,7 @@ class XProvider(NotificationChannel):
         *,
         filename: str,
         content_type: str = "",
+        alt_text: str = "",
     ) -> str:
         """Upload image bytes via the v1.1 media endpoint; returns media_id."""
         payload = data or b""
@@ -280,18 +281,29 @@ class XProvider(NotificationChannel):
             if mime == "image/gif" or name.lower().endswith(".gif")
             else "tweet_image"
         )
+        # Animated GIFs must use chunked INIT/APPEND/FINALIZE. media_category
+        # is ignored unless chunked=True, and photos stay on the simple upload.
+        upload_kwargs: Dict[str, Any] = {
+            "filename": name,
+            "file": BytesIO(payload),
+            "media_category": category,
+        }
+        if category == "tweet_gif":
+            upload_kwargs["chunked"] = True
         try:
             # tweepy.API.media_upload accepts a file-like object via ``file``.
-            media = api.media_upload(
-                filename=name,
-                file=BytesIO(payload),
-                media_category=category,
-            )
+            media = api.media_upload(**upload_kwargs)
         except Exception as e:
             raise XProviderError(f"X media upload failed: {e}") from e
         media_id = _media_id_from_response(media)
         if not media_id:
             raise XProviderError("X media upload returned no media id")
+        description = (alt_text or "").strip()[:1000]
+        if description:
+            try:
+                api.create_media_metadata(media_id, description)
+            except Exception as e:
+                raise XProviderError(f"X media alt text failed: {e}") from e
         return media_id
 
     def post_thread(
