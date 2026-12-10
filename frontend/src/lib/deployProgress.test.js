@@ -3,14 +3,17 @@ import test from 'node:test'
 import {
   applyDeployUpdate,
   commandForShipRow,
+  deployConfirmForFinishedPrepare,
   deployProgressLines,
   deployRunPhase,
   canReuseShipProgressRun,
   emptyDeployRun,
   filterMessagesForProject,
   inferProjectKeyFromMessage,
+  isPrepareDeployCommand,
   isTrackedShipRun,
   pipelineForProject,
+  shipCommandText,
   shipConfirmPrompt,
 } from './deployProgress.js'
 
@@ -426,4 +429,82 @@ test('shipConfirmPrompt names the project for the shared DevOps thread', () => {
   assert.equal(shipConfirmPrompt('aura', true), 'yes AURA')
   assert.equal(shipConfirmPrompt('VFA', false), 'no VFA')
   assert.equal(shipConfirmPrompt('', true), 'yes')
+})
+
+test('isPrepareDeployCommand matches versioned prepare only', () => {
+  assert.equal(isPrepareDeployCommand('prepare deploy VFA 0.1.0'), true)
+  assert.equal(isPrepareDeployCommand('Prepare Deploy AURA 0.7.0'), true)
+  assert.equal(isPrepareDeployCommand('yes VFA'), false)
+  assert.equal(isPrepareDeployCommand('prepare staging GPW-PROD'), false)
+  assert.equal(isPrepareDeployCommand('status VFA'), false)
+})
+
+test('applyDeployUpdate keeps the click command apart from the message window', () => {
+  const run = applyDeployUpdate(
+    {
+      since,
+      prompt: 'prepare deploy VFA 0.1.0',
+      command: 'yes VFA',
+      projectKey: 'VFA',
+      trackFinish: true,
+      messages: [],
+    },
+    [message({ content: 'Deploy started', metadata: { status: 'complete', project_key: 'VFA' } })],
+  )
+  assert.equal(run.command, 'yes VFA')
+  assert.equal(run.prompt, 'prepare deploy VFA 0.1.0')
+  assert.equal(run.trackFinish, true)
+})
+
+test('deploy confirm replaces only an armed finished prepare', () => {
+  const pending = { type: 'deploy_confirm', project_key: 'vfa', id: 'n1' }
+  const needs = [pending, { type: 'ticket', project_key: 'VFA' }]
+  const prepareDrawer = {
+    type: 'command',
+    row: { key: 'VFA' },
+    cmd: { label: 'Prepare', prompt: 'prepare deploy VFA 0.1.0' },
+    run: {
+      phase: 'done',
+      command: 'prepare deploy VFA 0.1.0',
+      prompt: 'prepare deploy VFA 0.1.0',
+    },
+  }
+  assert.equal(shipCommandText(prepareDrawer), 'prepare deploy VFA 0.1.0')
+  assert.equal(
+    deployConfirmForFinishedPrepare({ armed: false, drawer: prepareDrawer, needs }),
+    null,
+  )
+  assert.equal(
+    deployConfirmForFinishedPrepare({ armed: true, drawer: prepareDrawer, needs }),
+    pending,
+  )
+
+  const statusDrawer = {
+    ...prepareDrawer,
+    cmd: { label: 'Status', prompt: 'status VFA' },
+    run: { phase: 'done', command: 'status VFA', prompt: 'status VFA' },
+  }
+  assert.equal(
+    deployConfirmForFinishedPrepare({ armed: true, drawer: statusDrawer, needs }),
+    null,
+  )
+
+  const yesDrawer = {
+    ...prepareDrawer,
+    run: { phase: 'done', command: 'yes VFA', prompt: 'prepare deploy VFA 0.1.0' },
+  }
+  assert.equal(shipCommandText(yesDrawer), 'yes VFA')
+  assert.equal(
+    deployConfirmForFinishedPrepare({ armed: true, drawer: yesDrawer, needs }),
+    null,
+  )
+
+  const stillWorking = {
+    ...prepareDrawer,
+    run: { ...prepareDrawer.run, phase: 'working' },
+  }
+  assert.equal(
+    deployConfirmForFinishedPrepare({ armed: true, drawer: stillWorking, needs }),
+    null,
+  )
 })

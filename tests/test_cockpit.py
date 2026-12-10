@@ -1097,6 +1097,31 @@ def test_preparing_prepare_poll_shows_on_ship_and_ai_working():
     assert working[0]["stage"] == "Preparing the release"
 
 
+def test_ship_card_prepare_pre_check_is_confirm_step():
+    payload = build_cockpit(
+        boards=[BOARD],
+        tickets_by_board={"b1": []},
+        threads=[
+            {
+                "thread_id": "t-precheck",
+                "agent_id": "devops",
+                "pending_prepare_poll": {
+                    "project_key": "VFA",
+                    "phase": "pre_check",
+                    "version": "0.153.0",
+                },
+            },
+        ],
+        projects=[{"key": "VFA", "name": "VC Field Assistant"}],
+        releases_by_project={"VFA": [{"name": "0.153.0", "is_default": True}]},
+        now=datetime(2026, 12, 10, tzinfo=timezone.utc),
+    )
+    ship = {row["key"]: row for row in payload["ship"]}
+    assert ship["VFA"]["state"] == "running"
+    assert ship["VFA"]["detail"] == "Running the production pre-check"
+    assert ship["VFA"]["step"] == 2  # Confirm
+
+
 def test_ship_card_exposes_repo_and_prepare_review_fix_links():
     payload = build_cockpit(
         boards=[BOARD],

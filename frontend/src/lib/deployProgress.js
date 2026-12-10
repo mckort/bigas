@@ -227,12 +227,49 @@ export function applyDeployUpdate(run, incoming, { pendingSend = false, error = 
     threadId: run?.threadId || '',
     since: run?.since || '',
     prompt: run?.prompt || '',
+    // Text of this click. `prompt` stays the message-window anchor, so a later
+    // yes/no on the same ship does not look like another prepare deploy.
+    command: run?.command != null ? String(run.command) : '',
+    // Set only for a run this cockpit started or joined while it was still going.
+    trackFinish: Boolean(run?.trackFinish),
     projectKey,
     messages,
     error: error || '',
     deployPoll: Boolean(deployPoll) && !error,
     token: run?.token,
   }
+}
+
+/** Versioned prepare, as opposed to status, staging, or a yes/no confirm. */
+export function isPrepareDeployCommand(prompt) {
+  return /prepare deploy/i.test(String(prompt || ''))
+}
+
+/** Command text for the open drawer. Prefer the click that started this run. */
+export function shipCommandText(drawer) {
+  const run = drawer?.run
+  if (run && run.command != null && String(run.command).trim()) return String(run.command)
+  return String(drawer?.cmd?.prompt || run?.prompt || '')
+}
+
+/**
+ * Deploy confirm to open after a prepare command finishes in this drawer.
+ * `armed` is set only when this drawer watched that prepare run finish.
+ * Opening an already-finished command leaves it false so the log stays up.
+ */
+export function deployConfirmForFinishedPrepare({ armed = false, drawer, needs } = {}) {
+  if (!armed) return null
+  if (drawer?.type !== 'command' || drawer?.run?.phase !== 'done') return null
+  if (!isPrepareDeployCommand(shipCommandText(drawer))) return null
+  const key = String(drawer?.row?.key || '').trim().toUpperCase()
+  if (!key) return null
+  return (
+    (needs || []).find(
+      (item) =>
+        item?.type === 'deploy_confirm' &&
+        String(item.project_key || '').trim().toUpperCase() === key,
+    ) || null
+  )
 }
 
 /** Prefer primary_prompt when the ship card sets one (staging Update vs Prepare). */
@@ -262,6 +299,7 @@ export function emptyDeployRun({
   threadId = '',
   since = '',
   prompt = '',
+  command = '',
   projectKey = '',
   token,
   deployPoll = true,
@@ -274,6 +312,8 @@ export function emptyDeployRun({
     // hide earlier steps of a deploy that is already running.
     since: since || '',
     prompt: prompt || '',
+    command: command || prompt || '',
+    trackFinish: false,
     projectKey: String(projectKey || '').trim().toUpperCase(),
     messages: [],
     error: '',

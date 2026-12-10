@@ -78,6 +78,7 @@ _PREPARE_PHASE_LABELS = {
     "wait_actions_review": "Waiting for the PR review",
     "autofix": "Autofix running",
     "wait_merge": "Waiting for the merge",
+    "pre_check": "Running the production pre-check",
 }
 
 _GPW_PHASE_LABELS = {
@@ -496,6 +497,7 @@ PHASE_STEPS = {
     "wait_actions_review": STEP_REVIEW,
     "autofix": STEP_REVIEW,
     "wait_merge": STEP_BUILD,
+    "pre_check": STEP_CONFIRM,
     # staging rehearsal / production deploy (pending_deploy_poll)
     "review_autofix": STEP_REVIEW,
     "prepare_staging": STEP_BUILD,

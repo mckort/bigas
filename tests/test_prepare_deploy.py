@@ -2521,6 +2521,156 @@ def test_prepare_registers_poll_before_release_pr_wait(monkeypatch):
     assert not chat.get_thread(thread["thread_id"]).get("pending_prepare_polls")
 
 
+def test_prepare_keeps_poll_active_during_pre_check(monkeypatch):
+    """Cockpit needs deploy_poll_active until the yes prompt, or it shows Finished."""
+    create_release("VFA", name="0.1.0")
+    chat = get_chat_store()
+    thread = chat.create_thread("user-1", "devops")
+    during_risk = {}
+
+    def _ensure(**kwargs):
+        return {"status": "already_on_main", "repo": "mckort/vcfieldassistant"}
+
+    def _risk(**kwargs):
+        poll = chat.get_thread(thread["thread_id"]).get("pending_prepare_poll") or {}
+        during_risk["poll"] = dict(poll)
+        from bigas.resources.devops.pipeline import thread_has_active_deploy_poll
+
+        during_risk["deploy_poll_active"] = thread_has_active_deploy_poll(
+            chat.get_thread(thread["thread_id"])
+        )
+        return _low_risk()
+
+    monkeypatch.setattr("bigas.resources.devops.prepare.ensure_release_on_main", _ensure)
+    monkeypatch.setattr("bigas.resources.devops.prepare.check_deployment_risk", _risk)
+
+    result = run_prepare_deploy(
+        thread_id=thread["thread_id"],
+        user_message="prepare deploy VFA 0.1.0",
+    )
+    assert result["status"] == "complete"
+    assert during_risk["deploy_poll_active"] is True
+    assert during_risk["poll"].get("phase") == "pre_check"
+    assert during_risk["poll"].get("project_key") == "VFA"
+    # Confirm posted → prepare poll cleared, pending_deploy set.
+    assert not chat.get_thread(thread["thread_id"]).get("pending_prepare_poll")
+    pending = chat.get_thread(thread["thread_id"]).get("pending_deploy")
+    assert pending and pending.get("kind") == "prepare"
+    blob = "\n".join(m["content"] for m in chat.list_messages(thread["thread_id"]))
+    assert "Reply" in blob and "yes" in blob.lower()
+
+
+def test_prepare_release_lock_error_finishes_pre_check_and_clears_poll(monkeypatch):
+    """ReleaseError while locking must not leave the pre-check poll running.
+
+    The cut is already on main, so the risk check still runs with the poll in
+    pre_check. The poll is cleared when prepare returns.
+    """
+    from bigas.tickets.releases import ReleaseError
+
+    create_release("VFA", name="0.1.0")
+    chat = get_chat_store()
+    thread = chat.create_thread("user-1", "devops")
+    during_risk = {}
+
+    def _lock(*args, **kwargs):
+        if kwargs.get("lock_github", True):
+            raise ReleaseError("ruleset denied")
+        return {
+            "already_locked": False,
+            "already_released": False,
+            "next_version": "0.2.0",
+        }
+
+    def _risk(**kwargs):
+        poll = chat.get_thread(thread["thread_id"]).get("pending_prepare_poll") or {}
+        during_risk["phase"] = poll.get("phase")
+        return _low_risk()
+
+    monkeypatch.setattr("bigas.tickets.releases.lock_release_for_new_prs", _lock)
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.ensure_release_on_main",
+        lambda **kwargs: {"status": "already_on_main", "repo": "mckort/vcfieldassistant"},
+    )
+    monkeypatch.setattr("bigas.resources.devops.prepare.check_deployment_risk", _risk)
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.list_shipping_commits",
+        lambda **kwargs: {
+            "commits": [],
+            "compared": ["deploy-web-old → main"],
+            "truncated": False,
+            "errors": [],
+        },
+    )
+
+    result = run_prepare_deploy(
+        thread_id=thread["thread_id"],
+        user_message="prepare deploy VFA 0.1.0",
+    )
+    assert result["status"] == "complete"
+    assert during_risk["phase"] == "pre_check"
+    assert not chat.get_thread(thread["thread_id"]).get("pending_prepare_poll")
+    pending = chat.get_thread(thread["thread_id"]).get("pending_deploy")
+    assert pending and pending.get("kind") == "prepare"
+    blob = "\n".join(m["content"] for m in chat.list_messages(thread["thread_id"]))
+    assert "could not lock" in blob.lower()
+    assert "ruleset denied" in blob
+
+
+def test_prepare_clears_pre_check_poll_when_report_raises(monkeypatch):
+    create_release("VFA", name="0.1.0")
+    chat = get_chat_store()
+    thread = chat.create_thread("user-1", "devops")
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.ensure_release_on_main",
+        lambda **kwargs: {"status": "already_on_main", "repo": "mckort/vcfieldassistant"},
+    )
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("report failed")
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.format_version_ticket_report",
+        _boom,
+    )
+
+    try:
+        run_prepare_deploy(
+            thread_id=thread["thread_id"],
+            user_message="prepare deploy VFA 0.1.0",
+        )
+    except RuntimeError as exc:
+        assert str(exc) == "report failed"
+    else:
+        raise AssertionError("report failure should propagate")
+
+    assert not chat.get_thread(thread["thread_id"]).get("pending_prepare_poll")
+    assert not chat.get_thread(thread["thread_id"]).get("pending_prepare_polls")
+
+
+def test_poll_prepare_keeps_pre_check_phase_active():
+    from datetime import datetime, timezone
+
+    from bigas.resources.devops.prepare import set_prepare_poll
+
+    chat = get_chat_store()
+    thread = chat.create_thread("user-1", "devops")
+    set_prepare_poll(
+        thread["thread_id"],
+        {
+            "phase": "pre_check",
+            "project_key": "VFA",
+            "version": "0.153.0",
+            "started_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    result = poll_prepare_followup(thread["thread_id"], project_key="VFA")
+    assert result["active"] is True
+    assert result["status"] == "in_progress"
+    poll = chat.get_thread(thread["thread_id"]).get("pending_prepare_poll")
+    assert poll and poll.get("phase") == "pre_check"
+
+
 def test_poll_prepare_keeps_preparing_phase_active():
     from datetime import datetime, timezone
 
