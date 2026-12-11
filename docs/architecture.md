@@ -169,7 +169,7 @@ The `/mcp` endpoint in `app.py` implements Streamable HTTP MCP for Cursor, Claud
 - **GET /.well-known/mcp.json** is public.
 - **GET /.well-known/oauth-protected-resource** and **GET /.well-known/oauth-authorization-server** advertise a same-host OAuth 2.1 authorization server (DCR + PKCE). Issuer, resource, and `resource_metadata` follow the request host only when `Host` matches `SERVER_URL`, `DEFAULT_MCP_SERVER_URL`, optional `MCP_PUBLIC_ALLOWED_HOSTS`, or a `*.run.app` Cloud Run hostname; otherwise discovery falls back to `SERVER_URL`. Cursor and cron keep sending the static access key.
 
-Access control (`BIGAS_ACCESS_MODE`, `BIGAS_ACCESS_KEYS`) applies to POST `/mcp`. Clients send `X-Bigas-Access-Key`, `Authorization: Bearer <access-key>`, or a Bearer token issued by `/oauth/token`. A 401 includes `WWW-Authenticate: Bearer` with a `resource_metadata` pointer.
+Access control (`BIGAS_ACCESS_MODE`, `BIGAS_ACCESS_KEYS`) applies to POST `/mcp` and protected `/mcp/tools/*` routes. Defaults to restricted on Cloud Run and whenever `BIGAS_ENV` is not `local`; `deploy.sh` requires restricted mode and keys. Clients send `X-Bigas-Access-Key`, `Authorization: Bearer <access-key>`, or a Bearer token issued by `/oauth/token` — not URL query parameters. A 401 includes `WWW-Authenticate: Bearer` with a `resource_metadata` pointer.
 
 ### Caching (ads reports)
 

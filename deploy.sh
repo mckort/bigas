@@ -18,6 +18,12 @@ else
     exit 1
 fi
 
+if [ "${BIGAS_ACCESS_MODE:-}" != "restricted" ] || [ -z "${BIGAS_ACCESS_KEYS:-}" ]; then
+    echo "❌ Error: deploy.sh requires BIGAS_ACCESS_MODE=restricted and non-empty BIGAS_ACCESS_KEYS." >&2
+    echo "Set both in your deploy env profile (and Secret Manager) before deploying to Cloud Run." >&2
+    exit 1
+fi
+
 # Check required environment variables
 if [ -z "$GA4_PROPERTY_ID" ]; then
     echo "❌ Error: GA4_PROPERTY_ID environment variable is not set"

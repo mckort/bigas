@@ -843,9 +843,9 @@ MCP clients (Claude, Cursor, Grok Bot, etc.) connect with Streamable HTTP (JSON-
 - **GET /.well-known/oauth-protected-resource** and **GET /.well-known/oauth-authorization-server** — OAuth discovery for Claude.ai / Claude Desktop custom connectors (RFC 9728 / RFC 8414).
 - **POST /oauth/register**, **GET /oauth/authorize**, **POST /oauth/token** — Dynamic client registration, Bigas sign-in (same allowlist as chat, or an access key), and PKCE token exchange.
 
-Tools are the same as in the HTTP API. When using restricted access (`BIGAS_ACCESS_MODE=restricted`), clients may authenticate in either of these ways:
+Tools are the same as in the HTTP API. Outside explicit local dev (`BIGAS_ENV=local` on your laptop), Bigas defaults to **restricted** access; Cloud Run and `deploy.sh` always require `BIGAS_ACCESS_MODE=restricted` and `BIGAS_ACCESS_KEYS`. When access is restricted, clients may authenticate in either of these ways:
 
-- **Access key** (Cursor, Grok Bot, cron): `X-Bigas-Access-Key` or `Authorization: Bearer <key>` on `POST /mcp`.
+- **Access key** (Cursor, Grok Bot, Cloud Scheduler): send `X-Bigas-Access-Key` or `Authorization: Bearer <key>` on `POST /mcp` and protected `/mcp/tools/*` routes. **Do not** put keys in URL query parameters (`?access_key=`) — they end up in access logs.
 - **OAuth** (Claude custom connectors): leave the connector Client ID empty. Claude registers itself, you sign in on `/oauth/authorize`, and Claude sends the issued Bearer token.
 
 OAuth clients, authorization codes, and refresh tokens use the same persistence rules as chat: `CHAT_STORAGE_MODE=firestore`, or Firestore when a GCP project id is set (`FIREBASE_PROJECT_ID`, `GOOGLE_PROJECT_ID`, or `GOOGLE_CLOUD_PROJECT` on Cloud Run). Set `MCP_OAUTH_TOKEN_SECRET` (or rely on `BIGAS_ACCESS_KEYS`) in production; optional `MCP_OAUTH_ALLOWED_HTTPS_REDIRECTS` extends HTTPS callback allowlists beyond Claude defaults.
@@ -1381,6 +1381,7 @@ Working on Bigas with an AI agent? [AGENTS.md](AGENTS.md) has the layout, comman
 ## Security
 
 - Never commit `.env` or service account JSON files — both are in `.gitignore`
+- **Access control:** Bigas defaults to `BIGAS_ACCESS_MODE=restricted` on Cloud Run and whenever `BIGAS_ENV` is not `local`. Only local setup (`python scripts/setup.py`, which writes `BIGAS_ENV=local`) defaults to open mode without an explicit override. `deploy.sh` refuses to deploy unless `BIGAS_ACCESS_MODE=restricted` and `BIGAS_ACCESS_KEYS` are set. Pass keys in `X-Bigas-Access-Key` or `Authorization: Bearer` headers only — query-string keys are rejected.
 - Service accounts use minimal required permissions
 - All external communication is HTTPS
 - API keys and webhook URLs are automatically redacted from error messages
