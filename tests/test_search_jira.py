@@ -49,6 +49,10 @@ def test_extract_jql_project_keys():
     assert extract_jql_project_keys('project = VFA AND type = Bug') == ["VFA"]
     assert extract_jql_project_keys('project in (VFA, WAYW)') == ["VFA", "WAYW"]
     assert extract_jql_project_keys("project in ('BIG', \"GPWW\")") == ["BIG", "GPWW"]
+    assert extract_jql_project_keys('project = "GPW-PROD" AND statusCategory != Done') == [
+        "GPW-PROD"
+    ]
+    assert extract_jql_project_keys("project = GPW-PROD AND type = Bug") == ["GPW-PROD"]
     assert extract_jql_project_keys("type = Bug") == []
 
 
@@ -68,8 +72,35 @@ def test_scope_jql_preserves_order_by():
 def test_scope_jql_keeps_allowed_project():
     assert (
         scope_jql_to_portfolio("project = VFA AND type = Bug", allowed=["VFA", "WAYW"])
-        == "(project = VFA AND type = Bug) AND project in (VFA, WAYW)"
+        == "(project = VFA AND type = Bug) AND project in (VFA)"
     )
+
+
+def test_scope_jql_hyphenated_project():
+    jql = scope_jql_to_portfolio(
+        'project = "GPW-PROD" AND statusCategory != Done',
+        allowed=["VFA", "GPW-PROD"],
+    )
+    assert "GPW-PROD" in jql
+    assert "GPW)" not in jql
+
+
+def test_scope_jql_project_key_argument():
+    jql = scope_jql_to_portfolio(
+        "statusCategory != Done",
+        allowed=["VFA", "GPW-PROD"],
+        project_key="GPW-PROD",
+    )
+    assert jql == "(statusCategory != Done) AND project in (GPW-PROD)"
+
+
+def test_scope_jql_project_key_conflicts_with_jql():
+    with pytest.raises(SearchJiraError, match="conflicts"):
+        scope_jql_to_portfolio(
+            'project = "GPW-PROD" AND status = Open',
+            allowed=["VFA", "BIG"],
+            project_key="BIG",
+        )
 
 
 def test_scope_jql_rejects_unknown_project():
@@ -117,6 +148,33 @@ def test_search_jira_internal_board(monkeypatch):
         jql=f'project = VFA AND updated >= {datetime.now(timezone.utc).strftime("%Y-%m-%d")}'
     )
     assert dated["count"] >= 1
+
+
+def test_search_jira_internal_board_project_key_scopes(monkeypatch):
+    from bigas.tickets.store import MemoryTicketStore
+
+    store = MemoryTicketStore()
+    vfa_board = store.create_board("u1", name="VFA Board", project_key="VFA")
+    gpw_board = store.create_board("u2", name="GPW Prod", project_key="GPW-PROD")
+    vfa_ticket = store.create_ticket(vfa_board["board_id"], title="VFA only")
+    gpw_ticket = store.create_ticket(gpw_board["board_id"], title="GPW prod only")
+    monkeypatch.setattr("bigas.tickets.config.use_internal_board", lambda: True)
+    monkeypatch.setattr(
+        "bigas.resources.product.search_jira.internal.get_ticket_store",
+        lambda: store,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.product.search_jira.service.allowed_project_keys",
+        lambda: ["VFA", "GPW-PROD"],
+    )
+    result = SearchJiraService().search(
+        jql="statusCategory != Done",
+        project_key="GPW-PROD",
+        max_results=25,
+    )
+    keys = {row["key"] for row in result["issues"]}
+    assert gpw_ticket["key"] in keys
+    assert vfa_ticket["key"] not in keys
 
 
 def test_search_jira_returns_compact_issues(monkeypatch):

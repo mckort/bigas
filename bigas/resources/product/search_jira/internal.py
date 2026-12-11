@@ -259,6 +259,7 @@ def search_internal_board(
     jql: str,
     allowed_keys: Sequence[str],
     max_results: int,
+    scope_project_keys: Optional[Sequence[str]] = None,
     assignee: Optional[str] = None,
     reporter: Optional[str] = None,
     unclaimed_only: bool = False,
@@ -270,20 +271,23 @@ def search_internal_board(
         filters["reporter"] = reporter.strip()
     if unclaimed_only:
         filters["unclaimed_only"] = True
-    mentioned = filters.get("project_keys") or []
     allowed = [k.strip().upper() for k in allowed_keys if str(k).strip()]
-    if mentioned:
-        unknown = [k for k in mentioned if k not in set(allowed)]
-        if unknown:
-            raise SearchJiraError(
-                "JQL references projects outside the portfolio: "
-                + ", ".join(unknown)
-                + ". Allowed: "
-                + ", ".join(allowed)
-            )
-        projects = mentioned
+    if scope_project_keys is not None:
+        projects = [k.strip().upper() for k in scope_project_keys if str(k).strip()]
     else:
-        projects = allowed
+        mentioned = filters.get("project_keys") or []
+        if mentioned:
+            unknown = [k for k in mentioned if k not in set(allowed)]
+            if unknown:
+                raise SearchJiraError(
+                    "JQL references projects outside the portfolio: "
+                    + ", ".join(unknown)
+                    + ". Allowed: "
+                    + ", ".join(allowed)
+                )
+            projects = mentioned
+        else:
+            projects = allowed
     store = get_ticket_store()
     rows: List[Dict[str, Any]] = []
     for key in projects:
