@@ -1,0 +1,71 @@
+"""Unit tests for safe .env editing (BIGAS_MODULES and module placeholders)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from bigas.cli.env_editor import (
+    ensure_module_placeholders,
+    env_keys_in_text,
+    get_bigas_modules_from_text,
+    read_env_text,
+    set_bigas_modules_in_text,
+    write_env_text,
+)
+from bigas.modules.registry import get_module, reset_registry_cache_for_tests
+
+
+@pytest.fixture(autouse=True)
+def _fresh_registry():
+    reset_registry_cache_for_tests()
+    yield
+    reset_registry_cache_for_tests()
+
+
+def test_set_bigas_modules_updates_existing_line():
+    text = "FOO=1\nBIGAS_MODULES=core\nBAR=2\n"
+    out = set_bigas_modules_in_text(text, ["core", "gateway"])
+    assert "BIGAS_MODULES=core,gateway" in out.replace(" ", "")
+    assert "FOO=1" in out
+    assert get_bigas_modules_from_text(out) == ["core", "gateway"]
+
+
+def test_set_bigas_modules_appends_when_missing():
+    out = set_bigas_modules_in_text("", ["product"])
+    assert "BIGAS_MODULES=product" in out
+
+
+def test_enable_placeholders_skip_existing_keys(tmp_path: Path):
+    env = tmp_path / ".env"
+    secret = "TOP_SECRET_VALUE"
+    env.write_text(f"BIGAS_MODULES=core\nGEMINI_API_KEY={secret}\n", encoding="utf-8")
+    text = read_env_text(env)
+    manifest = get_module("core")
+    out, result = ensure_module_placeholders(text, manifest)
+    assert "GEMINI_API_KEY" in result.already_present
+    assert "GEMINI_API_KEY" not in result.added
+    assert out.count("GEMINI_API_KEY=") == 1
+
+
+def test_enable_placeholders_add_missing_with_comments(tmp_path: Path):
+    env = tmp_path / ".env"
+    env.write_text("BIGAS_MODULES=gateway\n", encoding="utf-8")
+    manifest = get_module("gateway")
+    out, result = ensure_module_placeholders(read_env_text(env), manifest)
+    assert "BIGAS_AGENT_GATEWAY=" in out
+    assert "BIGAS_AGENT_GATEWAY" in result.added
+    assert env_keys_in_text(out)
+
+
+def test_disable_preserves_secret_values(tmp_path: Path):
+    env = tmp_path / ".env"
+    env.write_text(
+        "BIGAS_MODULES=core,gateway\nBIGAS_AGENT_GATEWAY=on\n",
+        encoding="utf-8",
+    )
+    text = set_bigas_modules_in_text(read_env_text(env), ["core"])
+    write_env_text(env, text)
+    saved = env.read_text(encoding="utf-8")
+    assert "BIGAS_AGENT_GATEWAY=on" in saved
+    assert get_bigas_modules_from_text(saved) == ["core"]
