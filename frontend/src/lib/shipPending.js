@@ -4,8 +4,8 @@ function shipKey(row) {
 
 /**
  * Keep Next deploy rows when the new payload has not compared git yet.
- * Shell and timed-out freshness send ahead=null with an empty pending list;
- * that must not wipe a list the user already has on screen or in cache.
+ * Shell and needs send ahead=null. That must not wipe a pending list already
+ * on screen, or a known ahead flag (true or false) and its latest deploy.
  */
 export function mergeShipPending(prevShip, nextShip) {
   const prevRows = Array.isArray(prevShip) ? prevShip : []
@@ -15,17 +15,27 @@ export function mergeShipPending(prevShip, nextShip) {
   return nextRows.map((row) => {
     const prev = prevByKey.get(shipKey(row))
     if (!prev) return row
+    // A payload that already compared git wins, including ahead=false.
     if (row.ahead === false || row.ahead === true) return row
     const nextPending = Array.isArray(row.pending) ? row.pending : []
     const prevPending = Array.isArray(prev.pending) ? prev.pending : []
-    if (nextPending.length > 0 || prevPending.length === 0) return row
-    return {
-      ...row,
-      pending: prevPending,
-      pending_count: prev.pending_count ?? prevPending.length,
-      deploy_ready: Boolean(prev.deploy_ready || row.deploy_ready),
-      ahead: row.ahead ?? null,
+    const keepPending = nextPending.length === 0 && prevPending.length > 0
+    const keepAhead = prev.ahead === true || prev.ahead === false
+    if (!keepPending && !keepAhead) return row
+    const merged = { ...row }
+    if (keepPending) {
+      merged.pending = prevPending
+      merged.pending_count = prev.pending_count ?? prevPending.length
+      merged.deploy_ready = Boolean(prev.deploy_ready || row.deploy_ready)
     }
+    if (keepAhead) {
+      merged.ahead = prev.ahead
+      if (row.latest == null && prev.latest != null) merged.latest = prev.latest
+      if (row.latest_deploy == null && prev.latest_deploy != null) {
+        merged.latest_deploy = prev.latest_deploy
+      }
+    }
+    return merged
   })
 }
 
