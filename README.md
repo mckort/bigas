@@ -587,7 +587,7 @@ From here: wire up [Jira automation](#walkthrough-from-jira-card-to-merged-pr) f
 | `CHAT_AUTH_MODE` | `dev` (local token) or `firebase` (Firebase Auth JWT). Dev tokens are never accepted in Firebase mode. |
 | `CHAT_STORAGE_MODE` | `memory` (local) or `firestore` (production) |
 | `CHAT_DEV_TOKEN` | Required when `CHAT_AUTH_MODE=dev` (no in-app default). `scripts/setup.py` writes `bigas-dev-token` for local `.env`. |
-| `CHAT_ALLOWED_EMAILS` | Comma-separated emails allowed to use chat in Firebase mode. Set to `*` to allow any Firebase user while keeping `CHAT_ADMIN_EMAILS` for admin-only actions. Falls back to `CHAT_ADMIN_EMAILS` if unset. Empty both = any Firebase user. |
+| `CHAT_ALLOWED_EMAILS` | Comma-separated emails allowed to use chat in Firebase mode. Set to `*` to allow any Firebase user while keeping `CHAT_ADMIN_EMAILS` for admin-only actions. Falls back to `CHAT_ADMIN_EMAILS` if unset. `CHAT_ADMIN_EMAILS` is required in Firebase mode, so open access needs `CHAT_ALLOWED_EMAILS=*`. |
 | `CHAT_ADMIN_EMAILS` | **Required** when `CHAT_AUTH_MODE=firebase` (app refuses to start without it). Comma-separated owner/admin emails; also gates global agent config updates. Defaults to `dev@bigas.local` in dev auth mode only. |
 | `FIREBASE_PROJECT_ID` | Firebase/GCP project for Auth + Firestore (often the same as `GOOGLE_PROJECT_ID`; Cloud Run also sets `GOOGLE_CLOUD_PROJECT`) |
 | `BIGAS_AGENT_GATEWAY` | `on` to give outside agents (Grok, scripts) limited access with approvals. Off by default; needs `BIGAS_ACCESS_MODE=restricted`. [docs/agent-gateway.md](docs/agent-gateway.md) |
