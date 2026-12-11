@@ -135,6 +135,21 @@ def instance_checks() -> List[Check]:
     else:
         checks.append(Check("chat_mode", "ok", f"Chat storage {storage}, auth {auth}"))
 
+    from bigas.chat.auth import chat_admin_emails, chat_auth_mode
+
+    if chat_auth_mode() == "firebase" and not chat_admin_emails():
+        checks.append(
+            Check(
+                "chat_admin_emails",
+                "fail",
+                "CHAT_ADMIN_EMAILS is required when using Firebase auth.",
+                "Set CHAT_ADMIN_EMAILS to at least one owner email (comma-separated). "
+                "Dev tokens are not accepted in Firebase mode.",
+            )
+        )
+    elif chat_auth_mode() == "firebase":
+        checks.append(Check("chat_admin_emails", "ok", "CHAT_ADMIN_EMAILS set for Firebase auth"))
+
     if _set("BIGAS_ACCESS_KEYS"):
         checks.append(Check("access_keys", "ok", "BIGAS_ACCESS_KEYS set (GitHub workflows use one as BIGAS_API_KEY)"))
     else:

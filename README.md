@@ -584,10 +584,11 @@ From here: wire up [Jira automation](#walkthrough-from-jira-card-to-merged-pr) f
 | `REDDIT_AD_ACCOUNT_ID` | Default Reddit ad account ID |
 | `CHAT_ENABLED` | Enable web chat UI and API (default: `true`) |
 | `GA4_MEASUREMENT_ID` | Optional GA4 **measurement ID** (`G-…`) for the Bigas web app. When set, chat and board send the `weekly_active_founder` event (once per ISO week per browser) so OKRs can track product engagement instead of raw sessions. Exposed to the SPA via `GET /api/auth/config`. |
-| `CHAT_AUTH_MODE` | `dev` (local token) or `firebase` (Firebase Auth JWT) |
+| `CHAT_AUTH_MODE` | `dev` (local token) or `firebase` (Firebase Auth JWT). Dev tokens are never accepted in Firebase mode. |
 | `CHAT_STORAGE_MODE` | `memory` (local) or `firestore` (production) |
+| `CHAT_DEV_TOKEN` | Required when `CHAT_AUTH_MODE=dev` (no in-app default). `scripts/setup.py` writes `bigas-dev-token` for local `.env`. |
 | `CHAT_ALLOWED_EMAILS` | Comma-separated emails allowed to use chat in Firebase mode. Set to `*` to allow any Firebase user while keeping `CHAT_ADMIN_EMAILS` for admin-only actions. Falls back to `CHAT_ADMIN_EMAILS` if unset. Empty both = any Firebase user. |
-| `CHAT_ADMIN_EMAILS` | Comma-separated emails allowed to update global agent configs (defaults to `dev@bigas.local` in dev auth mode) |
+| `CHAT_ADMIN_EMAILS` | **Required** when `CHAT_AUTH_MODE=firebase` (app refuses to start without it). Comma-separated owner/admin emails; also gates global agent config updates. Defaults to `dev@bigas.local` in dev auth mode only. |
 | `FIREBASE_PROJECT_ID` | Firebase/GCP project for Auth + Firestore (often the same as `GOOGLE_PROJECT_ID`; Cloud Run also sets `GOOGLE_CLOUD_PROJECT`) |
 | `BIGAS_AGENT_GATEWAY` | `on` to give outside agents (Grok, scripts) limited access with approvals. Off by default; needs `BIGAS_ACCESS_MODE=restricted`. [docs/agent-gateway.md](docs/agent-gateway.md) |
 | `DISCORD_WEBHOOK_URL_GATEWAY` | Optional. Discord webhook for agent approval requests (defaults to the Chief of Staff, then Product webhook) |

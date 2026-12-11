@@ -1,11 +1,15 @@
 """Firebase JWT verification and dev-mode auth for the chat API."""
 from __future__ import annotations
 
+import hmac
+import logging
 import os
 from functools import wraps
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from flask import g, jsonify, request
+
+logger = logging.getLogger(__name__)
 
 _firebase_initialized = False
 
@@ -38,11 +42,44 @@ def _init_firebase() -> bool:
         return False
 
 
+def _is_local_runtime() -> bool:
+    if os.environ.get("K_SERVICE"):
+        return False
+    env = (os.environ.get("BIGAS_ENV") or "").strip().lower()
+    return env in ("", "local", "test")
+
+
 def chat_auth_mode() -> str:
     mode = (os.environ.get("CHAT_AUTH_MODE") or "").strip().lower()
     if mode in ("dev", "firebase"):
         return mode
-    return "firebase" if _init_firebase() else "dev"
+    if _init_firebase():
+        return "firebase"
+    if _is_local_runtime():
+        logger.warning(
+            "Firebase auth is not configured; falling back to dev auth mode for local runtime."
+        )
+        return "dev"
+    logger.error(
+        "Firebase auth initialization failed in a non-local environment; refusing dev auth fallback."
+    )
+    return "firebase"
+
+
+def validate_chat_auth_config() -> None:
+    """Refuse startup when Firebase mode has no admin emails configured."""
+    if chat_auth_mode() != "firebase":
+        return
+    if not chat_admin_emails():
+        raise RuntimeError(
+            "CHAT_ADMIN_EMAILS must be set with at least one admin email when running "
+            "in Firebase auth mode."
+        )
+
+
+def reset_chat_auth_state_for_tests() -> None:
+    global _firebase_initialized
+    _firebase_initialized = False
 
 
 def verify_firebase_token(token: str) -> Optional[Dict[str, Any]]:
@@ -61,10 +98,13 @@ def verify_firebase_token(token: str) -> Optional[Dict[str, Any]]:
 
 
 def verify_dev_token(token: str) -> Optional[Dict[str, Any]]:
-    expected = (os.environ.get("CHAT_DEV_TOKEN") or "bigas-dev-token").strip()
-    if token and token == expected:
-        return {"uid": "dev-user", "email": "dev@bigas.local"}
-    return None
+    expected = (os.environ.get("CHAT_DEV_TOKEN") or "").strip()
+    if not expected or not token:
+        return None
+    provided = token.strip().encode("utf-8")
+    if not hmac.compare_digest(provided, expected.encode("utf-8")):
+        return None
+    return {"uid": "dev-user", "email": "dev@bigas.local"}
 
 
 def authenticate_request() -> Tuple[Optional[Dict[str, Any]], Optional[Any]]:
@@ -75,8 +115,6 @@ def authenticate_request() -> Tuple[Optional[Dict[str, Any]], Optional[Any]]:
 
     mode = chat_auth_mode()
     user = verify_firebase_token(token) if mode == "firebase" else verify_dev_token(token)
-    if not user and mode == "firebase":
-        user = verify_dev_token(token)
     if not user:
         return None, (jsonify({"error": "Invalid or expired token"}), 401)
     if not is_chat_allowed(user):
