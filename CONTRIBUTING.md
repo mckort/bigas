@@ -56,9 +56,10 @@ If you have an idea for a new feature or an enhancement to an existing one, plea
 1. Ensure you have forked the repo and created a feature branch from `main` as described in [Fork to contribute](#fork-to-contribute).
 2. If you've added code that should be tested, add tests.
 3. If you've changed APIs, update the documentation.
-4. Ensure the test suite passes.
-5. Make sure your code lints.
-6. Issue that pull request!
+4. Ensure the test suite passes locally: `python -m pytest tests/ -q`.
+5. CI must be green before merge. The **CI** workflow runs pytest, `pip-audit`, frontend build, and `npm audit` on every pull request and push to `main`.
+6. Make sure your code lints.
+7. Issue that pull request!
 
 ## Adding New Data Providers
 

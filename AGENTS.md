@@ -63,9 +63,10 @@ python -m pytest tests/ -q                       # all tests
 python -m pytest tests/test_cockpit.py -q        # one file
 cd frontend && npm install && npm run build      # frontend (Flask serves frontend/dist)
 python run_core.py                               # local server on :8080
+pip-audit -r requirements.txt                    # production dependency audit (also in CI)
 ```
 
-Some `tests/test_chat.py` tests fail on `main` because their fake LLM clients predate the `max_tokens` argument. Compare against `main` before assuming you broke them.
+CI (`.github/workflows/ci.yml`) runs on every pull request and push to `main`: pytest, `pip-audit`, frontend `npm run build`, and `npm audit`. **All CI checks must pass before merging.**
 
 ## Conventions
 
