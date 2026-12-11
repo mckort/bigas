@@ -24,6 +24,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_EMAIL_SYNC_USER_UID` | Optional |  | `` |  |
 | `BIGAS_ENV` | Optional |  | `` |  |
 | `BIGAS_FEATURES` | Optional |  | `` |  |
+| `BIGAS_MODULES` | Optional |  | `` |  |
 | `BIGAS_FOUNDER_NAME` | Optional |  | `` |  |
 | `BIGAS_JIRA_AI_DAILY_QUOTA` | Optional |  | `` |  |
 | `BIGAS_JIRA_ALLOW_BODY_WEBHOOK_SECRET` | Optional |  | `your_bigas_jira_allow_body_webhook_secret_here` |  |

@@ -5,7 +5,7 @@ import logging
 import os
 from pathlib import Path
 
-from bigas.features import features_payload, filter_agents
+from bigas.features import features_payload, filter_agents, modules_payload
 from flask import Blueprint, g, jsonify, request, send_file, send_from_directory
 
 from bigas.access import require_bigas_access_key
@@ -73,6 +73,7 @@ def auth_config():
             },
             "analytics": {"measurementId": measurement_id} if measurement_id else {},
             "features": features_payload(),
+            "modules": modules_payload(),
         }
     )
 

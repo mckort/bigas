@@ -1,25 +1,4 @@
-"""Optional product areas, switched with ``BIGAS_FEATURES``.
-
-The core loop is always on: cockpit, board, chat with Product, CTO, CFO and
-DevOps, deploys, and the weekly update. A few areas are optional:
-
-``marketing``
-    Marketing Analyst agent, GA4 and paid-ads reports (Google, Meta,
-    LinkedIn, Reddit).
-``objectives``
-    The ``/objectives`` OKR page and the Monday OKR pulse.
-``outreach``
-    Board email outreach. Also needs ``ENABLE_OUTBOUND_EMAIL=true``.
-
-``BIGAS_FEATURES`` unset (or ``all``) keeps every area on, so existing
-deployments are unchanged. Set it to a comma-separated list to keep only
-those optional areas, e.g. ``BIGAS_FEATURES=objectives`` or
-``BIGAS_FEATURES=none`` for the core loop only.
-
-Hiding an area removes it from the UI, the agent list and the tools chat
-agents can see. HTTP endpoints stay registered, so Cloud Scheduler jobs and
-MCP clients you already run keep working.
-"""
+"""Optional product areas and module-aware UI/tool filtering."""
 from __future__ import annotations
 
 from typing import Dict, FrozenSet, Iterable, List
@@ -76,11 +55,16 @@ FEATURE_TOOLS: Dict[str, FrozenSet[str]] = {
     ),
 }
 
-# Chat agents that belong to an optional area.
 FEATURE_AGENTS: Dict[str, str] = {"marketing": "marketing"}
 
+_OPTIONAL_FEATURE_MODULES = {
+    "marketing": "marketing",
+    "objectives": "product",
+    "outreach": "outreach",
+}
 
-def enabled_features() -> FrozenSet[str]:
+
+def _legacy_enabled_features() -> FrozenSet[str]:
     from bigas.core.settings import get_core_config
 
     raw = (get_core_config().bigas_features or "").strip().lower()
@@ -92,10 +76,32 @@ def enabled_features() -> FrozenSet[str]:
     return frozenset(OPTIONAL_FEATURES & picked)
 
 
+def enabled_features() -> FrozenSet[str]:
+    """Optional UI areas on for the frontend (marketing, objectives, outreach)."""
+    from bigas.modules.resolver import bigas_modules_explicit
+
+    if bigas_modules_explicit():
+        from bigas.modules.active import get_active_modules
+
+        active = get_active_modules()
+        on: set[str] = set()
+        for feature, module_name in _OPTIONAL_FEATURE_MODULES.items():
+            if module_name in active:
+                on.add(feature)
+        return frozenset(on)
+    return _legacy_enabled_features()
+
+
+def modules_payload() -> List[str]:
+    from bigas.modules.active import get_active_modules
+
+    return sorted(get_active_modules())
+
+
 def feature_enabled(name: str) -> bool:
     key = (name or "").strip().lower()
     if key not in OPTIONAL_FEATURES:
-        return True  # core areas cannot be switched off
+        return True
     return key in enabled_features()
 
 
@@ -106,7 +112,17 @@ def features_payload() -> Dict[str, bool]:
 
 
 def hidden_tool_names() -> FrozenSet[str]:
-    hidden: set = set()
+    hidden: set[str] = set()
+    from bigas.modules.registry import get_tool_module_map
+    from bigas.modules.resolver import bigas_modules_explicit
+
+    if bigas_modules_explicit():
+        from bigas.modules.active import get_active_modules
+
+        active = get_active_modules()
+        for tool, mod in get_tool_module_map().items():
+            if mod not in active:
+                hidden.add(tool.strip().lower())
     for feature, names in FEATURE_TOOLS.items():
         if not feature_enabled(feature):
             hidden.update(names)
@@ -114,13 +130,30 @@ def hidden_tool_names() -> FrozenSet[str]:
 
 
 def hidden_agent_ids() -> FrozenSet[str]:
-    return frozenset(
-        agent for feature, agent in FEATURE_AGENTS.items() if not feature_enabled(feature)
-    )
+    hidden: set[str] = set()
+    from bigas.modules.resolver import bigas_modules_explicit
+
+    if bigas_modules_explicit():
+        from bigas.modules.active import get_active_modules
+        from bigas.modules.bootstrap import agents_for_modules
+        from bigas.modules.registry import load_all_manifests
+
+        active = get_active_modules()
+        all_agents = {
+            agent
+            for manifest in load_all_manifests().values()
+            for agent in manifest.agents
+        }
+        # An agent listed on both an active and an inactive module stays visible.
+        hidden.update(all_agents - set(agents_for_modules(active)))
+    for feature, agent in FEATURE_AGENTS.items():
+        if not feature_enabled(feature):
+            hidden.add(agent)
+    return frozenset(hidden)
 
 
 def filter_tools(tools: Iterable[Dict]) -> List[Dict]:
-    """Drop tools that belong to a switched-off area."""
+    """Drop tools that belong to a switched-off area or disabled module."""
     hidden = hidden_tool_names()
     if not hidden:
         return list(tools)

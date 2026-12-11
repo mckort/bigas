@@ -259,14 +259,39 @@ def instance_checks() -> List[Check]:
             Check("agent_gateway", "info", "Agent gateway off (BIGAS_AGENT_GATEWAY). Outside agents need your full access key.")
         )
 
-    on = sorted(enabled_features())
-    checks.append(
-        Check(
-            "features",
-            "info",
-            f"Optional areas on: {', '.join(on) if on else 'none'} (BIGAS_FEATURES={os.environ.get('BIGAS_FEATURES') or 'unset = all'})",
-        )
+    from bigas.modules.active import get_active_modules
+    from bigas.modules.resolver import bigas_modules_explicit
+
+    modules_note = (os.environ.get("BIGAS_MODULES") or "").strip() or (
+        "all (unset)" if not bigas_modules_explicit() else ""
     )
+    try:
+        # Refresh before enabled_features() so an in-process BIGAS_MODULES
+        # change is not hidden by the process-wide cache.
+        active_label = ", ".join(
+            sorted(get_active_modules(force_refresh=True))
+        )
+        on = sorted(enabled_features())
+    except ValueError as exc:
+        # An invalid BIGAS_MODULES must be a doctor failure, not a crash.
+        checks.append(
+            Check(
+                "features",
+                "fail",
+                f"BIGAS_MODULES is invalid: {exc}",
+                "Set BIGAS_MODULES to module names such as core,finance, or unset it to enable every module.",
+            )
+        )
+    else:
+        checks.append(
+            Check(
+                "features",
+                "info",
+                f"Active modules: {active_label}; optional UI areas: "
+                f"{', '.join(on) if on else 'none'} (BIGAS_MODULES={modules_note or 'unset'}, "
+                f"BIGAS_FEATURES={os.environ.get('BIGAS_FEATURES') or 'unset'})",
+            )
+        )
     return checks
 
 

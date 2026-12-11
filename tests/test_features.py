@@ -27,6 +27,7 @@ from bigas import features
     ],
 )
 def test_enabled_features(monkeypatch, raw, expected):
+    monkeypatch.delenv("BIGAS_MODULES", raising=False)
     if raw is None:
         monkeypatch.delenv("BIGAS_FEATURES", raising=False)
     else:
@@ -35,18 +36,76 @@ def test_enabled_features(monkeypatch, raw, expected):
 
 
 def test_core_areas_cannot_be_switched_off(monkeypatch):
+    monkeypatch.delenv("BIGAS_MODULES", raising=False)
     monkeypatch.setenv("BIGAS_FEATURES", "none")
     assert features.feature_enabled("board")
     assert features.feature_enabled("devops")
     assert not features.feature_enabled("marketing")
 
 
+def test_hidden_tool_names_are_normalized(monkeypatch):
+    from bigas.modules import active
+
+    monkeypatch.setenv("BIGAS_MODULES", "core")
+    monkeypatch.delenv("BIGAS_FEATURES", raising=False)
+    active.reset_active_modules_for_tests()
+    try:
+        monkeypatch.setattr(
+            "bigas.modules.registry.get_tool_module_map",
+            lambda: {" FakeTool ": "marketing"},
+        )
+        assert "faketool" in features.hidden_tool_names()
+    finally:
+        active.reset_active_modules_for_tests()
+
+
 def test_filters_hide_marketing_tools_and_agent(monkeypatch):
+    monkeypatch.delenv("BIGAS_MODULES", raising=False)
     monkeypatch.setenv("BIGAS_FEATURES", "objectives")
     tools = [{"name": "weekly_analytics_report"}, {"name": "trigger_deployment"}, {"name": "weekly_okr_pulse"}]
     assert [t["name"] for t in features.filter_tools(tools)] == ["trigger_deployment", "weekly_okr_pulse"]
     agents = [{"agent_id": "marketing"}, {"agent_id": "devops"}]
     assert [a["agent_id"] for a in features.filter_agents(agents)] == ["devops"]
+
+
+def test_hidden_agent_ids_keeps_agents_shared_with_an_active_module(monkeypatch):
+    import bigas.modules.bootstrap as module_bootstrap
+    from bigas.modules import active
+    from bigas.modules.registry import ModuleManifest, reset_registry_cache_for_tests
+
+    manifests = {
+        "core": ModuleManifest(
+            name="core",
+            title="Core",
+            summary="Core",
+            agents=("shared", "chief_of_staff"),
+        ),
+        "marketing": ModuleManifest(
+            name="marketing",
+            title="Marketing",
+            summary="Marketing",
+            agents=("shared", "marketing"),
+        ),
+    }
+
+    def _load():
+        return manifests
+
+    # Import bootstrap before patching so monkeypatch restores the real loader.
+    monkeypatch.setenv("BIGAS_MODULES", "core")
+    monkeypatch.delenv("BIGAS_FEATURES", raising=False)
+    active.reset_active_modules_for_tests()
+    reset_registry_cache_for_tests()
+    monkeypatch.setattr("bigas.modules.registry.load_all_manifests", _load)
+    monkeypatch.setattr(module_bootstrap, "load_all_manifests", _load)
+    try:
+        hidden = features.hidden_agent_ids()
+    finally:
+        active.reset_active_modules_for_tests()
+        reset_registry_cache_for_tests()
+    assert "shared" not in hidden
+    assert "chief_of_staff" not in hidden
+    assert "marketing" in hidden
 
 
 def test_chief_drops_disabled_specialist(monkeypatch):

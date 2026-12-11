@@ -87,6 +87,10 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: BIGAS_MODULES
+    example: ''
+    help: ''
+    where_to_get: ''
   - name: BIGAS_FOUNDER_NAME
     example: ''
     help: ''

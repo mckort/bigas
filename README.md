@@ -316,7 +316,9 @@ The core loop is always on: cockpit, board, chat with Product, CTO, CFO and DevO
 | `objectives` | `/objectives` (OKRs) and the Monday OKR pulse |
 | `outreach` | Board email outreach (also needs `ENABLE_OUTBOUND_EMAIL=true`) |
 
-`BIGAS_FEATURES` unset keeps all three on. `BIGAS_FEATURES=none` keeps only the core loop; `BIGAS_FEATURES=objectives` keeps just Objectives. A switched-off area disappears from the UI, the agent list and the tools chat agents can use. Its HTTP endpoints stay up, so scheduled jobs and MCP clients keep working.
+`BIGAS_FEATURES` unset keeps all three on in the UI. `BIGAS_FEATURES=none` hides all three optional areas in chat and the cockpit; routes stay registered until you use `BIGAS_MODULES`.
+
+`BIGAS_MODULES` (preferred) limits what the server loads: blueprints, MCP tools, agents and Cloud Scheduler job endpoints. Unset or `all` matches existing deployments. Example: `BIGAS_MODULES=core,finance` runs the core loop plus the CFO agent and finance tools; marketing routes return 404. List manifests with `python -m bigas.modules.registry --validate`.
 
 ---
 
@@ -565,7 +567,8 @@ From here: wire up [Jira automation](#walkthrough-from-jira-card-to-merged-pr) f
 | `BIGAS_JIRA_AUTOMATION_ALLOWED_PROJECTS` | Projects whose cards may run AI steps. Unset: every project in `JIRA_PROJECT_KEY(S)` |
 | `BIGAS_PROJECT_NAME_MAP` | Display names, e.g. `ACME:Acme Shop` (cockpit, chat) |
 | `BIGAS_STAGING_ENV_MAP` | JSON staging-rehearsal environments. Format: [docs/agent-setup.md](docs/agent-setup.md#4-release-models) |
-| `BIGAS_FEATURES` | Optional areas to keep: `marketing`, `objectives`, `outreach`, `none` or `all` (default). See [Keep it focused](#keep-it-focused-optional-areas) |
+| `BIGAS_MODULES` | Modules to enable: `all` (default), `core`, or a comma list (`core,finance`, `core,development,product,marketing`, …). Disables routes and MCP tools for modules that are off. |
+| `BIGAS_FEATURES` | **Deprecated.** Optional UI areas when `BIGAS_MODULES` is unset: `marketing`, `objectives`, `outreach`, `none` or `all`. See [Keep it focused](#keep-it-focused-optional-areas) |
 | `BIGAS_PUBLIC_URL` | Public Bigas URL. Only read by `scripts/connect_repo.py` and `scripts/bigas_doctor.py` |
 | `BIGAS_WORKFLOW_SOURCE` | Reusable review workflow repo for new repos, default `mckort/bigas@main`. Set to your fork, e.g. `you/bigas@main` |
 | `USE_INTERNAL_BOARD` | `true` (default, even if `JIRA_*` is set) uses the native `/board`; set `false` to drive external Jira |
