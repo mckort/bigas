@@ -34,6 +34,7 @@ PLATFORM_ENV_VARS = frozenset(
         "GCP_PROJECT",
         "GOOGLE_CLOUD_PROJECT",
         "K_SERVICE",
+        "HOST",
         "PORT",
         "PYTHONPATH",
         "ENVIRONMENT",

@@ -36,6 +36,8 @@ While Bigas implement holds an active claim and the card is still In Progress (A
 
 Prefer the terminal? `python -m bigas.gateway connect grok-growth --level propose` prints the same.
 
+To inspect whether the gateway module is enabled and configured before connecting a client, run `python -m bigas setup status --json` or `python -m bigas doctor --module gateway --json` (see README).
+
 ## Levels
 
 Pick one level per agent. Start low; you can change the level later without a new token.

@@ -42,6 +42,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_MCP_ANALYTICS_ENABLED` | Optional |  | `` |  |
 | `BIGAS_MCP_ANALYTICS_LOG_ARGS` | Optional |  | `` |  |
 | `BIGAS_MCP_ANALYTICS_PERSIST` | Optional |  | `` |  |
+| `BIGAS_MODULES` | Optional | Fas 2 capability modules (see bigas/modules/*/module.yaml). Unset or all = every module. none or an empty value = no modules. | `all` |  |
 | `BIGAS_PROJECT_BRANCH_MAPPING` | Optional |  | `` |  |
 | `BIGAS_PROJECT_LOCAL_PATH_MAP` | Optional |  | `` |  |
 | `BIGAS_PROJECT_NAME_MAP` | Optional |  | `` |  |
