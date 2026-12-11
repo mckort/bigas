@@ -610,7 +610,7 @@ From here: wire up [Jira automation](#walkthrough-from-jira-card-to-merged-pr) f
 | `OUTBOUND_EMAIL_SEND_DELAY_SECONDS` | Pause between bulk sends (default `1.5`) to reduce provider throttling |
 | `BOARD_EMAIL_SECRET` | Optional secret for encrypting board SMTP passwords at rest (defaults to first access key) |
 
-Per-feature model overrides: `BIGAS_MARKETING_LLM_MODEL`, `BIGAS_RELEASE_NOTES_MODEL`, `BIGAS_PROGRESS_UPDATES_MODEL`, `BIGAS_CTO_PR_REVIEW_MODEL`, `BIGAS_CFO_AI_USAGE_MODEL`, `BIGAS_JIRA_RESEARCH_MODEL`, `BIGAS_CHAT_MODEL`. See `env.example` and `bigas/llm/README.md`.
+Per-feature model overrides: `BIGAS_MARKETING_LLM_MODEL`, `BIGAS_RELEASE_NOTES_MODEL`, `BIGAS_PROGRESS_UPDATES_MODEL`, `BIGAS_CTO_PR_REVIEW_MODEL`, `BIGAS_CFO_AI_USAGE_MODEL`, `BIGAS_JIRA_RESEARCH_MODEL`, `BIGAS_CHAT_MODEL`. See `env.example`, the generated reference [`docs/reference/env.md`](docs/reference/env.md), and `bigas/llm/README.md`.
 
 ---
 
