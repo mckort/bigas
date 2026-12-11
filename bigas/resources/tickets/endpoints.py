@@ -777,7 +777,10 @@ def cockpit():
     ``part=shell`` skips the board scan and the git compare so the page can
     paint This week, Ship, and AI working. ``part=needs`` loads the board
     without waiting on GitHub. ``part=freshness`` runs the git compare for
-    Ship → Next deploy (merge into ship on the client). ``part=all`` (default)
+    Ship → Next deploy (merge into ship on the client). For a same-repo
+    project Bigas has deployed, that compare uses the SHA stored after the
+    last Bigas production deploy. A deploy started in GitHub Actions does not
+    move it until Bigas deploys production again. ``part=all`` (default)
     still loads both. ``refresh_goals=1`` bypasses the daily Goals strip cache
     (same cadence as money).
     """

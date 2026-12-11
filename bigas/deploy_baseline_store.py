@@ -1,8 +1,15 @@
 """Last successful deploy SHA per project (for fast cockpit git compare).
 
-After a Bigas-triggered deploy finishes cleanly, we store the production SHA
-so Ship → Next deploy can ``compare(sha…production)`` instead of listing
-GitHub Actions workflow runs on every cockpit refresh.
+After a Bigas-triggered deploy of the production branch finishes cleanly, we
+store that SHA so Ship → Next deploy can ``compare(sha…production)`` instead
+of listing GitHub Actions workflow runs on every cockpit refresh.
+
+Staging, preview, and versioned refs are not stored. A deploy started outside
+Bigas (a direct ``workflow_dispatch`` or a push to the production branch in
+GitHub Actions) does not move this SHA. Cockpit freshness keeps the last
+Bigas production deploy until Bigas finishes another one. Callers that read
+the SHA pass the current product repo and ignore a row stored for a different
+repository.
 """
 from __future__ import annotations
 
@@ -124,14 +131,28 @@ def get_deploy_baseline_store():
         return _store
 
 
-def get_deploy_baseline_sha(project_key: str) -> str:
-    """Return the stored deploy SHA, or empty when none."""
+def get_deploy_baseline_sha(project_key: str, *, repo: str = "") -> str:
+    """Return the stored deploy SHA, or empty when none.
+
+    When ``repo`` is set and the stored row names a different repository, the
+    SHA is ignored. A row with no repo (older records) is still returned.
+    """
     try:
         row = get_deploy_baseline_store().get(project_key)
     except Exception:
         logger.exception("Failed to read deploy baseline for %s", project_key)
         return ""
     if not isinstance(row, dict):
+        return ""
+    stored_repo = str(row.get("repo") or "").strip()
+    wanted = (repo or "").strip()
+    if wanted and stored_repo and stored_repo.lower() != wanted.lower():
+        logger.warning(
+            "Ignoring deploy baseline for %s: stored repo %s does not match %s",
+            (project_key or "").strip().upper(),
+            stored_repo,
+            wanted,
+        )
         return ""
     return str(row.get("sha") or "").strip()
 

@@ -14,6 +14,13 @@ same-repo project with no successful deploy run — recent production-branch
 commits fill ``pending`` so the first deploy is still visible. A cross-repo
 commit list that fails leaves ``ahead`` unset; a branch with no commits is
 not ahead.
+
+Same-repo projects prefer the SHA saved when a Bigas production deploy
+finishes. A deploy started in GitHub Actions (``workflow_dispatch`` or a
+push to the production branch) does not move that SHA, so Next deploy stays
+on the last Bigas deploy until Bigas finishes another production deploy.
+A stored SHA that cannot be compared, or that was recorded for a different
+repository, is ignored and the check lists workflow runs instead.
 """
 from __future__ import annotations
 
@@ -442,8 +449,18 @@ def _compare_to_production(
     name: str,
     baseline_sha: str,
     production: str,
+    *,
+    uncertain_on_compare_error: bool = False,
 ) -> Tuple[Optional[bool], List[Dict[str, str]], int]:
-    """Ahead flag and pending commits for ``baseline_sha...production``."""
+    """Ahead flag and pending commits for ``baseline_sha...production``.
+
+    Production that is not ahead of the baseline (same commit, or reset behind
+    it) is not ahead. A compare error reports ahead with an empty list, unless
+    ``uncertain_on_compare_error`` is set — then the flag stays unset so the
+    caller can try another baseline.
+    """
+    from bigas.resources.devops.prepare import compare_ahead_count
+
     try:
         branch_sha = client.get_ref_sha(owner, name, production)
     except Exception:
@@ -457,7 +474,22 @@ def _compare_to_production(
         logger.warning(
             "Could not list commits since the last deploy of %s/%s", owner, name, exc_info=True
         )
+        if uncertain_on_compare_error:
+            return None, [], 0
         return True, [], 0
+    if not isinstance(compare, dict):
+        logger.warning(
+            "Compare of %s...%s on %s/%s returned no payload",
+            baseline_sha,
+            production,
+            owner,
+            name,
+        )
+        if uncertain_on_compare_error:
+            return None, [], 0
+        return True, [], 0
+    if compare_ahead_count(compare) <= 0:
+        return False, [], 0
     pending, count = _pending_tuple(compare)
     return True, pending, count
 
@@ -473,26 +505,45 @@ def _workflow_ahead(
 ) -> Tuple[Optional[bool], List[Dict[str, str]], int]:
     """True when the production branch is not the commit of the latest successful deploy.
 
-    The commits since that successful run are the next deploy. A compare that
-    fails leaves the flag and an empty list.
+    The commits since that successful run are the next deploy. A compare
+    against a workflow-run SHA that fails still reports ahead and an empty
+    list, because the branch tip already differed from that SHA.
 
-    Prefer a Bigas-stored deploy SHA (one compare) when present. Otherwise see
+    Prefer a Bigas-stored deploy SHA (one compare) when it belongs to this
+    repo. Deploys started outside Bigas do not update that SHA, so this check
+    stays on the last Bigas production deploy until Bigas deploys again. If
+    the stored SHA cannot be compared, fall through to
     ``_newest_deploy_sha_from_runs``: unfiltered list first (avoids the
     ``branch=`` omit quirk), then ``branch=production`` if that page had no
     production run.
     """
+    target_repo = f"{owner}/{name}"
     if project_key:
         try:
             from bigas.deploy_baseline_store import get_deploy_baseline_sha
 
-            stored = get_deploy_baseline_sha(project_key)
+            stored = get_deploy_baseline_sha(project_key, repo=target_repo)
         except Exception:
             logger.warning(
                 "Could not read stored deploy baseline for %s", project_key, exc_info=True
             )
             stored = ""
         if stored:
-            return _compare_to_production(client, owner, name, stored, production)
+            ahead, pending, count = _compare_to_production(
+                client,
+                owner,
+                name,
+                stored,
+                production,
+                uncertain_on_compare_error=True,
+            )
+            if ahead is not None:
+                return ahead, pending, count
+            logger.warning(
+                "Stored deploy baseline for %s could not be compared to %s; using workflow runs",
+                project_key,
+                production,
+            )
 
     names = [item for item in workflows if item and "eas-preview" not in item]
     if not names:
