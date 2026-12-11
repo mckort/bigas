@@ -20,6 +20,10 @@ from bigas.resources.product.update_ticket import (
     UpdateTicketError,
     UpdateTicketService,
 )
+from bigas.resources.product.comment_ticket import (
+    CommentTicketError,
+    CommentTicketService,
+)
 from bigas.resources.product.create_jira_issue.lookup import (
     LookupJiraError,
     LookupJiraService,
@@ -821,6 +825,8 @@ def create_ticket():
 
     issue_type = normalize_issue_type(data.get("issue_type"))
     marketing = request_flag(data, "marketing", False)
+    raw_labels = data.get("labels")
+    labels = list(raw_labels) if isinstance(raw_labels, (list, tuple)) else None
     parent_epic_key = str(data.get("parent_epic_key") or "").strip() or None
     user_id = str(data.get("user_id") or "").strip() or None
     status = str(data.get("status") or "").strip() or None
@@ -837,6 +843,7 @@ def create_ticket():
             description=data.get("description"),
             issue_type=issue_type,
             marketing=marketing,
+            labels=labels,
             parent_epic_key=parent_epic_key,
             user_id=user_id,
             status=status,
@@ -897,6 +904,12 @@ def update_ticket():
     assignee = parse_assignee_input(data.get("assignee")) if assignee_set else None
     up_next_set = "up_next" in data
     up_next = request_flag(data, "up_next", False) if up_next_set else None
+    labels_set = any(k in data for k in ("labels", "add_labels", "remove_labels"))
+
+    def _label_list(field: str):
+        raw = data.get(field)
+        return list(raw) if isinstance(raw, (list, tuple)) else None
+
     try:
         result = UpdateTicketService().update(
             issue_key=str(data.get("issue_key") or ""),
@@ -906,6 +919,10 @@ def update_ticket():
             assignee_set=assignee_set,
             up_next=up_next,
             up_next_set=up_next_set,
+            labels=_label_list("labels"),
+            add_labels=_label_list("add_labels"),
+            remove_labels=_label_list("remove_labels"),
+            labels_set=labels_set,
             user_id=str(data.get("user_id") or "").strip() or None,
         )
         return jsonify(result)
@@ -923,6 +940,37 @@ def update_ticket():
         return jsonify({"ok": False, "error": sanitize_error_message(msg)}), status
     except Exception as e:
         logger.error("Error in update_ticket", exc_info=True)
+        return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 500
+
+
+@product_bp.route("/comment_ticket", methods=["POST"])
+@require_bigas_access_key
+def comment_ticket():
+    """Add a comment on an internal-board or Jira ticket."""
+    data = request.json if isinstance(request.json, dict) else {}
+    issue_key = str(data.get("issue_key") or data.get("key") or "").strip()
+    comment = str(data.get("comment") or data.get("body") or "").strip()
+    if not issue_key:
+        return jsonify({"ok": False, "error": "issue_key is required"}), 400
+    if not comment:
+        return jsonify({"ok": False, "error": "comment is required"}), 400
+    from bigas.tickets.actors import actor_display, request_creation_reporter
+
+    reporter = request_creation_reporter(data.get("author"))
+    try:
+        result = CommentTicketService().comment(
+            issue_key=issue_key,
+            comment=comment,
+            author_name=actor_display(reporter),
+            author_id=str(reporter.get("id") or "").strip() or None,
+        )
+        return jsonify(result)
+    except CommentTicketError as exc:
+        msg = str(exc)
+        status = 404 if "not found" in msg.lower() else 400
+        return jsonify({"ok": False, "error": sanitize_error_message(msg)}), status
+    except Exception as e:
+        logger.error("Error in comment_ticket", exc_info=True)
         return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 500
 
 
@@ -950,11 +998,17 @@ def lookup_ticket():
     )
     issue_keys = data.get("issue_keys")
     project_key = str(data.get("project_key") or "").strip() or None
+    include_description = data.get("include_description")
+    include_comments = data.get("include_comments")
+    max_comments = data.get("max_comments", 5)
     try:
         result = LookupJiraService().lookup(
             issue_key=issue_key,
             issue_keys=issue_keys,
             project_key=project_key,
+            include_description=include_description,
+            include_comments=include_comments,
+            max_comments=max_comments,
         )
         return jsonify(result)
     except LookupJiraError as e:
@@ -1829,6 +1883,14 @@ def get_manifest():
                             ),
                             "default": False,
                         },
+                        "labels": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": (
+                                "Optional labels (e.g. fas-1 for phase 1 review). Merged with marketing=true "
+                                "via the same normalization as the board API."
+                            ),
+                        },
                         "parent_epic_key": {
                             "type": "string",
                             "description": (
@@ -1905,8 +1967,46 @@ def get_manifest():
                                 "Prefer run_up_next to start the queue for a project."
                             ),
                         },
+                        "labels": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Replace the ticket's full label list when set.",
+                        },
+                        "add_labels": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Append labels to the ticket.",
+                        },
+                        "remove_labels": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Remove labels from the ticket.",
+                        },
                     },
                     "required": ["issue_key"],
+                },
+            },
+            {
+                "name": "comment_ticket",
+                "description": (
+                    "Post a comment on a board or Jira ticket. Use at Description/Design approval "
+                    "to answer open questions or record decisions."
+                ),
+                "path": "/mcp/tools/comment_ticket",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "issue_key": {
+                            "type": "string",
+                            "description": "Ticket key, e.g. BIG-309",
+                        },
+                        "comment": {
+                            "type": "string",
+                            "description": "Comment body (plain text or markdown).",
+                        },
+                    },
+                    "required": ["issue_key", "comment"],
                 },
             },
             {
@@ -1973,11 +2073,11 @@ def get_manifest():
             {
                 "name": "lookup_ticket",
                 "description": (
-                    "Look up tickets (summary, type, status, parent Epic) and/or list "
-                    "open Epics in a project. Accepts one key, several keys, or a range "
-                    "(e.g. BIG-15 to BIG-18). Use this to answer status questions, then write "
-                    "the answer yourself — do not paste this dump as the reply. "
-                    "Also use before create_ticket when you need Epic context. "
+                    "Look up tickets (summary, type, status, labels, description, comments, parent Epic) "
+                    "and/or list open Epics in a project. Accepts one key, several keys, or a range "
+                    "(e.g. BIG-15 to BIG-18). For a single key, description and recent comments are "
+                    "included by default; batch lookups omit them unless requested. "
+                    "Use this to answer status questions and resolve open questions at approval gates. "
                     "A parent on a referenced ticket is not automatically the parent "
                     "for a new ticket — only link parent_epic_key if the new work belongs under "
                     "that Epic; otherwise create a standalone Task, Bug, Feature, or Improvement."
@@ -2002,6 +2102,19 @@ def get_manifest():
                         "project_key": {
                             "type": "string",
                             "description": "Project whose open Epics should be listed, e.g. GPWW.",
+                        },
+                        "include_description": {
+                            "type": "boolean",
+                            "description": "Include ticket description. Default true for one key, false for batches.",
+                        },
+                        "include_comments": {
+                            "type": "boolean",
+                            "description": "Include recent comments. Default true for one key, false for batches.",
+                        },
+                        "max_comments": {
+                            "type": "integer",
+                            "description": "Max comments when include_comments is true (default 5, max 20).",
+                            "default": 5,
                         },
                     },
                 },

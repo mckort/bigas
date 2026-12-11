@@ -159,6 +159,7 @@ _JIRA_RESULT_KEYS = {
     "ok",
     "key",
     "url",
+    "title",
     "summary",
     "status",
     "description",

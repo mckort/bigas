@@ -119,12 +119,22 @@ class LookupJiraService:
         issue_key: Optional[str] = None,
         issue_keys: Optional[Union[str, Sequence[str]]] = None,
         project_key: Optional[str] = None,
+        include_description: Optional[bool] = None,
+        include_comments: Optional[bool] = None,
+        max_comments: int = 5,
     ) -> Dict[str, Any]:
         keys = parse_issue_keys(issue_key, issue_keys)
         projects = normalize_project_keys(project_key)
         explicit_project = bool(projects)
         if not keys and not projects:
             raise LookupJiraError("issue_key or project_key is required")
+
+        multi = len(keys) > 1
+        if include_description is None:
+            include_description = not multi and bool(keys)
+        if include_comments is None:
+            include_comments = not multi and bool(keys)
+        comment_limit = max(1, min(int(max_comments or 5), 20))
 
         from bigas.tickets.config import use_internal_board
 
@@ -140,7 +150,12 @@ class LookupJiraService:
             service = TicketService()
             out: Dict[str, Any] = {"ok": True, "parent_guidance": parent_guidance}
             if keys:
-                issues = service.lookup_tickets(keys)
+                issues = service.lookup_tickets(
+                    keys,
+                    include_description=bool(include_description),
+                    include_comments=bool(include_comments),
+                    max_comments=comment_limit,
+                )
                 if issues:
                     out["issues"] = issues
                     out["issue"] = issues[0]
@@ -157,7 +172,13 @@ class LookupJiraService:
             client = JiraClient(JiraConfig.from_env())
             out = {"ok": True, "parent_guidance": parent_guidance}
             if keys:
-                issues, missing = self._load_issues(client, keys)
+                issues, missing = self._load_issues(
+                    client,
+                    keys,
+                    include_description=bool(include_description),
+                    include_comments=bool(include_comments),
+                    max_comments=comment_limit,
+                )
                 if issues:
                     out["issues"] = issues
                     out["issue"] = issues[0]
@@ -189,12 +210,20 @@ class LookupJiraService:
         self,
         client: JiraClient,
         keys: Iterable[str],
+        *,
+        include_description: bool = False,
+        include_comments: bool = False,
+        max_comments: int = 5,
     ) -> tuple[List[Dict[str, Any]], List[str]]:
         key_list = [k for k in keys if normalize_issue_key(k)]
         if not key_list:
             return [], []
 
-        fields = issue_lookup_fields()
+        fields = list(issue_lookup_fields())
+        if include_description:
+            for extra in ("description", "labels"):
+                if extra not in fields:
+                    fields.append(extra)
         raw_issues = client.search_issues_by_keys(key_list, fields=fields)
         by_key: Dict[str, Dict[str, Any]] = {}
         for raw in raw_issues:
@@ -203,11 +232,67 @@ class LookupJiraService:
             if key:
                 by_key[key] = compact
 
+        from bigas.gateway.mcp_text import COMMENT_BODY_MAX, DESCRIPTION_MAX, clip_text
+        from bigas.resources.product.create_release_notes.jira_client import adf_to_plain_text
+
         issues: List[Dict[str, Any]] = []
         missing: List[str] = []
         for key in key_list:
             compact = by_key.get(normalize_issue_key(key) or "")
             if compact:
+                raw_issue = next(
+                    (
+                        item
+                        for item in raw_issues
+                        if normalize_issue_key(item.get("key")) == normalize_issue_key(key)
+                    ),
+                    None,
+                )
+                if raw_issue and include_description:
+                    issue_fields = raw_issue.get("fields") if isinstance(raw_issue, dict) else {}
+                    if isinstance(issue_fields, dict):
+                        compact["description"] = clip_text(
+                            adf_to_plain_text(issue_fields.get("description")),
+                            DESCRIPTION_MAX,
+                        )
+                        labels = issue_fields.get("labels")
+                        if isinstance(labels, list):
+                            compact["labels"] = [
+                                str(item).strip().lower()
+                                for item in labels
+                                if str(item).strip()
+                            ]
+                compact["title"] = compact.get("summary") or compact.get("key")
+                if include_comments:
+                    list_comments = getattr(client, "list_comments", None)
+                    raw_comments: List[Dict[str, Any]] = []
+                    if callable(list_comments):
+                        try:
+                            raw_comments = list_comments(
+                                compact["key"],
+                                max_results=max_comments,
+                            )
+                        except JiraError:
+                            raw_comments = []
+                    trimmed = raw_comments[-max_comments:] if len(raw_comments) > max_comments else raw_comments
+                    compact["comments"] = []
+                    for item in trimmed:
+                        if not isinstance(item, dict):
+                            continue
+                        author_field = item.get("author")
+                        author = "Jira"
+                        if isinstance(author_field, dict):
+                            author = str(author_field.get("displayName") or author).strip()
+                        compact["comments"].append(
+                            {
+                                "author": author,
+                                "created_at": str(item.get("created") or "").strip(),
+                                "body": clip_text(
+                                    adf_to_plain_text(item.get("body")),
+                                    COMMENT_BODY_MAX,
+                                ),
+                            }
+                        )
                 issues.append(compact)
             else:
                 missing.append(key)

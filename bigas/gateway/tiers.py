@@ -79,6 +79,7 @@ TOOL_TIERS: Dict[str, str] = {
     "autofix_pr": PROPOSE,
     "create_github_pr": PROPOSE,
     "claim_ticket": PROPOSE,
+    "comment_ticket": PROPOSE,
     "create_ticket": PROPOSE,
     "draft_marketing_email": PROPOSE,
     "fix_failed_deployment": PROPOSE,

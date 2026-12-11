@@ -1232,6 +1232,88 @@
           }
         }
       }
+    },
+    "/mcp/tools/create_ticket": {
+      "post": {
+        "summary": "Create a board or Jira ticket.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["project_key", "summary", "description"],
+                "properties": {
+                  "project_key": {"type": "string"},
+                  "summary": {"type": "string"},
+                  "description": {"type": "string"},
+                  "marketing": {"type": "boolean"},
+                  "labels": {"type": "array", "items": {"type": "string"}}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mcp/tools/update_ticket": {
+      "post": {
+        "summary": "Update a ticket column, body, assignee, Up next, or labels.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["issue_key"],
+                "properties": {
+                  "issue_key": {"type": "string"},
+                  "labels": {"type": "array", "items": {"type": "string"}},
+                  "add_labels": {"type": "array", "items": {"type": "string"}},
+                  "remove_labels": {"type": "array", "items": {"type": "string"}}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mcp/tools/lookup_ticket": {
+      "post": {
+        "summary": "Look up ticket(s) with optional description and comments.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "issue_key": {"type": "string"},
+                  "include_description": {"type": "boolean"},
+                  "include_comments": {"type": "boolean"},
+                  "max_comments": {"type": "integer"}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mcp/tools/comment_ticket": {
+      "post": {
+        "summary": "Post a comment on a ticket.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["issue_key", "comment"],
+                "properties": {
+                  "issue_key": {"type": "string"},
+                  "comment": {"type": "string"}
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 } 
