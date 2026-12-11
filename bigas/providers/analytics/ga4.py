@@ -23,7 +23,7 @@ class GA4AnalyticsProvider(AnalyticsProvider):
         # GA4 requires a property ID (global env or explicit per-request / per-project).
         from os import getenv
 
-        return bool((property_id or "").strip() or getenv("GA4_PROPERTY_ID"))
+        return bool((property_id or "").strip() or (getenv("GA4_PROPERTY_ID") or "").strip())
 
     def __init__(self, *, property_id: Optional[str] = None) -> None:
         self._property_id = (property_id or "").strip() or None
@@ -37,7 +37,7 @@ class GA4AnalyticsProvider(AnalyticsProvider):
     def _ensure_property_id(self) -> str:
         from os import getenv
 
-        prop = self._property_id or getenv("GA4_PROPERTY_ID")
+        prop = self._property_id or (getenv("GA4_PROPERTY_ID") or "").strip()
         if not prop:
             raise GA4NotConfiguredError(GA4_NOT_CONFIGURED)
         return prop
