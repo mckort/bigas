@@ -98,6 +98,16 @@ _CHANGE_REVIEW_INSTRUCTIONS = (
 
 _PATCH_REVIEW_MAX_CHARS = 6000
 _PATCH_REVIEW_TOTAL_MAX_CHARS = 24000
+# One JSON row is a path plus two short sentences. 900 covered a handful of
+# files; more candidates need a larger completion or the array is cut off and
+# the whole batch fails closed.
+_CHANGE_REVIEW_MAX_TOKENS_FLOOR = 900
+_CHANGE_REVIEW_TOKENS_PER_FILE = 180
+_CHANGE_REVIEW_MAX_TOKENS_CAP = 8192
+# Suffix is "\n…(truncated)". Budgets at or below this cannot hold a prefix
+# plus that suffix; ``text[: max_chars - 20]`` would be a negative slice and
+# would keep almost the entire patch.
+_PATCH_SNIPPET_MIN_BUDGET = 20
 
 
 def _path_for_token_match(path: str) -> str:
@@ -105,11 +115,13 @@ def _path_for_token_match(path: str) -> str:
 
     ``ProductionMetrics.tsx`` → ``…/production/metrics.tsx`` so ``production``
     matches, while ``product/…`` still does not match the short token ``prod``.
+    ``PRODMetrics.tsx`` → ``…/prod/metrics.tsx`` so an acronym prefix matches too.
     """
     raw = (path or "").replace("\\", "/")
     if not raw:
         return ""
-    split = re.sub(r"([a-z0-9])([A-Z])", r"\1/\2", raw)
+    split = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1/\2", raw)
+    split = re.sub(r"([a-z0-9])([A-Z])", r"\1/\2", split)
     return split.lower()
 
 
@@ -127,11 +139,24 @@ def _other_risky_token(path: str) -> Optional[str]:
     return None
 
 
+def _change_review_max_tokens(candidate_count: int) -> int:
+    """Output budget grows with the number of flagged files."""
+    needed = max(1, candidate_count) * _CHANGE_REVIEW_TOKENS_PER_FILE
+    return min(
+        _CHANGE_REVIEW_MAX_TOKENS_CAP,
+        max(_CHANGE_REVIEW_MAX_TOKENS_FLOOR, needed),
+    )
+
+
 def _truncate_patch(patch: str, *, max_chars: int = _PATCH_REVIEW_MAX_CHARS) -> str:
     text = (patch or "").strip()
     if len(text) <= max_chars:
         return text
-    return text[: max_chars - 20].rstrip() + "\n…(truncated)"
+    # A budget this small cannot hold a snippet. A negative slice would return
+    # almost the whole patch and blow the prompt budget.
+    if max_chars <= _PATCH_SNIPPET_MIN_BUDGET:
+        return ""
+    return text[: max_chars - _PATCH_SNIPPET_MIN_BUDGET].rstrip() + "\n…(truncated)"
 
 
 def _parse_change_review_json(raw: str) -> List[Dict[str, Any]]:
@@ -161,14 +186,21 @@ def _parse_change_review_json(raw: str) -> List[Dict[str, Any]]:
     return [row for row in data if isinstance(row, dict)]
 
 
-def build_change_review_prompt(candidates: List[Dict[str, Any]]) -> str:
-    """User prompt for second-pass review of path-flagged risk files."""
+def build_change_review_prompt(
+    candidates: List[Dict[str, Any]],
+) -> Tuple[str, FrozenSet[str]]:
+    """User prompt, plus paths whose diffs were actually included.
+
+    Paths missing from the set (empty patch, binary, or over the char budget)
+    were not inspected. Callers must fail closed on those paths.
+    """
     lines = [
         "Review these candidate risk files. Decide if each change is truly "
         "risky for a production deploy.",
         "",
     ]
     budget = _PATCH_REVIEW_TOTAL_MAX_CHARS
+    inspected: set[str] = set()
     for item in candidates:
         path = (item.get("path") or "").strip()
         if not path:
@@ -183,16 +215,21 @@ def build_change_review_prompt(candidates: List[Dict[str, Any]]) -> str:
         if reason:
             lines.append(f"Path flag: {reason}")
         patch = _truncate_patch(str(item.get("patch") or ""))
-        if patch and budget > 0:
-            use = patch if len(patch) <= budget else _truncate_patch(patch, max_chars=budget)
+        use = ""
+        if patch and len(patch) <= budget:
+            use = patch
+        elif patch and budget > _PATCH_SNIPPET_MIN_BUDGET:
+            use = _truncate_patch(patch, max_chars=budget)
+        if use:
             budget -= len(use)
+            inspected.add(path)
             lines.append("Diff:")
             lines.append(use)
         else:
             lines.append("Diff: (not available — binary, too large, or omitted)")
         lines.append("")
     lines.append("Return the JSON array now.")
-    return "\n".join(lines)
+    return "\n".join(lines), frozenset(inspected)
 
 
 def review_flagged_risk_changes(
@@ -201,8 +238,10 @@ def review_flagged_risk_changes(
     """Second pass: keep only changes that are actually deploy-risky.
 
     Each returned row includes ``risky``, ``reviewed``, ``change_summary``, and
-    ``assessment`` (why). When the LLM is unavailable, keep candidates elevated
-    (fail closed) with ``reviewed=False``.
+    ``assessment`` (why). Fail closed (``risky=True``, ``reviewed=False``) when
+    the LLM is unavailable or the diff was not included in the prompt. An
+    inspected diff stays risky unless the model returns an explicit boolean
+    ``false`` — a missing or null ``risky`` does not clear the file.
     """
     if not candidates:
         return []
@@ -212,17 +251,22 @@ def review_flagged_risk_changes(
         for row in candidates
         if (row.get("path") or "").strip()
     }
+    prompt, inspected = build_change_review_prompt(candidates)
     try:
         from bigas.llm.factory import get_llm_client
+        from bigas.llm.limits import cap_output_tokens
 
-        llm, _model = get_llm_client(feature="chat")
+        llm, model = get_llm_client(feature="chat")
+        max_tokens = cap_output_tokens(
+            model, _change_review_max_tokens(len(by_path))
+        )
         raw = (
             llm.complete(
                 [
                     {"role": "system", "content": _CHANGE_REVIEW_INSTRUCTIONS},
-                    {"role": "user", "content": build_change_review_prompt(candidates)},
+                    {"role": "user", "content": prompt},
                 ],
-                max_tokens=900,
+                max_tokens=max_tokens,
                 temperature=0.1,
             )
             or ""
@@ -246,19 +290,23 @@ def review_flagged_risk_changes(
             continue
         reviewed_row = dict(item)
         hit = assessments.get(path)
-        if hit is None:
+        # No model row, or the diff never made it into the prompt (binary,
+        # omitted by GitHub, or past the char budget). Do not accept a clear.
+        if hit is None or path not in inspected:
             reviewed_row["risky"] = True
             reviewed_row["reviewed"] = False
             reviewed_row["change_summary"] = (
                 f"{(item.get('change') or 'modified').strip() or 'modified'} `{path}`"
             )
-            reviewed_row["assessment"] = (
-                (item.get("reason") or "").strip()
-                or "path flagged; change review unavailable"
-            )
+            if path not in inspected:
+                fallback = "path flagged; diff was not available to review"
+            else:
+                fallback = "path flagged; change review unavailable"
+            reviewed_row["assessment"] = (item.get("reason") or "").strip() or fallback
             out.append(reviewed_row)
             continue
-        risky = bool(hit.get("risky"))
+        # Only an explicit boolean false clears the file. null / omitted stays risky.
+        risky = hit.get("risky") is not False
         why = str(hit.get("why") or "").strip()
         summary = str(hit.get("change_summary") or "").strip()
         reviewed_row["risky"] = risky
