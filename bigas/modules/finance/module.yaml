@@ -16,14 +16,6 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  - name: ACCOUNTED_API_KEY
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: ACCOUNTED_CFO_COMPANIES
-    example: ''
-    help: ''
-    where_to_get: ''
   - name: ACCOUNTED_COMPANY
     example: ''
     help: ''
@@ -76,7 +68,15 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  secrets: []
+  secrets:
+  - name: ACCOUNTED_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: ACCOUNTED_CFO_COMPANIES
+    example: ''
+    help: ''
+    where_to_get: ''
 needs_cloud: true
 needs_public_url: false
 schedules:

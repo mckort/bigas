@@ -1,6 +1,7 @@
 name: outreach
 title: Outreach
-summary: Board-backed outbound marketing email drafts and sends when outbound email is enabled.
+summary: Board-backed outbound marketing email drafts and sends when outbound email
+  is enabled.
 requires:
 - core
 - marketing
@@ -42,4 +43,5 @@ env:
 needs_cloud: false
 needs_public_url: false
 schedules: []
-try: 'With ENABLE_OUTBOUND_EMAIL on: "Draft a short update email for board recipients on VFA."'
+try: 'With ENABLE_OUTBOUND_EMAIL on: "Draft a short update email for board recipients
+  on VFA."'

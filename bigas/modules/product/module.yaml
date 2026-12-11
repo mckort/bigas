@@ -1,6 +1,7 @@
 name: product
 title: Product
-summary: Objectives and OKRs, release notes, progress updates, proactive goal engine on delivery epics.
+summary: Objectives and OKRs, release notes, progress updates, proactive goal engine
+  on delivery epics.
 requires:
 - core
 - development
@@ -59,10 +60,6 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  - name: BIGAS_PROGRESS_UPDATES_MODEL
-    example: ''
-    help: ''
-    where_to_get: ''
   - name: BIGAS_PROJECT_ACTIVE_FIX_VERSION
     example: ''
     help: ''
@@ -76,10 +73,6 @@ env:
     help: ''
     where_to_get: ''
   - name: BIGAS_X_POSTS_MODEL
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: DISCORD_WEBHOOK_URL_PRODUCT
     example: ''
     help: ''
     where_to_get: ''
@@ -111,7 +104,15 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  secrets: []
+  secrets:
+  - name: BIGAS_PROGRESS_UPDATES_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: DISCORD_WEBHOOK_URL_PRODUCT
+    example: ''
+    help: ''
+    where_to_get: ''
 needs_cloud: false
 needs_public_url: false
 schedules:
