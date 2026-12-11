@@ -47,12 +47,14 @@ def test_hidden_tool_names_are_normalized(monkeypatch):
     monkeypatch.setenv("BIGAS_MODULES", "core")
     monkeypatch.delenv("BIGAS_FEATURES", raising=False)
     active.reset_active_modules_for_tests()
-    monkeypatch.setattr(
-        "bigas.modules.registry.get_tool_module_map",
-        lambda: {" FakeTool ": "marketing"},
-    )
-    assert "faketool" in features.hidden_tool_names()
-    active.reset_active_modules_for_tests()
+    try:
+        monkeypatch.setattr(
+            "bigas.modules.registry.get_tool_module_map",
+            lambda: {" FakeTool ": "marketing"},
+        )
+        assert "faketool" in features.hidden_tool_names()
+    finally:
+        active.reset_active_modules_for_tests()
 
 
 def test_filters_hide_marketing_tools_and_agent(monkeypatch):

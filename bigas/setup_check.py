@@ -266,9 +266,12 @@ def instance_checks() -> List[Check]:
         "all (unset)" if not bigas_modules_explicit() else ""
     )
     try:
-        # enabled_features() also resolves modules when BIGAS_MODULES is set.
+        # Refresh before enabled_features() so an in-process BIGAS_MODULES
+        # change is not hidden by the process-wide cache.
+        active_label = ", ".join(
+            sorted(get_active_modules(force_refresh=True))
+        )
         on = sorted(enabled_features())
-        active_label = ", ".join(sorted(get_active_modules()))
     except ValueError as exc:
         # An invalid BIGAS_MODULES must be a doctor failure, not a crash.
         checks.append(

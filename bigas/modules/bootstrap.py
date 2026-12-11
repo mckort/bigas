@@ -103,12 +103,15 @@ def _manifest_loaders(
 
 
 def filter_tools_for_modules(tools: List[Dict], active: AbstractSet[str]) -> List[Dict]:
-    tool_map = get_tool_module_map()
+    tool_map = {
+        (name or "").strip().lower(): owner
+        for name, owner in get_tool_module_map().items()
+    }
     filtered: List[Dict] = []
     for tool in tools:
         if not isinstance(tool, dict):
             continue
-        name = (tool.get("name") or "").strip()
+        name = (tool.get("name") or "").strip().lower()
         owner = tool_map.get(name)
         if owner is None or owner in active:
             filtered.append(tool)
