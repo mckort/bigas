@@ -775,15 +775,20 @@ def cockpit():
     """Start-page read model: what needs you, what the AI is doing, what can ship.
 
     ``part=shell`` skips the board scan and the git compare so the page can
-    paint This week, Ship, and AI working. ``part=needs`` (and the default)
-    is the full model, including Needs you. ``refresh_goals=1`` bypasses the
-    daily Goals strip cache (same cadence as money).
+    paint This week, Ship, and AI working. ``part=needs`` loads the board
+    without waiting on GitHub. ``part=freshness`` runs the git compare for
+    Ship → Next deploy (merge into ship on the client). For a same-repo
+    project Bigas has deployed, that compare uses the SHA stored after the
+    last Bigas production deploy. A deploy started in GitHub Actions does not
+    move it until Bigas deploys production again. ``part=all`` (default)
+    still loads both. ``refresh_goals=1`` bypasses the daily Goals strip cache
+    (same cadence as money).
     """
     from bigas.cockpit import load_cockpit
 
     part = (request.args.get("part") or "all").strip().lower()
-    if part not in {"all", "shell", "needs"}:
-        return jsonify({"error": "part must be all, shell, or needs"}), 400
+    if part not in {"all", "shell", "needs", "freshness"}:
+        return jsonify({"error": "part must be all, shell, needs, or freshness"}), 400
     refresh_goals = str(request.args.get("refresh_goals") or "").lower() in {
         "1",
         "true",
@@ -796,6 +801,24 @@ def cockpit():
                 include_tickets=False,
                 include_freshness=False,
                 refresh_goals=refresh_goals,
+            )
+        )
+    if part == "needs":
+        return jsonify(
+            load_cockpit(
+                g.chat_user["uid"],
+                include_tickets=True,
+                include_freshness=False,
+                refresh_goals=refresh_goals,
+            )
+        )
+    if part == "freshness":
+        return jsonify(
+            load_cockpit(
+                g.chat_user["uid"],
+                include_tickets=False,
+                include_freshness=True,
+                refresh_goals=False,
             )
         )
     return jsonify(load_cockpit(g.chat_user["uid"], refresh_goals=refresh_goals))

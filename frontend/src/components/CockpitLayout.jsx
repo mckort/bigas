@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import {
   addTicketComment,
   fetchCockpit,
+  fetchCockpitFreshness,
   backToDevelopment,
   fetchCockpitMarketing,
   fetchCockpitMoney,
@@ -30,7 +31,7 @@ import {
   shipConfirmPrompt,
 } from '../lib/deployProgress'
 import { WEEKLY_ACTIONS, cursorPrompt, openAgentThread, sendToAgent, timeAgo } from '../lib/cockpit'
-import { mergeCockpitShipData } from '../lib/shipPending'
+import { mergeCockpitFreshness, mergeCockpitShipData } from '../lib/shipPending'
 import { currentAuthIdentity, isDevMode } from '../lib/auth'
 import { clearOtherCockpitCaches, cockpitCacheUserId, readCockpitCache, writeCockpitCache } from '../lib/cockpitCache'
 import { agentTileSummary, agentTimeLabel, mergeAgentStatus } from '../lib/agentStatus'
@@ -2064,6 +2065,22 @@ export default function CockpitLayout({
     }
   }, [persistSnapshot])
 
+  const loadFreshness = useCallback(async ({ quiet = false } = {}) => {
+    try {
+      const res = await fetchCockpitFreshness()
+      const merged = mergeCockpitFreshness(dataRef.current, res)
+      if (!merged) return
+      dataRef.current = merged
+      setData(merged)
+      if (fullReady.current && !merged.partial) persistSnapshot({ data: merged })
+    } catch (err) {
+      if (!quiet && !fullReady.current) {
+        // Board may still load; Next deploy stays on cache until a later poll.
+        console.warn('Cockpit freshness failed', err)
+      }
+    }
+  }, [persistSnapshot])
+
   const loadMoney = useCallback(async (refresh = false) => {
     setMoneyError('')
     setMoneyRefreshing(true)
@@ -2087,10 +2104,13 @@ export default function CockpitLayout({
         setMarketing(null)
       })
     const tasks = [moneyTask, marketingTask]
-    if (refresh) tasks.push(load({ refreshGoals: true }))
+    if (refresh) {
+      tasks.push(load({ refreshGoals: true }))
+      tasks.push(loadFreshness({ quiet: true }))
+    }
     await Promise.allSettled(tasks)
     setMoneyRefreshing(false)
-  }, [load, persistSnapshot])
+  }, [load, loadFreshness, persistSnapshot])
 
   useEffect(() => {
     loadMoney()
@@ -2099,11 +2119,15 @@ export default function CockpitLayout({
   useEffect(() => {
     loadShell()
     load()
+    loadFreshness()
     const id = setInterval(() => {
-      if (document.visibilityState === 'visible') load({ quiet: true })
+      if (document.visibilityState === 'visible') {
+        load({ quiet: true })
+        loadFreshness({ quiet: true })
+      }
     }, POLL_MS)
     return () => clearInterval(id)
-  }, [load, loadShell])
+  }, [load, loadFreshness, loadShell])
 
   useEffect(() => {
     if (cacheUserId) clearOtherCockpitCaches(cacheUserId)
@@ -2111,8 +2135,9 @@ export default function CockpitLayout({
     seenUserId.current = cacheUserId
     loadShell()
     load()
+    loadFreshness()
     loadMoney()
-  }, [cacheUserId, load, loadMoney, loadShell])
+  }, [cacheUserId, load, loadFreshness, loadMoney, loadShell])
 
   const showToast = useCallback((message, action) => {
     setToast({ message, action })
@@ -3128,7 +3153,7 @@ export default function CockpitLayout({
         {error && (
           <div className="card p-3 mb-4 text-sm text-red-600 flex items-center gap-3">
             {error}
-            <button type="button" onClick={() => { loadShell(); load() }} className="btn-secondary text-xs px-3 py-1 min-h-[32px] ml-auto">
+            <button type="button" onClick={() => { loadShell(); load(); loadFreshness() }} className="btn-secondary text-xs px-3 py-1 min-h-[32px] ml-auto">
               Retry
             </button>
           </div>

@@ -1252,6 +1252,263 @@ def test_finalize_postcheck_skips_stamp_for_same_repo(monkeypatch):
     assert stamped["called"] is False
 
 
+def test_finalize_postcheck_records_deploy_baseline(monkeypatch):
+    from bigas.deploy_baseline_store import (
+        get_deploy_baseline_sha,
+        reset_deploy_baseline_store_for_tests,
+    )
+    from bigas.resources.devops.pipeline import _finalize_deploy_postcheck
+
+    reset_deploy_baseline_store_for_tests()
+    store = get_chat_store()
+    thread = store.create_thread("user-1", "devops")
+
+    class Client:
+        def get_workflow_run(self, owner, name, run_id):
+            return {
+                "conclusion": "success",
+                "head_sha": "deadbeef123",
+                "updated_at": "2026-12-11T12:00:00Z",
+            }
+
+        def get_ref_sha(self, owner, name, ref):
+            raise AssertionError("prefer workflow head_sha")
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.service._github_client",
+        lambda token=None: Client(),
+    )
+    monkeypatch.setattr(
+        "bigas.tickets.releases.close_release_from_deploy_ref",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.pipeline.check_website_health",
+        lambda url: {"summary": f"{url} ok", "is_healthy": True},
+    )
+
+    _finalize_deploy_postcheck(
+        thread["thread_id"],
+        {
+            "repo": "mckort/bigas",
+            "product_repo": "mckort/bigas",
+            "project_key": "BIG",
+            "triggered": [
+                {"workflow": "deploy.yml", "run_id": 42, "html_url": "https://x/42"}
+            ],
+            "site_urls": ["https://bigas.me"],
+            "finished_lines": ["✅ deploy.yml run #42 success"],
+            "failed_runs": [],
+            "done_run_ids": [42],
+            "ref": "main",
+        },
+    )
+    assert get_deploy_baseline_sha("BIG") == "deadbeef123"
+
+
+def test_get_deploy_baseline_sha_ignores_a_different_repo():
+    from bigas.deploy_baseline_store import (
+        get_deploy_baseline_sha,
+        record_deploy_baseline,
+        reset_deploy_baseline_store_for_tests,
+    )
+
+    reset_deploy_baseline_store_for_tests()
+    record_deploy_baseline("BIG", "sha-old", repo="mckort/old")
+    assert get_deploy_baseline_sha("BIG") == "sha-old"
+    assert get_deploy_baseline_sha("BIG", repo="mckort/bigas") == ""
+    assert get_deploy_baseline_sha("BIG", repo="Mckort/Old") == "sha-old"
+    record_deploy_baseline("AURA", "sha-legacy", repo="")
+    assert get_deploy_baseline_sha("AURA", repo="mckort/auralearn") == "sha-legacy"
+
+
+def _patch_production_branch(monkeypatch, branch="main"):
+    class Cfg:
+        def base_branch_for_repo(self, repo):
+            return branch
+
+    monkeypatch.setattr(
+        "bigas.resources.product.jira_automation.config.JiraAutomationConfig.from_env",
+        lambda: Cfg(),
+    )
+
+
+def test_record_deploy_baseline_skips_non_production_ref(monkeypatch):
+    from bigas.deploy_baseline_store import (
+        get_deploy_baseline_sha,
+        reset_deploy_baseline_store_for_tests,
+    )
+    from bigas.resources.devops.pipeline import _record_deploy_baseline_if_needed
+
+    reset_deploy_baseline_store_for_tests()
+    _patch_production_branch(monkeypatch, "main")
+
+    class Client:
+        def get_workflow_run(self, *args, **kwargs):
+            raise AssertionError("a non-production deploy must not read workflow SHAs")
+
+        def get_ref_sha(self, *args, **kwargs):
+            raise AssertionError("a non-production deploy must not record a baseline")
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.service._github_client",
+        lambda token=None: Client(),
+    )
+    _record_deploy_baseline_if_needed(
+        {
+            "repo": "mckort/bigas",
+            "product_repo": "mckort/bigas",
+            "project_key": "BIG",
+            "ref": "staging-1.2.3",
+            "triggered": [{"workflow": "deploy.yml", "run_id": 7}],
+        }
+    )
+    assert get_deploy_baseline_sha("BIG") == ""
+
+
+def test_record_deploy_baseline_accepts_configured_production_branch(monkeypatch):
+    from bigas.deploy_baseline_store import (
+        get_deploy_baseline_sha,
+        reset_deploy_baseline_store_for_tests,
+    )
+    from bigas.resources.devops.pipeline import _record_deploy_baseline_if_needed
+
+    reset_deploy_baseline_store_for_tests()
+    _patch_production_branch(monkeypatch, "master")
+
+    class Client:
+        def get_workflow_run(self, owner, name, run_id):
+            return {
+                "conclusion": "success",
+                "head_sha": "mastersha",
+                "updated_at": "2026-12-11T12:00:00Z",
+            }
+
+        def get_ref_sha(self, *args, **kwargs):
+            raise AssertionError("workflow head_sha should win on the production branch")
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.service._github_client",
+        lambda token=None: Client(),
+    )
+    _record_deploy_baseline_if_needed(
+        {
+            "repo": "mckort/auralearn",
+            "product_repo": "mckort/auralearn",
+            "project_key": "AURA",
+            "ref": "master",
+            "triggered": [{"workflow": "deploy.yml", "run_id": 8}],
+        }
+    )
+    assert get_deploy_baseline_sha("AURA") == "mastersha"
+
+
+def test_record_deploy_baseline_uses_product_sha_for_cross_repo(monkeypatch):
+    from bigas.deploy_baseline_store import (
+        get_deploy_baseline_sha,
+        get_deploy_baseline_store,
+        reset_deploy_baseline_store_for_tests,
+    )
+    from bigas.resources.devops.pipeline import _record_deploy_baseline_if_needed
+
+    reset_deploy_baseline_store_for_tests()
+    _patch_production_branch(monkeypatch, "main")
+
+    class Client:
+        def get_workflow_run(self, *args, **kwargs):
+            raise AssertionError("cross-repo baseline must not use the dispatch head_sha")
+
+        def get_ref_sha(self, owner, name, ref):
+            assert (owner, name, ref) == ("mckort", "mylifesdeed", "main")
+            return "producttip"
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.service._github_client",
+        lambda token=None: Client(),
+    )
+    _record_deploy_baseline_if_needed(
+        {
+            "repo": "mckort/gcp-single-vm-webstack",
+            "product_repo": "mckort/mylifesdeed",
+            "project_key": "MYL",
+            "ref": "main",
+            "triggered": [{"workflow": "deploy.yml", "run_id": 99}],
+        }
+    )
+    assert get_deploy_baseline_sha("MYL") == "producttip"
+    row = get_deploy_baseline_store().get("MYL")
+    assert row["repo"] == "mckort/mylifesdeed"
+    assert row["sha"] == "producttip"
+
+
+def test_resolve_deploy_sha_skips_eas_preview(monkeypatch):
+    from bigas.resources.devops.pipeline import _resolve_successful_deploy_sha
+
+    class Client:
+        def get_workflow_run(self, owner, name, run_id):
+            if int(run_id) == 1:
+                return {
+                    "conclusion": "success",
+                    "head_sha": "previewsha",
+                    "updated_at": "2026-12-11T13:00:00Z",
+                }
+            return {
+                "conclusion": "success",
+                "head_sha": "deploysha",
+                "updated_at": "2026-12-11T12:00:00Z",
+            }
+
+        def get_ref_sha(self, *args, **kwargs):
+            raise AssertionError("a production workflow sha should win over eas-preview")
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.service._github_client",
+        lambda token=None: Client(),
+    )
+    sha = _resolve_successful_deploy_sha(
+        {
+            "repo": "mckort/auralearn",
+            "product_repo": "mckort/auralearn",
+            "ref": "master",
+            "triggered": [
+                {"workflow": "eas-preview-ios.yml", "run_id": 1},
+                {"workflow": "deploy.yml", "run_id": 2},
+            ],
+        }
+    )
+    assert sha == "deploysha"
+
+
+def test_resolve_deploy_sha_eas_preview_alone_uses_product_ref(monkeypatch):
+    from bigas.resources.devops.pipeline import _resolve_successful_deploy_sha
+
+    class Client:
+        def get_workflow_run(self, owner, name, run_id):
+            return {
+                "conclusion": "success",
+                "head_sha": "previewsha",
+                "updated_at": "2026-12-11T13:00:00Z",
+            }
+
+        def get_ref_sha(self, owner, name, ref):
+            assert (owner, name, ref) == ("mckort", "auralearn", "master")
+            return "branchtip"
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.service._github_client",
+        lambda token=None: Client(),
+    )
+    sha = _resolve_successful_deploy_sha(
+        {
+            "repo": "mckort/auralearn",
+            "product_repo": "mckort/auralearn",
+            "ref": "master",
+            "triggered": [{"workflow": "eas-preview-ios.yml", "run_id": 1}],
+        }
+    )
+    assert sha == "branchtip"
+
+
 def test_resume_failure_clears_only_the_matched_project(monkeypatch):
     from bigas.resources.devops.pipeline import _set_deploy_poll
 

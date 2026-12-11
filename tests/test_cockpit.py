@@ -821,6 +821,68 @@ def test_cockpit_shell_skips_the_board_scan(client, monkeypatch):
     assert loaded["partial"] is False
     assert isinstance(loaded["needs"], list)
     assert isinstance(loaded["week"]["cards"], list)
+    assert calls["tickets"] >= 1
+    assert calls["freshness"] == 0
+
+
+def test_cockpit_needs_skips_git_freshness(client, monkeypatch):
+    calls = {"freshness": 0}
+
+    def counting_fresh(specs):
+        calls["freshness"] += 1
+        return {}
+
+    monkeypatch.setattr("bigas.cockpit_freshness.lookup_deploy_freshness", counting_fresh)
+
+    resp = client.get("/api/cockpit?part=needs", headers=_auth())
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["partial"] is False
+    assert isinstance(body["needs"], list)
+    for row in body["ship"]:
+        assert row.get("ahead") is None
+    assert calls["freshness"] == 0
+
+
+def test_cockpit_freshness_runs_git_without_board_scan(client, monkeypatch):
+    calls = {"tickets": 0, "freshness": 0}
+
+    from bigas.tickets.service import TicketService
+
+    original = TicketService.list_tickets
+
+    def counting(self, *args, **kwargs):
+        calls["tickets"] += 1
+        return original(self, *args, **kwargs)
+
+    def counting_fresh(specs):
+        calls["freshness"] += 1
+        out = {}
+        for spec in specs:
+            key = (spec.get("key") or "").upper()
+            if not key:
+                continue
+            out[key] = {
+                "ahead": True,
+                "latest": None,
+                "pending": [{"key": "", "title": f"{key}-1: Fast path", "url": ""}],
+                "pending_count": 1,
+            }
+        return out
+
+    monkeypatch.setattr(TicketService, "list_tickets", counting)
+    monkeypatch.setattr("bigas.cockpit_freshness.lookup_deploy_freshness", counting_fresh)
+
+    resp = client.get("/api/cockpit?part=freshness", headers=_auth())
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["needs"] is None
+    assert calls["tickets"] == 0
+    assert calls["freshness"] == 1
+    assert isinstance(body["ship"], list)
+    ahead_rows = [row for row in body["ship"] if row.get("ahead") is True]
+    assert ahead_rows
+    assert ahead_rows[0]["pending_count"] >= 1
 
 
 def test_cockpit_spa_route_is_served(client, monkeypatch):
@@ -2566,6 +2628,252 @@ def test_workflow_ahead_ignores_a_failed_run_on_the_same_sha(monkeypatch):
             "need_latest": False,
         },
     )
+    assert result["ahead"] is False
+
+
+def test_workflow_ahead_prefers_stored_deploy_baseline(monkeypatch):
+    from types import SimpleNamespace
+
+    from bigas.cockpit_freshness import fetch_deploy_freshness, reset_cache_for_tests
+    from bigas.deploy_baseline_store import (
+        record_deploy_baseline,
+        reset_deploy_baseline_store_for_tests,
+    )
+
+    reset_cache_for_tests()
+    reset_deploy_baseline_store_for_tests()
+    record_deploy_baseline("BIG", "sha-stored", repo="mckort/bigas")
+
+    class Git:
+        def list_workflow_runs(self, *args, **kwargs):
+            raise AssertionError("stored baseline should skip workflow run lists")
+
+        def get_ref_sha(self, owner, name, ref):
+            return "sha-tip"
+
+        def compare_refs(self, owner, name, base, head):
+            assert base == "sha-stored"
+            assert head == "main"
+            return {
+                "ahead_by": 1,
+                "total_commits": 1,
+                "commits": [
+                    {
+                        "sha": "ccc",
+                        "html_url": "https://github.com/mckort/bigas/commit/ccc",
+                        "commit": {"message": "BIG-328: Faster Next deploy"},
+                    }
+                ],
+            }
+
+    target = SimpleNamespace(
+        repo="mckort/bigas",
+        dispatch_repo="mckort/bigas",
+        workflows=["deploy.yml"],
+    )
+    monkeypatch.setattr("bigas.resources.devops.config.resolve_deploy_target", lambda **kwargs: target)
+
+    class Cfg:
+        def base_branch_for_repo(self, repo):
+            return "main"
+
+    monkeypatch.setattr(
+        "bigas.resources.product.jira_automation.config.JiraAutomationConfig.from_env",
+        lambda: Cfg(),
+    )
+
+    result = fetch_deploy_freshness(
+        Git(),
+        {
+            "key": "BIG",
+            "mode": "versioned",
+            "release_mode": "development",
+            "version": "",
+            "need_latest": False,
+        },
+    )
+    assert result["ahead"] is True
+    assert result["pending"][0]["title"] == "BIG-328: Faster Next deploy"
+
+
+def _patch_big_deploy_target(monkeypatch, *, production="main"):
+    from types import SimpleNamespace
+
+    target = SimpleNamespace(
+        repo="mckort/bigas",
+        dispatch_repo="mckort/bigas",
+        workflows=["deploy.yml"],
+    )
+    monkeypatch.setattr("bigas.resources.devops.config.resolve_deploy_target", lambda **kwargs: target)
+
+    class Cfg:
+        def base_branch_for_repo(self, repo):
+            return production
+
+    monkeypatch.setattr(
+        "bigas.resources.product.jira_automation.config.JiraAutomationConfig.from_env",
+        lambda: Cfg(),
+    )
+
+
+def _development_spec(key="BIG"):
+    return {
+        "key": key,
+        "mode": "versioned",
+        "release_mode": "development",
+        "version": "",
+        "need_latest": False,
+    }
+
+
+def test_compare_to_production_is_not_ahead_when_branch_is_behind_baseline():
+    from bigas.cockpit_freshness import _compare_to_production
+
+    class Git:
+        def get_ref_sha(self, owner, name, ref):
+            return "sha-tip"
+
+        def compare_refs(self, owner, name, base, head):
+            return {"ahead_by": 0, "behind_by": 4, "total_commits": 0, "commits": []}
+
+    ahead, pending, count = _compare_to_production(Git(), "acme", "app", "sha-base", "main")
+    assert ahead is False
+    assert pending == []
+    assert count == 0
+
+
+def test_compare_to_production_workflow_error_still_reports_ahead():
+    from bigas.cockpit_freshness import _compare_to_production
+
+    class Git:
+        def get_ref_sha(self, owner, name, ref):
+            return "sha-tip"
+
+        def compare_refs(self, owner, name, base, head):
+            raise RuntimeError("404")
+
+    ahead, pending, count = _compare_to_production(Git(), "acme", "app", "sha-run", "main")
+    assert ahead is True
+    assert pending == []
+    assert count == 0
+    unknown, _, _ = _compare_to_production(
+        Git(),
+        "acme",
+        "app",
+        "sha-run",
+        "main",
+        uncertain_on_compare_error=True,
+    )
+    assert unknown is None
+
+
+def test_workflow_ahead_stored_baseline_not_ahead_when_production_reset(monkeypatch):
+    from bigas.cockpit_freshness import fetch_deploy_freshness, reset_cache_for_tests
+    from bigas.deploy_baseline_store import (
+        record_deploy_baseline,
+        reset_deploy_baseline_store_for_tests,
+    )
+
+    reset_cache_for_tests()
+    reset_deploy_baseline_store_for_tests()
+    record_deploy_baseline("BIG", "sha-stored", repo="mckort/bigas")
+
+    class Git:
+        def list_workflow_runs(self, *args, **kwargs):
+            raise AssertionError("a reset production branch is not ahead of the baseline")
+
+        def get_ref_sha(self, owner, name, ref):
+            return "sha-tip"
+
+        def compare_refs(self, owner, name, base, head):
+            assert base == "sha-stored"
+            return {"ahead_by": 0, "behind_by": 2, "total_commits": 0, "commits": []}
+
+    _patch_big_deploy_target(monkeypatch)
+    result = fetch_deploy_freshness(Git(), _development_spec())
+    assert result["ahead"] is False
+    assert result["pending"] == []
+    assert result["pending_count"] == 0
+
+
+def test_workflow_ahead_falls_back_when_stored_baseline_compare_fails(monkeypatch):
+    from bigas.cockpit_freshness import fetch_deploy_freshness, reset_cache_for_tests
+    from bigas.deploy_baseline_store import (
+        record_deploy_baseline,
+        reset_deploy_baseline_store_for_tests,
+    )
+
+    reset_cache_for_tests()
+    reset_deploy_baseline_store_for_tests()
+    record_deploy_baseline("BIG", "sha-gone", repo="mckort/bigas")
+
+    class Git:
+        def list_workflow_runs(self, owner, name, workflow, branch=None, limit=10):
+            return [
+                {
+                    "conclusion": "success",
+                    "head_sha": "sha-run",
+                    "head_branch": "main",
+                    "updated_at": "2026-12-11T12:00:00Z",
+                }
+            ]
+
+        def get_ref_sha(self, owner, name, ref):
+            return "sha-tip"
+
+        def compare_refs(self, owner, name, base, head):
+            if base == "sha-gone":
+                raise RuntimeError("404")
+            assert base == "sha-run"
+            return {
+                "ahead_by": 1,
+                "total_commits": 1,
+                "commits": [
+                    {
+                        "sha": "ddd",
+                        "html_url": "https://github.com/mckort/bigas/commit/ddd",
+                        "commit": {"message": "BIG-328: From workflow runs"},
+                    }
+                ],
+            }
+
+    _patch_big_deploy_target(monkeypatch)
+    result = fetch_deploy_freshness(Git(), _development_spec())
+    assert result["ahead"] is True
+    assert result["pending"][0]["title"] == "BIG-328: From workflow runs"
+
+
+def test_workflow_ahead_ignores_baseline_stored_for_another_repo(monkeypatch):
+    from bigas.cockpit_freshness import fetch_deploy_freshness, reset_cache_for_tests
+    from bigas.deploy_baseline_store import (
+        record_deploy_baseline,
+        reset_deploy_baseline_store_for_tests,
+    )
+
+    reset_cache_for_tests()
+    reset_deploy_baseline_store_for_tests()
+    record_deploy_baseline("BIG", "sha-other", repo="mckort/other")
+
+    class Git:
+        def list_workflow_runs(self, owner, name, workflow, branch=None, limit=10):
+            return [
+                {
+                    "conclusion": "success",
+                    "head_sha": "sha-run",
+                    "head_branch": "main",
+                    "updated_at": "2026-12-11T12:00:00Z",
+                }
+            ]
+
+        def get_ref_sha(self, owner, name, ref):
+            return "sha-tip"
+
+        def compare_refs(self, owner, name, base, head):
+            assert base == "sha-run"
+            return {"ahead_by": 0, "total_commits": 0, "commits": []}
+
+    _patch_big_deploy_target(monkeypatch)
+    result = fetch_deploy_freshness(Git(), _development_spec())
     assert result["ahead"] is False
 
 

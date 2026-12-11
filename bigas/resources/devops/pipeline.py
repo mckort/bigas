@@ -722,6 +722,134 @@ def _stamp_cross_repo_deploy_if_needed(poll: Dict[str, Any]) -> str:
     return _prod_marker_line([marker])
 
 
+def _deploy_ref(poll: Dict[str, Any]) -> str:
+    return (poll.get("ref") or "main").strip() or "main"
+
+
+def _production_branch_for_poll(poll: Dict[str, Any]) -> str:
+    """Production branch for the product repo this deploy shipped."""
+    repo = (poll.get("product_repo") or poll.get("repo") or "").strip()
+    if not repo:
+        return "main"
+    try:
+        from bigas.resources.product.jira_automation.config import JiraAutomationConfig
+
+        branch = (
+            JiraAutomationConfig.from_env().base_branch_for_repo(repo) or "main"
+        ).strip()
+        return branch or "main"
+    except Exception:
+        logger.warning(
+            "Could not read the production branch for %s", repo, exc_info=True
+        )
+        return "main"
+
+
+def _is_production_deploy_ref(poll: Dict[str, Any]) -> bool:
+    """True when ``poll['ref']`` is the product repo's production branch."""
+    return _deploy_ref(poll).lower() == _production_branch_for_poll(poll).lower()
+
+
+def _resolve_successful_deploy_sha(poll: Dict[str, Any]) -> str:
+    """Newest successful production workflow head_sha, else the product repo tip.
+
+    A cross-repo deploy runs in ``repo`` and ships ``product_repo``. The
+    workflow ``head_sha`` belongs to the dispatch repo, so the baseline is the
+    product repo's deploy ref. Preview workflows (``eas-preview``) are not a
+    production deploy.
+    """
+    from bigas.resources.devops.config import parse_repo
+    from bigas.resources.devops.service import _github_client
+
+    dispatch = (poll.get("repo") or "").strip()
+    product = (poll.get("product_repo") or "").strip() or dispatch
+    cross_repo = bool(dispatch and product and dispatch.lower() != product.lower())
+    failed_ids = {
+        int(item.get("run_id"))
+        for item in (poll.get("failed_runs") or [])
+        if item.get("run_id")
+    }
+    newest_at = ""
+    newest_sha = ""
+    if dispatch and not cross_repo:
+        try:
+            client = _github_client(None)
+            owner, name = parse_repo(dispatch)
+            for item in poll.get("triggered") or []:
+                workflow = str(item.get("workflow") or "")
+                if "eas-preview" in workflow:
+                    continue
+                run_id = item.get("run_id")
+                if not run_id or int(run_id) in failed_ids:
+                    continue
+                try:
+                    run = client.get_workflow_run(owner, name, int(run_id))
+                except Exception:
+                    logger.warning(
+                        "Could not read workflow run #%s for deploy baseline",
+                        run_id,
+                        exc_info=True,
+                    )
+                    continue
+                if not isinstance(run, dict):
+                    continue
+                if (run.get("conclusion") or "").lower() != "success":
+                    continue
+                sha = str(run.get("head_sha") or "").strip()
+                at = str(run.get("updated_at") or run.get("created_at") or "")
+                if sha and at >= newest_at:
+                    newest_at = at
+                    newest_sha = sha
+        except Exception:
+            logger.warning(
+                "Could not resolve deploy SHA from workflow runs", exc_info=True
+            )
+    if newest_sha:
+        return newest_sha
+    if not product:
+        return ""
+    ref = _deploy_ref(poll)
+    try:
+        client = _github_client(None)
+        owner, name = parse_repo(product)
+        return str(client.get_ref_sha(owner, name, ref) or "").strip()
+    except Exception:
+        logger.warning(
+            "Could not resolve deploy SHA from %s@%s", product, ref, exc_info=True
+        )
+        return ""
+
+
+def _record_deploy_baseline_if_needed(poll: Dict[str, Any]) -> None:
+    """Store the production SHA after a clean production deploy.
+
+    Staging, preview, and versioned refs are not the production baseline.
+    A later compare uses this SHA against the production branch.
+    """
+    project_key = (
+        poll.get("project_key") or poll.get("release_project_key") or ""
+    ).strip().upper()
+    if not project_key:
+        return
+    if not _is_production_deploy_ref(poll):
+        logger.info(
+            "Skipping deploy baseline for %s: ref %s is not production",
+            project_key,
+            _deploy_ref(poll),
+        )
+        return
+    sha = _resolve_successful_deploy_sha(poll)
+    if not sha:
+        return
+    repo = (poll.get("product_repo") or poll.get("repo") or "").strip()
+    try:
+        from bigas.deploy_baseline_store import record_deploy_baseline
+
+        record_deploy_baseline(project_key, sha, repo=repo)
+    except Exception:
+        logger.exception("Could not record deploy baseline for %s", project_key)
+
+
 def _finalize_deploy_postcheck(
     thread_id: str,
     poll: Dict[str, Any],
@@ -773,6 +901,7 @@ def _finalize_deploy_postcheck(
         marker_line = _stamp_cross_repo_deploy_if_needed(poll)
         if marker_line:
             parts.append(marker_line)
+        _record_deploy_baseline_if_needed(poll)
     _post(thread_id, "\n".join(parts))
     _set_deploy_poll(thread_id, None, project_key=_deploy_poll_slot(poll))
     if not failed_runs and not remaining and health_ok and poll.get("release_version"):
