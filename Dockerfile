@@ -1,8 +1,8 @@
 # Stage 1: Build frontend
-FROM node:20-slim AS frontend-build
+FROM node:24-slim AS frontend-build
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json* ./
-RUN npm install
+RUN npm ci
 COPY frontend/ ./
 ARG VITE_FIREBASE_API_KEY
 ARG VITE_FIREBASE_AUTH_DOMAIN
@@ -13,15 +13,21 @@ ENV VITE_FIREBASE_PROJECT_ID=$VITE_FIREBASE_PROJECT_ID
 RUN npm run build
 
 # Stage 2: Python application
-FROM --platform=linux/amd64 python:3.10-slim
+FROM --platform=linux/amd64 python:3.12-slim
+
+RUN groupadd -r bigas && useradd -r -g bigas -d /app -s /usr/sbin/nologin bigas
 
 WORKDIR /app
+RUN chown bigas:bigas /app
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
-COPY --from=frontend-build /frontend/dist ./frontend/dist
+COPY --chown=bigas:bigas app.py openapi.json ./
+COPY --chown=bigas:bigas bigas/ ./bigas/
+COPY --from=frontend-build --chown=bigas:bigas /frontend/dist ./frontend/dist
+
+USER bigas
 
 EXPOSE 8080
 

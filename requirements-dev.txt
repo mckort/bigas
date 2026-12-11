@@ -9,6 +9,9 @@ black==23.9.1
 flake8==6.1.0
 mypy==1.5.1
 
+# HTTP client for async integration tests (not used in production runtime)
+httpx>=0.28.0
+
 # Additional async testing support
 aioresponses==0.7.6
 pytest-mock==3.11.1
