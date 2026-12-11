@@ -211,14 +211,19 @@ def test_format_risk_for_chat_includes_rationale_and_match_reasons():
                 {
                     "path": "web/src/pages/ProductionMetrics.tsx",
                     "category": "other_risky",
-                    "reason": "path contains 'production'",
+                    "reason": "path segment matches 'production'",
                     "change": "modified",
+                    "change_summary": "Renames a chart title on the metrics page",
+                    "assessment": "UI copy only; not deploy config",
                 }
             ],
         }
     )
     assert "**Why risk is elevated:** Path heuristic hit on a production-named UI file." in text
-    assert "`web/src/pages/ProductionMetrics.tsx` (modified; path contains 'production')" in text
+    assert "`web/src/pages/ProductionMetrics.tsx` (modified; path segment matches 'production')" in text
+    assert "Change: Renames a chart title on the metrics page" in text
+    assert "Why risky: UI copy only; not deploy config" in text
+    assert "Risky changes:" in text
 
 
 def test_pipeline_asks_confirmation_on_high_risk(monkeypatch):
