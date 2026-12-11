@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from typing import Callable, TypeVar
 
 logger = logging.getLogger(__name__)
@@ -20,20 +19,18 @@ def configured_storage_mode_raw() -> str:
     Each variable is stripped before the fallback so a whitespace-only
     ``BIGAS_STORAGE_MODE`` does not hide ``CHAT_STORAGE_MODE``.
     """
-    bigas_mode = (os.environ.get("BIGAS_STORAGE_MODE") or "").strip()
-    chat_mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip()
+    from bigas.core.settings import get_core_config
+
+    cfg = get_core_config()
+    bigas_mode = (cfg.bigas_storage_mode or "").strip()
+    chat_mode = (cfg.chat_storage_mode or "").strip()
     return (bigas_mode or chat_mode).lower()
 
 
 def firestore_project_id() -> str:
-    return (
-        os.environ.get("FIREBASE_PROJECT_ID")
-        or os.environ.get("GOOGLE_PROJECT_ID")
-        or os.environ.get("GOOGLE_CLOUD_PROJECT")
-        or os.environ.get("GCLOUD_PROJECT")
-        or os.environ.get("GCP_PROJECT")
-        or ""
-    ).strip()
+    from bigas.core.settings import get_core_config
+
+    return get_core_config().firestore_project_id()
 
 
 def resolved_storage_backend() -> str:

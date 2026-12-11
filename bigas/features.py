@@ -22,7 +22,6 @@ MCP clients you already run keep working.
 """
 from __future__ import annotations
 
-import os
 from typing import Dict, FrozenSet, Iterable, List
 
 OPTIONAL_FEATURES: FrozenSet[str] = frozenset({"marketing", "objectives", "outreach"})
@@ -82,7 +81,9 @@ FEATURE_AGENTS: Dict[str, str] = {"marketing": "marketing"}
 
 
 def enabled_features() -> FrozenSet[str]:
-    raw = (os.environ.get("BIGAS_FEATURES") or "").strip().lower()
+    from bigas.core.settings import get_core_config
+
+    raw = (get_core_config().bigas_features or "").strip().lower()
     if not raw or raw == "all":
         return OPTIONAL_FEATURES
     if raw == "none":

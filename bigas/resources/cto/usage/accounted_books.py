@@ -10,7 +10,6 @@ The label is the report heading. The uuid is the Accounted company id.
 from __future__ import annotations
 
 import logging
-import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
@@ -25,7 +24,9 @@ _MAX_COMPANY_WORKERS = 4
 
 def _api_base() -> str:
     """REST base for weekly books. CFO chat MCP uses ACCOUNTED_MCP_URL."""
-    raw = (os.environ.get("ACCOUNTED_API_BASE") or _DEFAULT_API_BASE).strip()
+    from bigas.modules.finance.settings import get_finance_config
+
+    raw = get_finance_config().accounted_api_base.strip()
     return raw.rstrip("/")
 
 
@@ -69,11 +70,21 @@ def format_accounted_books_section(
     companies_raw: Optional[str] = None,
 ) -> Optional[str]:
     """SEK bookkeeping block, or None when no companies are configured."""
-    raw = companies_raw if companies_raw is not None else os.environ.get("ACCOUNTED_CFO_COMPANIES") or ""
+    from bigas.modules.finance.settings import get_finance_config
+
+    raw = (
+        companies_raw
+        if companies_raw is not None
+        else get_finance_config().accounted_cfo_companies or ""
+    )
     companies = parse_cfo_companies(raw)
     if not companies:
         return None
-    key = (api_key if api_key is not None else os.environ.get("ACCOUNTED_API_KEY") or "").strip()
+    key = (
+        api_key
+        if api_key is not None
+        else (get_finance_config().accounted_api_key or "")
+    ).strip()
     day = today or date.today()
     if not key:
         return _heading(day) + "\nACCOUNTED_API_KEY saknas."

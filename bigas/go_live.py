@@ -43,7 +43,9 @@ class GoLiveError(RuntimeError):
 
 
 def _workflow_source() -> str:
-    return (os.environ.get("BIGAS_WORKFLOW_SOURCE") or "mckort/bigas@main").strip()
+    from bigas.core.settings import get_core_config
+
+    return get_core_config().bigas_workflow_source.strip()
 
 
 def wanted_files() -> Dict[str, str]:
@@ -70,9 +72,9 @@ def release_state(project_key: str) -> Dict[str, Any]:
     cfg = JiraAutomationConfig.from_env()
     repo = (cfg.repo_for_project(key) or "").strip()
     production = cfg.base_branch_for_repo(repo) if repo else "main"
-    env_map = parse_project_branch_mapping(
-        os.environ.get("PROJECT_BRANCH_MAPPING") or os.environ.get("BIGAS_PROJECT_BRANCH_MAPPING")
-    )
+    from bigas.core.settings import get_core_config
+
+    env_map = parse_project_branch_mapping(get_core_config().project_branch_mapping_raw())
     setting = get_settings(key)
     state = {
         "project_key": key,

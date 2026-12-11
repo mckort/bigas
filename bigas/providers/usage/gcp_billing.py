@@ -65,7 +65,9 @@ _SHARED_VM_BILLING_EXPORT_PROJECT = "multiple-websites-491407"
 
 
 def _dataset_id() -> str:
-    return (os.environ.get("BIGAS_GCP_BILLING_DATASET") or "gcp_billing").strip()
+    from bigas.modules.finance.settings import get_finance_config
+
+    return get_finance_config().bigas_gcp_billing_dataset.strip()
 
 
 def _billing_export_projects(home_project: str) -> List[str]:
@@ -75,7 +77,9 @@ def _billing_export_projects(home_project: str) -> List[str]:
     (My Billing Account / Shared VM export). Override with
     ``BIGAS_GCP_BILLING_PROJECTS`` (CSV).
     """
-    raw = (os.environ.get("BIGAS_GCP_BILLING_PROJECTS") or "").strip()
+    from bigas.modules.finance.settings import get_finance_config
+
+    raw = (get_finance_config().bigas_gcp_billing_projects or "").strip()
     if raw:
         out: List[str] = []
         for part in raw.split(","):
@@ -127,7 +131,9 @@ def _billing_account_table_suffixes() -> List[str]:
     Two or more distinct accounts filter every scanned project. Include
     ``015106-B9A502-8317B4`` in that CSV or the Shared VM export is skipped.
     """
-    raw = (os.environ.get("BIGAS_BILLING_ACCOUNT") or "").strip()
+    from bigas.modules.finance.settings import get_finance_config
+
+    raw = (get_finance_config().bigas_billing_account or "").strip()
     if not raw:
         return []
     out: List[str] = []
@@ -370,7 +376,9 @@ class GcpBillingUsageProvider(UsageProvider):
         ``BIGAS_BILLING_ACCOUNT`` filters the home project only. A CSV of
         two or more accounts filters every scanned project.
         """
-        explicit = (os.environ.get("BIGAS_GCP_BILLING_TABLE") or "").strip()
+        from bigas.modules.finance.settings import get_finance_config
+
+        explicit = (get_finance_config().bigas_gcp_billing_table or "").strip()
         if explicit:
             return [explicit.replace(":", ".")]
         dataset = _dataset_id()

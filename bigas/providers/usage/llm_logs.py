@@ -54,7 +54,9 @@ def _usage_project_ids(home_project: str) -> List[str]:
     ``multiple-websites-491407``) are always appended so invoice/list-price
     lines are not dropped by an incomplete override.
     """
-    raw = (os.environ.get("BIGAS_LLM_USAGE_PROJECTS") or "").strip()
+    from bigas.modules.finance.settings import get_finance_config
+
+    raw = (get_finance_config().bigas_llm_usage_projects or "").strip()
     if raw:
         ids = [p.strip() for p in raw.split(",") if p.strip()]
     else:
