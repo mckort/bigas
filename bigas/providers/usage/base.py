@@ -8,7 +8,6 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-import os
 from typing import Any, Dict, List, Optional
 
 
@@ -18,7 +17,9 @@ def usage_provider_enabled(name: str) -> bool:
     Comma-separated, case-insensitive. Unset or empty means no usage
     providers — the weekly CFO report still runs, just with no sources.
     """
-    raw = (os.environ.get("BIGAS_USAGE_PROVIDERS") or "").strip()
+    from bigas.modules.finance.settings import get_finance_config
+
+    raw = (get_finance_config().bigas_usage_providers or "").strip()
     if not raw:
         return False
     wanted = {p.strip().lower() for p in raw.split(",") if p.strip()}

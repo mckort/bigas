@@ -15,3 +15,15 @@ def _local_dev_access_env(monkeypatch):
     monkeypatch.delenv("K_SERVICE", raising=False)
     monkeypatch.delenv("BIGAS_ACCESS_MODE", raising=False)
     monkeypatch.setenv("BIGAS_ENV", "local")
+
+
+@pytest.fixture(autouse=True)
+def _reset_typed_module_config_caches():
+    from bigas.core.settings import reset_core_config_for_tests
+    from bigas.modules.finance.settings import reset_finance_config_for_tests
+
+    reset_core_config_for_tests()
+    reset_finance_config_for_tests()
+    yield
+    reset_core_config_for_tests()
+    reset_finance_config_for_tests()

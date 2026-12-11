@@ -1,6 +1,7 @@
 name: marketing
 title: Marketing
-summary: GA4 analytics, paid ads across Google, Meta, LinkedIn, and Reddit, and cross-platform reporting.
+summary: GA4 analytics, paid ads across Google, Meta, LinkedIn, and Reddit, and cross-platform
+  reporting.
 requires:
 - core
 agents:
@@ -47,27 +48,7 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  - name: DISCORD_WEBHOOK_URL_MARKETING
-    example: ''
-    help: ''
-    where_to_get: ''
   - name: GA4_MEASUREMENT_ID
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: GA4_PROPERTY_ID
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: GOOGLE_ADS_CUSTOMER_ID
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: GOOGLE_ADS_DEVELOPER_TOKEN
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: GOOGLE_ADS_LOGIN_CUSTOMER_ID
     example: ''
     help: ''
     where_to_get: ''
@@ -87,31 +68,7 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  - name: LINKEDIN_AD_ACCOUNT_URN
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: LINKEDIN_CLIENT_ID
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: LINKEDIN_CLIENT_SECRET
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: LINKEDIN_REFRESH_TOKEN
-    example: ''
-    help: ''
-    where_to_get: ''
   - name: LINKEDIN_VERSION
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: META_ACCESS_TOKEN
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: META_AD_ACCOUNT_ID
     example: ''
     help: ''
     where_to_get: ''
@@ -135,6 +92,55 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: VFA_GITHUB_REPO
+    example: ''
+    help: ''
+    where_to_get: ''
+  secrets:
+  - name: DISCORD_WEBHOOK_URL_MARKETING
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GA4_PROPERTY_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GOOGLE_ADS_CUSTOMER_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GOOGLE_ADS_DEVELOPER_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GOOGLE_ADS_LOGIN_CUSTOMER_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: LINKEDIN_AD_ACCOUNT_URN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: LINKEDIN_CLIENT_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: LINKEDIN_CLIENT_SECRET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: LINKEDIN_REFRESH_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: META_ACCESS_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: META_AD_ACCOUNT_ID
+    example: ''
+    help: ''
+    where_to_get: ''
   - name: REDDIT_AD_ACCOUNT_ID
     example: ''
     help: ''
@@ -155,10 +161,6 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  - name: VFA_GITHUB_REPO
-    example: ''
-    help: ''
-    where_to_get: ''
   - name: VFA_PASSORFUND_MCP_TOKEN
     example: ''
     help: ''
@@ -167,7 +169,6 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  secrets: []
 needs_cloud: true
 needs_public_url: false
 schedules:

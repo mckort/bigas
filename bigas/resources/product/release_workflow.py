@@ -85,10 +85,9 @@ def project_branch_mapping_from_env() -> Dict[str, str]:
     versioned ``staging-x.y.z`` after the app flip. A project with no env key
     still gets the override via setdefault.
     """
-    raw = os.environ.get("PROJECT_BRANCH_MAPPING")
-    if raw is None or not str(raw).strip():
-        raw = os.environ.get("BIGAS_PROJECT_BRANCH_MAPPING")
-    parsed = parse_project_branch_mapping(raw)
+    from bigas.core.settings import get_core_config
+
+    parsed = parse_project_branch_mapping(get_core_config().project_branch_mapping_raw())
     mapping = dict(parsed) if parsed else {"DEFAULT": "main"}
     try:
         from bigas.project_settings import release_branch_overrides

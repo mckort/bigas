@@ -125,18 +125,22 @@ def is_accounted_tool(name: Optional[str]) -> bool:
 
 
 def _api_key() -> str:
-    return (os.environ.get("ACCOUNTED_API_KEY") or "").strip()
+    from bigas.modules.finance.settings import get_finance_config
+
+    return (get_finance_config().accounted_api_key or "").strip()
 
 
 def _endpoint() -> str:
-    raw = (os.environ.get("ACCOUNTED_MCP_URL") or DEFAULT_MCP_URL).strip()
+    from bigas.modules.finance.settings import get_finance_config
+
+    raw = get_finance_config().accounted_mcp_url.strip()
     parsed = urlparse(raw)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise AccountedError("ACCOUNTED_MCP_URL must be an HTTP(S) URL")
     query = dict(parse_qsl(parsed.query, keep_blank_values=True))
     query.setdefault("tool_namespace", "accounted")
     query.setdefault("client", "bigas")
-    company = (os.environ.get("ACCOUNTED_COMPANY") or "").strip().lower()
+    company = (get_finance_config().accounted_company or "").strip().lower()
     if company:
         if _UUID_RE.match(company):
             query["company"] = company

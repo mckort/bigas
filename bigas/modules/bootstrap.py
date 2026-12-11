@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import importlib
 import logging
-import os
 from typing import AbstractSet, Callable, Dict, List
 
 from flask import Blueprint, Flask
@@ -29,19 +28,15 @@ def import_blueprint(ref: str) -> Blueprint:
 
 
 def _chat_enabled() -> bool:
-    return os.environ.get("CHAT_ENABLED", "true").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    )
+    from bigas.core.settings import get_core_config
+
+    return get_core_config().chat_is_enabled()
 
 
 def _outbound_enabled() -> bool:
-    return os.environ.get("ENABLE_OUTBOUND_EMAIL", "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    )
+    from bigas.core.settings import get_core_config
+
+    return get_core_config().outbound_email_enabled()
 
 
 def blueprint_refs_for_modules(active: AbstractSet[str]) -> List[str]:

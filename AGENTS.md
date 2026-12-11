@@ -71,7 +71,7 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and push to `main`: p
 ## Conventions
 
 - Commit messages and PR titles start with the board key when there is one: `BIG-123: Short imperative summary`.
-- A new env variable that must reach Cloud Run needs a line in `deploy.sh` (and in `env.example`). Secrets go in `SECRET_MANAGER_SECRET_NAMES` and `scripts/sync_env_to_secret_manager.py`.
+- New or changed env vars: edit the owning module in `bigas/modules/<name>/module.yaml` (`required`, `optional`, or `secrets`), then run `python scripts/gen_env.py` to regenerate `env.example`, `docs/reference/env.md`, and `scripts/deploy_vars.sh`. CI runs `python scripts/gen_env.py --check` on every pull request.
 - A new SPA route or `/api/*` path used by the browser goes in `_is_public_path` in `app.py`, or restricted mode blocks it before chat auth runs.
 - Env maps keep their historical `JIRA_` names; they also drive the built-in board.
 - Keep user-facing copy plain and short. Sentence case for buttons and headings.

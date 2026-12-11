@@ -36,6 +36,9 @@ jobs:
       - name: Pytest
         run: python -m pytest tests/ -q
 
+      - name: Check env generator drift
+        run: python scripts/gen_env.py --check
+
       - name: pip-audit
         run: pip-audit -r requirements.txt
 

@@ -1,7 +1,6 @@
 """Optional product areas and module-aware UI/tool filtering."""
 from __future__ import annotations
 
-import os
 from typing import Dict, FrozenSet, Iterable, List
 
 OPTIONAL_FEATURES: FrozenSet[str] = frozenset({"marketing", "objectives", "outreach"})
@@ -66,7 +65,9 @@ _OPTIONAL_FEATURE_MODULES = {
 
 
 def _legacy_enabled_features() -> FrozenSet[str]:
-    raw = (os.environ.get("BIGAS_FEATURES") or "").strip().lower()
+    from bigas.core.settings import get_core_config
+
+    raw = (get_core_config().bigas_features or "").strip().lower()
     if not raw or raw == "all":
         return OPTIONAL_FEATURES
     if raw == "none":

@@ -270,6 +270,10 @@ The agent reads [AGENTS.md](AGENTS.md) and follows [docs/agent-setup.md](docs/ag
 | `python scripts/connect_repo.py` | The same plan or apply for one repo |
 | `python scripts/setup_cloud.py --project PROJECT_ID` | Plans the Cloud Run plumbing. `--apply` creates it. `--deploy` runs `./deploy.sh` |
 | `python scripts/bigas_doctor.py` | Checks the instance and every connected repo. `--json` for agents, `--offline` for config only. Exit 1 on failure; every problem comes with a fix |
+| `python -m bigas setup status --json` | Machine-readable install state: active modules, storage/auth backends, missing env keys, next recommended step |
+| `python -m bigas modules list` | Lists Fas 2 modules from `bigas/modules/*/module.yaml` and whether each is active in `BIGAS_MODULES` |
+| `python -m bigas modules enable <name>` / `disable <name>` | Updates `BIGAS_MODULES` and appends comment-annotated placeholders for new keys (never prints secret values). Unset or `all` enables every module; `none` or an empty value enables none |
+| `python -m bigas doctor --module <name> --json` | Same checks as the doctor script, filtered to one module |
 
 You can run the same scripts by hand. An example portfolio is [docs/portfolio.example.yaml](docs/portfolio.example.yaml). The playbook doubles as a checklist.
 
@@ -613,7 +617,7 @@ From here: wire up [Jira automation](#walkthrough-from-jira-card-to-merged-pr) f
 | `OUTBOUND_EMAIL_SEND_DELAY_SECONDS` | Pause between bulk sends (default `1.5`) to reduce provider throttling |
 | `BOARD_EMAIL_SECRET` | Optional secret for encrypting board SMTP passwords at rest (defaults to first access key) |
 
-Per-feature model overrides: `BIGAS_MARKETING_LLM_MODEL`, `BIGAS_RELEASE_NOTES_MODEL`, `BIGAS_PROGRESS_UPDATES_MODEL`, `BIGAS_CTO_PR_REVIEW_MODEL`, `BIGAS_CFO_AI_USAGE_MODEL`, `BIGAS_JIRA_RESEARCH_MODEL`, `BIGAS_CHAT_MODEL`. See `env.example` and `bigas/llm/README.md`.
+Per-feature model overrides: `BIGAS_MARKETING_LLM_MODEL`, `BIGAS_RELEASE_NOTES_MODEL`, `BIGAS_PROGRESS_UPDATES_MODEL`, `BIGAS_CTO_PR_REVIEW_MODEL`, `BIGAS_CFO_AI_USAGE_MODEL`, `BIGAS_JIRA_RESEARCH_MODEL`, `BIGAS_CHAT_MODEL`. See `env.example`, the generated reference [`docs/reference/env.md`](docs/reference/env.md), and `bigas/llm/README.md`.
 
 ---
 

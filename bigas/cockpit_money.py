@@ -582,8 +582,11 @@ def _company(label: str, company_id: str, api_key: str, today: date) -> Dict[str
 def _books(today: date) -> Dict[str, Any]:
     from bigas.resources.cto.usage.accounted_books import parse_cfo_companies
 
-    companies = parse_cfo_companies(os.environ.get("ACCOUNTED_CFO_COMPANIES") or "")
-    key = (os.environ.get("ACCOUNTED_API_KEY") or "").strip()
+    from bigas.modules.finance.settings import get_finance_config
+
+    finance = get_finance_config()
+    companies = parse_cfo_companies(finance.accounted_cfo_companies or "")
+    key = (finance.accounted_api_key or "").strip()
     if not companies:
         return {"configured": False, "companies": []}
     if not key:
@@ -640,7 +643,9 @@ def _ai_spend() -> Dict[str, Any]:
     from bigas.cockpit_agents import build_agent_status
     from bigas.resources.cto.usage.service import enrich_with_prior_period, fetch_ai_usage
 
-    if not (os.environ.get("BIGAS_USAGE_PROVIDERS") or "").strip():
+    from bigas.modules.finance.settings import get_finance_config
+
+    if not get_finance_config().usage_providers_enabled():
         return {"configured": False}
     try:
         # Prior-period enrichment is optional for WoW %. Do not fail the whole

@@ -519,7 +519,9 @@ def _gemini_invoice_gap_line(report: Dict[str, Any]) -> str:
 
 
 def _billing_export_console_url() -> str:
-    account = (os.environ.get("BIGAS_BILLING_ACCOUNT") or "011097-9C6611-22F8ED").strip()
+    from bigas.modules.finance.settings import get_finance_config
+
+    account = get_finance_config().billing_account_with_default()
     project = (
         os.environ.get("GOOGLE_CLOUD_PROJECT")
         or os.environ.get("GCP_PROJECT")
@@ -571,8 +573,10 @@ def _gcp_invoice_status(report: Dict[str, Any]) -> Tuple[str, Optional[str]]:
     ]
     gcp_errs = [e for e in gcp_errs if e]
     if gcp_errs:
+        from bigas.modules.finance.settings import get_finance_config
+
         url = _billing_export_console_url()
-        dataset = (os.environ.get("BIGAS_GCP_BILLING_DATASET") or "gcp_billing").strip()
+        dataset = get_finance_config().bigas_gcp_billing_dataset.strip()
         project = (
             os.environ.get("GOOGLE_CLOUD_PROJECT")
             or os.environ.get("GCP_PROJECT")
@@ -1161,5 +1165,7 @@ def publish_weekly_cfo_ai_report(message: str) -> None:
     """
     from bigas.discord_webhook import post_long_to_discord
 
-    webhook = (os.environ.get("DISCORD_WEBHOOK_URL_CFO") or "").strip()
+    from bigas.modules.finance.settings import get_finance_config
+
+    webhook = (get_finance_config().discord_webhook_url_cfo or "").strip()
     post_long_to_discord(webhook, message, chat_agent_id="cfo")
