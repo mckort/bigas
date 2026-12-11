@@ -573,7 +573,7 @@ def transition_issue_to_final_approval_for_pr(
         current = ((fields.get("status") or {}).get("name") or "").strip()
 
         try:
-            from bigas.tickets.review import attach_review_from_pr
+            from bigas.tickets.review import apply_pr_cycle_stamps, attach_review_from_pr
 
             attach_review_from_pr(
                 issue_key,
@@ -581,6 +581,15 @@ def transition_issue_to_final_approval_for_pr(
                 pr_title=title,
                 github_token=token,
                 comment=True,
+                pr=pr if isinstance(pr, dict) else None,
+            )
+            # Stamp Done from GitHub merged_at (not wall clock at Final approval).
+            apply_pr_cycle_stamps(
+                issue_key,
+                pr_url=pr_url,
+                github_token=token,
+                pr=pr if isinstance(pr, dict) else None,
+                force=True,
             )
         except Exception:
             logger.warning(

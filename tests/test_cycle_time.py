@@ -86,6 +86,10 @@ def test_attach_pr_and_final_approval_complete_cycle(monkeypatch):
         "bigas.tickets.review.list_pr_file_paths",
         lambda *args, **kwargs: [],
     )
+    monkeypatch.setattr(
+        "bigas.tickets.review.fetch_pr_cycle_timestamps",
+        lambda *args, **kwargs: {"created_at": "", "merged_at": ""},
+    )
     svc = TicketService()
     ticket = svc.create_ticket_for_project(
         "BIG",
@@ -128,6 +132,80 @@ def test_attach_pr_and_final_approval_complete_cycle(monkeypatch):
     assert metrics["hours_to_pr"] is not None
     assert metrics["hours_to_merge"] is not None
     assert metrics["hours_to_merge"] >= 0
+
+
+def test_attach_at_merge_uses_github_created_and_merged_at(monkeypatch):
+    """Regression: wall-clock attach at merge made PR and Done identical."""
+    from bigas.tickets.cycle_time import cycle_stamps_look_collapsed
+    from bigas.tickets.review import apply_pr_cycle_stamps
+
+    opened = "2026-12-01T14:35:37+00:00"
+    merged = "2026-12-01T15:29:48+00:00"
+    monkeypatch.setattr(
+        "bigas.tickets.review.list_pr_file_paths",
+        lambda *args, **kwargs: [],
+    )
+    monkeypatch.setattr(
+        "bigas.tickets.review.fetch_pr_cycle_timestamps",
+        lambda *args, **kwargs: {"created_at": opened, "merged_at": merged},
+    )
+    svc = TicketService()
+    started = datetime(2026, 12, 1, 13, 0, tzinfo=timezone.utc)
+    ticket = svc.create_ticket_for_project(
+        "BIG",
+        title="Collapsed stamps",
+        description="",
+        status="In Progress (AI)",
+    )
+    store = ticket_store_module.get_ticket_store()
+    store.update_ticket(ticket["ticket_id"], in_progress_at=started.isoformat())
+    key = ticket["key"]
+
+    # Simulate the old bug: both stamps set at merge wall-clock.
+    wall = "2026-12-01T15:29:50+00:00"
+    store.update_ticket(
+        ticket["ticket_id"],
+        pr_created_at=wall,
+        pr_merged_at=wall,
+        review={"pr_url": "https://github.com/mckort/bigas/pull/442", "pr_title": "", "items": []},
+    )
+    broken = store.get_ticket_by_key(key)
+    assert cycle_stamps_look_collapsed(broken)
+
+    apply_pr_cycle_stamps(
+        key,
+        pr_url="https://github.com/mckort/bigas/pull/442",
+        force=True,
+    )
+    fixed = store.get_ticket_by_key(key)
+    assert not cycle_stamps_look_collapsed(fixed)
+    metrics = ticket_cycle_metrics(fixed)
+    assert metrics["hours_to_pr"] == 1.6  # 13:00 → 14:35
+    assert metrics["hours_to_merge"] == 2.5  # 13:00 → 15:29
+
+    # Fresh attach-at-merge path also keeps them apart.
+    ticket2 = svc.create_ticket_for_project(
+        "BIG",
+        title="Attach at merge",
+        description="",
+        status="In Progress (AI)",
+    )
+    store.update_ticket(ticket2["ticket_id"], in_progress_at=started.isoformat())
+    attach_review_from_pr(
+        ticket2["key"],
+        pr_url="https://github.com/mckort/bigas/pull/443",
+        pr_title="BIG: attach",
+        file_paths=[],
+        comment=False,
+        pr={"created_at": opened, "merged_at": merged},
+    )
+    after = store.get_ticket_by_key(ticket2["key"])
+    assert after["pr_created_at"].startswith("2026-12-01T14:35:37")
+    assert after["pr_merged_at"].startswith("2026-12-01T15:29:48")
+    m2 = ticket_cycle_metrics(after)
+    assert m2["hours_to_pr"] == 1.6
+    assert m2["hours_to_merge"] == 2.5
+    assert m2["hours_to_merge"] > m2["hours_to_pr"]
 
 
 def test_personal_in_progress_also_stamps():

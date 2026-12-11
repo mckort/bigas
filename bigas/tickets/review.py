@@ -236,6 +236,115 @@ def list_pr_file_paths(pr_url: str, *, github_token: str = "") -> List[str]:
         return []
 
 
+def fetch_pr_cycle_timestamps(
+    pr_url: str,
+    *,
+    github_token: str = "",
+    pr: Optional[Dict[str, Any]] = None,
+) -> Dict[str, str]:
+    """Return GitHub ``created_at`` / ``merged_at`` for cycle-time stamps."""
+    from bigas.tickets.cycle_time import to_iso_utc
+
+    raw = pr if isinstance(pr, dict) else None
+    if raw is None:
+        parsed = parse_github_pr(pr_url)
+        token = (github_token or os.environ.get("GITHUB_TOKEN") or "").strip()
+        if not parsed or not token:
+            return {"created_at": "", "merged_at": ""}
+        repo, number = parsed
+        owner, name = repo.split("/", 1)
+        try:
+            from bigas.resources.cto.pr_review.github_client import GitHubPRCommentClient
+
+            raw = GitHubPRCommentClient(token=token).get_pull_request(owner, name, number)
+        except Exception:
+            logger.warning("Could not fetch PR timestamps for %s", pr_url, exc_info=True)
+            return {"created_at": "", "merged_at": ""}
+    return {
+        "created_at": to_iso_utc(raw.get("created_at")),
+        "merged_at": to_iso_utc(raw.get("merged_at")),
+    }
+
+
+def apply_pr_cycle_stamps(
+    issue_key: str,
+    *,
+    pr_url: str = "",
+    pr_created_at: str = "",
+    pr_merged_at: str = "",
+    github_token: str = "",
+    pr: Optional[Dict[str, Any]] = None,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """Persist In Progress→PR / In Progress→merge stamps from GitHub when possible.
+
+    ``pr_created_at`` is when the PR opened; ``pr_merged_at`` is when it merged
+    (Final approval). Prefer GitHub timestamps over wall clock so attach-at-merge
+    does not collapse both into the same second.
+    """
+    from bigas.tickets.cycle_time import (
+        cycle_stamps_look_collapsed,
+        to_iso_utc,
+    )
+    from bigas.tickets.store import get_ticket_store
+
+    key = (issue_key or "").strip().upper()
+    if not key:
+        return {}
+    store = get_ticket_store()
+    ticket = store.get_ticket_by_key(key)
+    if not ticket:
+        return {}
+
+    stamps = fetch_pr_cycle_timestamps(
+        pr_url or str((ticket.get("review") or {}).get("pr_url") or ""),
+        github_token=github_token,
+        pr=pr,
+    )
+    created = to_iso_utc(pr_created_at) or stamps.get("created_at") or ""
+    merged = to_iso_utc(pr_merged_at) or stamps.get("merged_at") or ""
+
+    fields: Dict[str, Any] = {}
+    existing_created = to_iso_utc(ticket.get("pr_created_at"))
+    existing_merged = to_iso_utc(ticket.get("pr_merged_at"))
+    collapsed = force or cycle_stamps_look_collapsed(ticket)
+
+    # GitHub created_at is authoritative for "PR opened".
+    if created and (not existing_created or collapsed or created < existing_created):
+        fields["pr_created_at"] = created
+    if merged and (not existing_merged or collapsed):
+        fields["pr_merged_at"] = merged
+
+    if not fields:
+        return {}
+    updated = store.update_ticket(ticket["ticket_id"], **fields)
+    return updated or {}
+
+
+def repair_collapsed_cycle_stamps_if_needed(
+    ticket: Optional[Dict[str, Any]],
+    *,
+    github_token: str = "",
+) -> Optional[Dict[str, Any]]:
+    """If PR/done stamps look identical, rewrite them from the linked GitHub PR."""
+    from bigas.tickets.cycle_time import cycle_stamps_look_collapsed
+
+    if not ticket or not cycle_stamps_look_collapsed(ticket):
+        return ticket
+    review = ticket.get("review") if isinstance(ticket.get("review"), dict) else {}
+    pr_url = str(review.get("pr_url") or "").strip()
+    key = str(ticket.get("key") or "").strip()
+    if not pr_url or not key:
+        return ticket
+    updated = apply_pr_cycle_stamps(
+        key,
+        pr_url=pr_url,
+        github_token=github_token,
+        force=True,
+    )
+    return updated or ticket
+
+
 def format_review_comment(review: Dict[str, Any]) -> str:
     data = normalize_review(review)
     lines = [f"{BIGAS_COMMENT_MARKER} Ready for review"]
@@ -260,8 +369,14 @@ def attach_review_from_pr(
     project_key: Optional[str] = None,
     github_token: str = "",
     comment: bool = True,
+    pr: Optional[Dict[str, Any]] = None,
+    pr_created_at: str = "",
+    pr_merged_at: str = "",
 ) -> Dict[str, Any]:
     """Persist PR + inferred page URLs on the ticket and optionally comment."""
+    from datetime import datetime, timezone
+
+    from bigas.tickets.cycle_time import to_iso_utc
     from bigas.tickets.store import get_ticket_store
 
     key = (issue_key or "").strip().upper()
@@ -283,11 +398,26 @@ def attach_review_from_pr(
     pages = public_page_items(paths, project_key=proj)
     review = merge_review(ticket.get("review"), pr_url=url, pr_title=pr_title, items=pages)
     fields: Dict[str, Any] = {"review": review}
-    # First PR attach stamps cycle-time "to PR"; later attaches keep the original.
-    if not str(ticket.get("pr_created_at") or "").strip():
-        from datetime import datetime, timezone
 
+    existing_created = to_iso_utc(ticket.get("pr_created_at"))
+    existing_merged = to_iso_utc(ticket.get("pr_merged_at"))
+    need_github = bool(pr) or bool(pr_created_at) or bool(pr_merged_at) or not existing_created
+    stamps = (
+        fetch_pr_cycle_timestamps(url, github_token=github_token, pr=pr)
+        if need_github
+        else {"created_at": "", "merged_at": ""}
+    )
+    created = to_iso_utc(pr_created_at) or stamps.get("created_at") or ""
+    merged = to_iso_utc(pr_merged_at) or stamps.get("merged_at") or ""
+    # Prefer GitHub PR created_at (when the PR opened). Wall clock is last resort
+    # so attach-at-merge does not invent a "PR" stamp equal to merge.
+    if created and (not existing_created or created < existing_created):
+        fields["pr_created_at"] = created
+    elif not existing_created:
         fields["pr_created_at"] = datetime.now(timezone.utc).isoformat()
+    if merged and not existing_merged:
+        fields["pr_merged_at"] = merged
+
     store.update_ticket(ticket["ticket_id"], **fields)
     if comment:
         store.add_comment(

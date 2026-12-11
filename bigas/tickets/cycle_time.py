@@ -12,6 +12,9 @@ DESIGN_AI_STATUS = "Design and plan (AI)"
 DESCRIPTION_APPROVAL_STATUS = "Description approval (manual)"
 DESIGN_APPROVAL_STATUS = "Design approval (manual)"
 
+# Wall-clock attach at merge often stamps PR open and merge within the same minute.
+_COLLAPSED_STAMP_SECONDS = 120
+
 
 def is_in_progress_status(status: Optional[str]) -> bool:
     return (status or "").strip() in IN_PROGRESS_STATUSES
@@ -34,6 +37,14 @@ def parse_iso(value: Optional[str]) -> Optional[datetime]:
     return dt
 
 
+def to_iso_utc(value: Optional[str]) -> str:
+    """Normalize a GitHub/board timestamp to ISO-8601 UTC, or empty."""
+    dt = parse_iso(value)
+    if dt is None:
+        return ""
+    return dt.astimezone(timezone.utc).isoformat()
+
+
 def hours_between(start: Optional[datetime], end: Optional[datetime]) -> Optional[float]:
     if start is None or end is None or end < start:
         return None
@@ -44,6 +55,19 @@ def round_hours(value: Optional[float]) -> Optional[float]:
     if value is None:
         return None
     return round(float(value), 1)
+
+
+def cycle_stamps_look_collapsed(ticket: Optional[Dict[str, Any]]) -> bool:
+    """True when PR and merge stamps are missing/identical and need GitHub repair."""
+    if not ticket:
+        return False
+    created = parse_iso(ticket.get("pr_created_at"))
+    merged = parse_iso(ticket.get("pr_merged_at"))
+    if merged is not None and created is None:
+        return True
+    if created is None or merged is None:
+        return False
+    return abs((merged - created).total_seconds()) < _COLLAPSED_STAMP_SECONDS
 
 
 def ticket_cycle_metrics(ticket: Dict[str, Any]) -> Dict[str, Any]:

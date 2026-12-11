@@ -93,6 +93,13 @@ _GPW_PHASE_LABELS = {
 
 
 def _slim_ticket(ticket: Dict[str, Any], board: Dict[str, Any]) -> Dict[str, Any]:
+    from bigas.tickets.cycle_time import cycle_stamps_look_collapsed
+    from bigas.tickets.review import repair_collapsed_cycle_stamps_if_needed
+
+    if cycle_stamps_look_collapsed(ticket):
+        repaired = repair_collapsed_cycle_stamps_if_needed(ticket)
+        if repaired:
+            ticket = repaired
     review = ticket.get("review") if isinstance(ticket.get("review"), dict) else {}
     cycle = ticket_cycle_metrics(ticket)
     return {
