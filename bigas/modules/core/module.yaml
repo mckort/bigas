@@ -1,0 +1,395 @@
+name: core
+title: Core
+summary: Cockpit, built-in board, chat with Chief of Staff, ticket store, email ingest, and platform auth.
+requires: []
+agents:
+- chief_of_staff
+blueprints:
+- bigas.resources.chat.endpoints:chat_bp
+- bigas.resources.tickets.endpoints:tickets_bp
+- bigas.resources.email.endpoints:email_bp
+tools:
+- search_tickets
+- lookup_ticket
+- lookup_board_releases
+- create_ticket
+- update_ticket
+- comment_ticket
+- claim_ticket
+- heartbeat_ticket
+- release_ticket
+- run_up_next
+env:
+  required: []
+  optional:
+  - name: ANTHROPIC_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_ACCESS_HEADER
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_ACCESS_KEYS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_ACCESS_MODE
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_CHAT_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_DEFAULT_REPORTER_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_DEFAULT_REPORTER_NAME
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_IMAP_MAILBOX
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_IMAP_PORT
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_IMAP_SERVER
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_MAX_BODY_CHARS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_PASSWORD
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_PROCESSED_FOLDER
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_SMTP_PORT
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_SMTP_SERVER
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_SYNC_USER_EMAIL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_SYNC_USER_UID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_USERNAME
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_ENV
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_FEATURES
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_FOUNDER_NAME
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_AI_DAILY_QUOTA
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_ALLOW_BODY_WEBHOOK_SECRET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_AUTOMATION_ALLOWED_PROJECTS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_DEFAULT_BASE_BRANCH
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_IMPLEMENT_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_IMPLEMENT_MONITOR_INTERVAL_SECONDS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_IMPLEMENT_MONITOR_SECONDS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_IMPLEMENT_SYNC_WAIT_SECONDS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_PROJECT_REPO_MAP
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_REPO_BASE_BRANCH_MAP
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_STATUS_DESCRIPTION_APPROVAL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_STATUS_DESIGN_APPROVAL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_STATUS_FINAL_APPROVAL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_JIRA_STATUS_HANDLERS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_MCP_ANALYTICS_ENABLED
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_MCP_ANALYTICS_LOG_ARGS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_MCP_ANALYTICS_PERSIST
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_PROJECT_BRANCH_MAPPING
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_PROJECT_LOCAL_PATH_MAP
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_PROJECT_NAME_MAP
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_PUBLIC_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_STORAGE_MODE
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_TICKET_CLAIM_TTL_SECONDS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_WORKFLOW_SOURCE
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: CHAT_ADMIN_EMAILS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: CHAT_ALLOWED_EMAILS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: CHAT_AUTH_MODE
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: CHAT_CALLBACK_SECRET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: CHAT_DEV_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: CHAT_ENABLED
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: CHAT_STORAGE_MODE
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: CRON_SECRET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: DEPLOYMENT_MODE
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: DISCORD_HTTP_TIMEOUT
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: DISCORD_WEBHOOK_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: DISCORD_WEBHOOK_URL_CHIEF
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: DISCORD_WEBHOOK_URL_DEVOPS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: ENV_FILE
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: FIREBASE_PROJECT_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: FIREBASE_SERVICE_ACCOUNT_JSON
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: FIREBASE_WEB_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: FLASK_ENV
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GCLOUD_PROJECT
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GCP_PROJECT
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GEMINI_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GOOGLE_CLOUD_PROJECT
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GOOGLE_PROJECT_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_API_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_AUTOMATION_WEBHOOK_SECRET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_BASE_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_CTO_PROJECT_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_EMAIL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_PM_PROJECT_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_PROJECT_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_PROJECT_KEYS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: K_SERVICE
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: LLM_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: OPENAI_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: PORT
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: PROJECT_BRANCH_MAPPING
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: SECRET_MANAGER
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: SECRET_MANAGER_SECRET_NAMES
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: SERVER_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: STORAGE_BUCKET_NAME
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: USE_INTERNAL_BOARD
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: VITE_FIREBASE_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: VITE_FIREBASE_AUTH_DOMAIN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: VITE_FIREBASE_PROJECT_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: VITE_GA4_MEASUREMENT_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  secrets: []
+needs_cloud: true
+needs_public_url: false
+schedules:
+- path: /mcp/tools/cleanup_old_activity
+  cron: 0 2 * * 1
+  body: {}
+- path: /api/v1/providers/email/sync
+  cron: 0 5 * * *
+  body: {}
+try: 'Open the cockpit and ask in chat: "What needs me this week?"'

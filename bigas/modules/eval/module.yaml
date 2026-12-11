@@ -1,0 +1,85 @@
+name: eval
+title: Model evaluation
+summary: YAML eval packs, scheduled model benchmarks, and signed HTML reports.
+requires:
+- core
+agents: []
+blueprints:
+- bigas.eval.endpoints:eval_bp
+tools: []
+env:
+  required: []
+  optional:
+  - name: EVAL_BASELINE_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: EVAL_MODELS_PER_PROVIDER
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: EVAL_PACK_DIR
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: EVAL_PACK_SOURCE_REF
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: EVAL_PACK_SOURCE_ROOT
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: EVAL_STEP_MAX_TOKENS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: EVAL_STORAGE_BUCKET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: EVAL_TAVILY_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: EVAL_VFA_DEFAULT_COMPANY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: EVAL_VFA_DEFAULT_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: MODEL_EVAL_BUDGET_USD
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: MODEL_EVAL_DISCORD_WEBHOOK_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: MODEL_EVAL_JUDGE_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: MODEL_EVAL_JUDGE_MODELS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: TAVILY_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  secrets: []
+needs_cloud: true
+needs_public_url: false
+schedules:
+- path: /tasks/eval/vfa-living-analysis
+  cron: 0 16 1 * *
+  body:
+    every_n_weeks: 1
+- path: /tasks/eval/okr-goal-loop
+  cron: 0 16 1 * *
+  body:
+    every_n_weeks: 1
+try: python scripts/run_eval.py --pack vfa-living-analysis --dry-run

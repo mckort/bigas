@@ -1,0 +1,135 @@
+name: development
+title: Development
+summary: GitHub PR review, autofix, deploys, site health, CI self-healing, and Cursor implement.
+requires:
+- core
+agents:
+- cto
+- devops
+blueprints:
+- bigas.resources.cto.endpoints:cto_bp
+- bigas.resources.cto.qa_agent.endpoints:qa_proposals_bp
+- bigas.resources.devops.endpoints:devops_bp
+tools:
+- fetch_github_activity
+- fetch_github_action_logs
+- heal_base_conflicts
+- create_github_pr
+- review_and_comment_pr
+- notify_pr_merged
+- autofix_pr
+- autofix_followup
+- get_deployment_status
+- check_deployment_risk
+- check_website_health
+- trigger_deployment
+- fix_failed_deployment
+- run_qa
+- website_monitor
+env:
+  required: []
+  optional:
+  - name: BIGAS_CI_LOG_ZIP_MAX_BYTES
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_CTO_AUTOFIX_COOLDOWN_SECONDS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_CTO_AUTOFIX_ESCALATION_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_CTO_AUTOFIX_MAX_ITERATIONS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_CTO_AUTOFIX_MINOR_ITERATIONS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_CTO_AUTOFIX_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_CTO_AUTO_MERGE
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_CTO_PR_REVIEW_MAX_CONTINUATIONS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_CTO_PR_REVIEW_MAX_DIFF_CHARS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_CTO_PR_REVIEW_MAX_TOKENS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_CTO_PR_REVIEW_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_CTO_PR_REVIEW_THINKING_BUDGET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_CTO_USAGE_LOG_FILTER
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_DEPLOY_REPO_MAP
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_DEPLOY_WORKFLOW_MAP
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_STAGING_ENV_MAP
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: CURSOR_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: DISCORD_WEBHOOK_URL_CTO
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: ENABLE_SELF_HEALING_CI
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GITHUB_RULESET_ADMIN_BYPASS_ACTOR_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GITHUB_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GITHUB_WEBHOOK_SECRET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: MONITOR_URLS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: QA_PROPOSAL_TTL_HOURS
+    example: ''
+    help: ''
+    where_to_get: ''
+  secrets: []
+needs_cloud: true
+needs_public_url: true
+schedules:
+- path: /mcp/tools/website_monitor
+  cron: 0 8 * * *
+  body: {}
+try: 'In the CTO chat: "Summarize my open PRs and flag blockers."'

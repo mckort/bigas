@@ -1,0 +1,43 @@
+name: gateway
+title: Agent gateway
+summary: Outside agents over MCP with access levels, service caps, and owner approvals.
+requires:
+- core
+agents: []
+blueprints:
+- bigas.gateway.endpoints:gateway_bp
+- bigas.gateway.agent_runs:agent_runs_bp
+tools:
+- gateway_whoami
+- get_approval_status
+- list_my_approvals
+- get_job_status
+- get_job_result
+env:
+  required: []
+  optional:
+  - name: BIGAS_AGENT_GATEWAY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: DISCORD_WEBHOOK_URL_GATEWAY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: MCP_OAUTH_ALLOWED_HTTPS_REDIRECTS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: MCP_OAUTH_TOKEN_SECRET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: MCP_PUBLIC_ALLOWED_HOSTS
+    example: ''
+    help: ''
+    where_to_get: ''
+  secrets: []
+needs_cloud: true
+needs_public_url: true
+schedules: []
+try: Call gateway_whoami from your MCP client after python -m bigas.gateway connect.

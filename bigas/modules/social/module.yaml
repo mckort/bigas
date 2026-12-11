@@ -1,0 +1,45 @@
+name: social
+title: Social
+summary: Weekly X drafts with approval, queued social posts, and external publish channels.
+requires:
+- core
+- product
+agents: []
+blueprints:
+- bigas.resources.product.x_posts.endpoints:x_posts_bp
+- bigas.social_posts.endpoints:social_posts_bp
+- bigas.resources.product.external_publish.endpoints:external_publish_bp
+tools:
+- generate_weekly_x_post
+- draft_external_publish
+- publish_external_channel
+env:
+  required: []
+  optional:
+  - name: EXTERNAL_PUBLISH_DRAFT_TTL_HOURS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: X_ACCOUNTS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: X_ACCOUNT_PROJECT_MAP
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: X_POST_DRAFT_TTL_HOURS
+    example: ''
+    help: ''
+    where_to_get: ''
+  secrets: []
+needs_cloud: true
+needs_public_url: true
+schedules:
+- path: /mcp/tools/generate_weekly_x_post
+  cron: 0 9 * * 1
+  body: {}
+- path: /mcp/tools/post_scheduled_social
+  cron: 0 14 * * 1-5
+  body: {}
+try: Schedule a post under /social-posts or ask Product to draft an X update.
