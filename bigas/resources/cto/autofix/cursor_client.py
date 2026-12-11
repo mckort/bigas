@@ -15,8 +15,13 @@ CURSOR_API_BASE = "https://api.cursor.com/v1"
 _CURSOR_PR_RATE_LIMIT_RETRIES = 3
 _CURSOR_PR_RATE_LIMIT_SLEEP_SECONDS = 20
 # GET agent/run status can hit read timeouts; retry before failing autofix finalize.
+# get_run_status issues two GETs (agent, then run). Worst case per call is
+# retries * timeout + (retries - 1) * sleep. Both calls together must stay
+# under the Actions finalize HTTP timeout (300s) so a client retry does not
+# overlap a server retry that is still in flight.
 _CURSOR_GET_RETRIES = 3
 _CURSOR_GET_RETRY_SLEEP_SECONDS = 5
+_CURSOR_GET_TIMEOUT_SECONDS = 30
 
 
 class CursorCloudAgentError(RuntimeError):
@@ -271,7 +276,7 @@ class CursorCloudAgentClient:
                     url,
                     auth=(self._api_key, ""),
                     params=params,
-                    timeout=60,
+                    timeout=_CURSOR_GET_TIMEOUT_SECONDS,
                 )
             except requests.RequestException as e:
                 last_error = f"Cursor API request failed: {e}"

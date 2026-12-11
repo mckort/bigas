@@ -6,6 +6,9 @@ import pytest
 import requests
 
 from bigas.resources.cto.autofix.cursor_client import (
+    _CURSOR_GET_RETRIES,
+    _CURSOR_GET_RETRY_SLEEP_SECONDS,
+    _CURSOR_GET_TIMEOUT_SECONDS,
     CursorCloudAgentClient,
     CursorCloudAgentError,
 )
@@ -30,7 +33,18 @@ def test_get_json_retries_read_timeout_then_succeeds(mock_get, mock_sleep):
     data = _client().get_agent("bc-1")
     assert data["id"] == "bc-1"
     assert mock_get.call_count == 2
+    assert mock_get.call_args.kwargs["timeout"] == _CURSOR_GET_TIMEOUT_SECONDS
     mock_sleep.assert_called_once()
+
+
+def test_get_json_retry_budget_fits_under_finalize_http_timeout():
+    # get_run_status fetches the agent and the run. Both worst cases must
+    # finish inside the Actions finalize HTTP timeout (300s).
+    per_call = (
+        _CURSOR_GET_TIMEOUT_SECONDS * _CURSOR_GET_RETRIES
+        + _CURSOR_GET_RETRY_SLEEP_SECONDS * (_CURSOR_GET_RETRIES - 1)
+    )
+    assert per_call * 2 < 300
 
 
 @patch("bigas.resources.cto.autofix.cursor_client.time.sleep")
