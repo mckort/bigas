@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from bigas.cli.status import build_status, run_status
 from bigas.modules.registry import reset_registry_cache_for_tests
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -99,6 +100,61 @@ def test_doctor_module_filter_json(tmp_path: Path):
     for check in data["checks"]:
         assert check.get("module") == "gateway"
         assert "fix" in check
+
+
+def test_status_file_values_win_over_process_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    env = tmp_path / ".env"
+    env.write_text(
+        "BIGAS_MODULES=core\n"
+        "GEMINI_API_KEY=from-file\n"
+        "BIGAS_STORAGE_MODE=memory\n"
+        "CHAT_AUTH_MODE=dev\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("BIGAS_MODULES", "gateway")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("BIGAS_STORAGE_MODE", "firestore")
+    monkeypatch.setenv("CHAT_AUTH_MODE", "firebase")
+
+    payload = build_status(env)
+    assert payload["active_modules"] == ["core"]
+    assert payload["storage_backend"] == "memory"
+    assert payload["auth_backend"] == "dev_token"
+    assert os.environ["CHAT_AUTH_MODE"] == "firebase"
+    assert os.environ["BIGAS_STORAGE_MODE"] == "firestore"
+    assert run_status(env_path=env, as_json=True) == 0
+
+
+def test_doctor_missing_env_warns_once(tmp_path: Path):
+    missing = tmp_path / "missing.env"
+    warning = "not found; using the current environment only"
+    script = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "bigas_doctor.py"),
+            "--offline",
+            "--module",
+            "core",
+            "--env-file",
+            str(missing),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "CHAT_STORAGE_MODE": "memory"},
+    )
+    assert script.stdout.count(warning) == 1
+
+    cli = _run_bigas_cli(["doctor", "--offline"], env_file=missing)
+    assert cli.stdout.count(warning) == 1
+
+    as_json = _run_bigas_cli(["doctor", "--json", "--offline"], env_file=missing)
+    assert warning not in as_json.stdout
+    assert warning not in as_json.stderr
 
 
 def test_doctor_unknown_module_exit_code(tmp_path: Path):

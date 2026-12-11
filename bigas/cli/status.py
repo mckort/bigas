@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List
 
 from bigas.cli.active_modules import active_module_names
 from bigas.cli.env_editor import env_values_from_path
@@ -22,10 +23,24 @@ def _env_configured(name: str, env: Dict[str, str]) -> bool:
     return not any(marker in lower for marker in _PLACEHOLDER_MARKERS)
 
 
-def _auth_backend_label() -> str:
+@contextmanager
+def _overlay_env(env: Dict[str, str]) -> Iterator[None]:
+    """Show resolvers that read ``os.environ`` the merged env instead."""
+    saved = dict(os.environ)
+    try:
+        os.environ.clear()
+        os.environ.update(env)
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def _auth_backend_label(env: Dict[str, str]) -> str:
     from bigas.chat.auth import chat_auth_mode
 
-    mode = (chat_auth_mode() or "").strip().lower()
+    with _overlay_env(env):
+        mode = (chat_auth_mode() or "").strip().lower()
     if mode == "firebase":
         return "firebase"
     if mode == "dev":
@@ -33,10 +48,11 @@ def _auth_backend_label() -> str:
     return mode or "auto"
 
 
-def _storage_backend_label() -> str:
+def _storage_backend_label(env: Dict[str, str]) -> str:
     from bigas.storage_mode import resolved_storage_backend
 
-    return resolved_storage_backend()
+    with _overlay_env(env):
+        return resolved_storage_backend()
 
 
 def _public_url(env: Dict[str, str]) -> str:
@@ -131,8 +147,8 @@ def build_status(env_path: Path) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "active_modules": active,
         "modules": modules_payload,
-        "storage_backend": _storage_backend_label(),
-        "auth_backend": _auth_backend_label(),
+        "storage_backend": _storage_backend_label(merged),
+        "auth_backend": _auth_backend_label(merged),
         "public_url": _public_url(merged),
     }
     payload["next_step"] = _next_step(payload, merged)

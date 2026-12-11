@@ -74,6 +74,46 @@ def test_bigas_modules_all_expands_for_disable(tmp_path: Path):
     assert "core" in active
 
 
+def test_get_bigas_modules_strips_quotes_and_comments():
+    assert get_bigas_modules_from_text('BIGAS_MODULES="core,gateway" # note\n') == [
+        "core",
+        "gateway",
+    ]
+
+
+def test_set_bigas_modules_drops_duplicate_assignments():
+    text = "BIGAS_MODULES=core\nFOO=1\nBIGAS_MODULES=gateway\n"
+    out = set_bigas_modules_in_text(text, ["product"])
+    assert out.count("BIGAS_MODULES=") == 1
+    assert "BIGAS_MODULES=product" in out
+    assert "BIGAS_MODULES=gateway" not in out
+    assert "FOO=1" in out
+    assert get_bigas_modules_from_text(out) == ["product"]
+
+
+def test_enable_when_all_does_not_collapse_to_one_module(tmp_path: Path):
+    from bigas.cli.modules_cmd import run_modules_enable
+
+    env = tmp_path / ".env"
+    env.write_text("BIGAS_MODULES=all\n", encoding="utf-8")
+    assert run_modules_enable(env_path=env, name="gateway") == 0
+    text = env.read_text(encoding="utf-8")
+    assert "all,gateway" not in text
+    active = get_bigas_modules_from_text(text)
+    assert "gateway" in active
+    assert "core" in active
+    assert len(active) > 2
+
+
+def test_empty_bigas_modules_enable_adds_only_that_module(tmp_path: Path):
+    from bigas.cli.modules_cmd import run_modules_enable
+
+    env = tmp_path / ".env"
+    env.write_text("BIGAS_MODULES=\n", encoding="utf-8")
+    assert run_modules_enable(env_path=env, name="gateway") == 0
+    assert get_bigas_modules_from_text(env.read_text(encoding="utf-8")) == ["gateway"]
+
+
 def test_bigas_modules_none_when_last_disabled(tmp_path: Path):
     from bigas.cli.active_modules import active_module_names
     from bigas.cli.modules_cmd import run_modules_disable

@@ -36,9 +36,6 @@ def main() -> int:
     from bigas.doctor import run_cli
 
     env_file = Path(args.env_file)
-    if not env_file.is_file() and not args.json:
-        print(f"! {env_file} not found; using the current environment only.\n")
-
     return run_cli(
         env_file=env_file,
         as_json=args.json,

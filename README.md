@@ -272,7 +272,7 @@ The agent reads [AGENTS.md](AGENTS.md) and follows [docs/agent-setup.md](docs/ag
 | `python scripts/bigas_doctor.py` | Checks the instance and every connected repo. `--json` for agents, `--offline` for config only. Exit 1 on failure; every problem comes with a fix |
 | `python -m bigas setup status --json` | Machine-readable install state: active modules, storage/auth backends, missing env keys, next recommended step |
 | `python -m bigas modules list` | Lists Fas 2 modules from `bigas/modules/*/module.yaml` and whether each is active in `BIGAS_MODULES` |
-| `python -m bigas modules enable <name>` / `disable <name>` | Updates `BIGAS_MODULES` and appends comment-annotated placeholders for new keys (never prints secret values) |
+| `python -m bigas modules enable <name>` / `disable <name>` | Updates `BIGAS_MODULES` and appends comment-annotated placeholders for new keys (never prints secret values). Unset or `all` enables every module; `none` or an empty value enables none |
 | `python -m bigas doctor --module <name> --json` | Same checks as the doctor script, filtered to one module |
 
 You can run the same scripts by hand. An example portfolio is [docs/portfolio.example.yaml](docs/portfolio.example.yaml). The playbook doubles as a checklist.
