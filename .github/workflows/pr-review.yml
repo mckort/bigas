@@ -289,6 +289,29 @@ jobs:
                   out["github_token"] = gh_pat
               return out
 
+          def current_pr_head_sha():
+              """Current PR head SHA, or "" when GitHub cannot be read."""
+              if not gh_pat:
+                  return ""
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}/pulls/{pr_number}",
+                  headers={
+                      "Accept": "application/vnd.github+json",
+                      "Authorization": f"Bearer {gh_pat}",
+                      "User-Agent": "bigas-pr-review",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      pr = json.loads(resp.read().decode() or "{}")
+              except Exception as exc:
+                  print(f"Could not read PR head SHA: {exc}")
+                  return ""
+              head = pr.get("head") if isinstance(pr, dict) else None
+              if not isinstance(head, dict):
+                  return ""
+              return (head.get("sha") or "").strip()
+
           def wait_and_finalize(agent_id, run_id, baseline_head_sha=None, autofix_round=None):
               # ~60 minutes (180 × 20s). Matches the main review autofix poll budget.
               attempts = 180
@@ -340,9 +363,9 @@ jobs:
                   finalize_payload["baseline_head_sha"] = baseline_head_sha
               if autofix_round is not None:
                   finalize_payload["autofix_round"] = autofix_round
-              # Poll already retries 5xx; finalize must too — a Cursor read
-              # timeout on the final poll used to exit the job and leave the
-              # PR with [bigas-autofix] commits and no re-review (BIG-331).
+              # Finalize retries 5xx. A Cursor read timeout used to exit
+              # the job and leave the PR with [bigas-autofix] commits and
+              # no re-review (BIG-331). This heal poll does not retry 5xx.
               finalize_attempts = 5
               final = None
               code = 0
@@ -371,33 +394,84 @@ jobs:
                       )
                   if fi < finalize_attempts:
                       time.sleep(30)
+              agent_ok = isinstance(last, dict) and last.get("ok") is True
+              if not agent_ok:
+                  print(
+                      "Agent did not finish successfully "
+                      f"(ok={last.get('ok') if isinstance(last, dict) else None}); "
+                      "skipping fallback re-review."
+                  )
+                  out = dict(last) if isinstance(last, dict) else {}
+                  out["fixes_pushed"] = False
+                  out["fallback_rereview"] = False
+                  return out
+              baseline = (baseline_head_sha or "").strip()
+              current_head = current_pr_head_sha()
+              head_advanced = bool(
+                  baseline and current_head and current_head != baseline
+              )
+              if not head_advanced:
+                  print(
+                      "Agent finished but PR head did not advance past "
+                      f"baseline {(baseline or 'none')[:12]}; "
+                      "fallback re-review will not count as a pushed fix."
+                  )
               print(
                   "Finalize exhausted after agent done; falling back to "
                   "review_and_comment_pr so the PR is not left orphaned."
               )
-              code, review = call(
-                  "review_and_comment_pr",
-                  with_github_token({
-                      "repo": repo,
-                      "pr_number": pr_number,
-                      "auto_merge": True,
-                  }),
-                  timeout=300,
-              )
-              print(
-                  f"fallback re-review HTTP {code}: "
-                  f"{json.dumps(review)[:800]}"
-              )
-              if code != 200:
+              review = {}
+              code = 0
+              for ri in range(1, finalize_attempts + 1):
+                  code, review = call(
+                      "review_and_comment_pr",
+                      with_github_token({
+                          "repo": repo,
+                          "pr_number": pr_number,
+                          "auto_merge": True,
+                      }),
+                      timeout=300,
+                  )
+                  print(
+                      f"fallback re-review attempt {ri}/{finalize_attempts}: "
+                      f"HTTP {code} {json.dumps(review)[:800]}"
+                  )
+                  if code == 200:
+                      break
+                  err = str(
+                      review.get("error") if isinstance(review, dict) else review
+                  )
+                  if code == 404 or "already merged" in err.lower():
+                      print(
+                          "fallback re-review skipped after merge "
+                          f"(HTTP {code})"
+                      )
+                      return {"skipped": True, "reason": "pr_already_merged"}
+                  if code < 500:
+                      raise SystemExit(
+                          "autofix_followup finalize failed after retries; "
+                          f"fallback re-review failed (HTTP {code})"
+                      )
+                  if ri < finalize_attempts:
+                      time.sleep(30)
+              else:
                   raise SystemExit(
                       "autofix_followup finalize failed after retries; "
                       f"fallback re-review also failed (HTTP {code})"
                   )
+              if (
+                  isinstance(review, dict)
+                  and review.get("reason") == "pr_already_merged"
+              ):
+                  print("fallback re-review skipped after merge")
+                  return {"skipped": True, "reason": "pr_already_merged"}
               out = dict(review) if isinstance(review, dict) else {}
               out.setdefault("finalized", True)
               out.setdefault("rereviewed", True)
               out["fallback_rereview"] = True
-              out["fixes_pushed"] = True
+              # A FINISHED agent can still push nothing. Only a head that
+              # moved past launch counts, so the no-push stop still fires.
+              out["fixes_pushed"] = bool(head_advanced)
               return out
 
           def cooldown_wait_seconds(data):
@@ -413,7 +487,7 @@ jobs:
           auto_merge = {}
 
           def wait_until_checks_settle():
-              nonlocal auto_merge
+              global auto_merge
               reason = auto_merge.get("reason") if isinstance(auto_merge, dict) else ""
               if reason != "checks_pending":
                   return
@@ -840,6 +914,29 @@ jobs:
                       ) from e
                   raise
 
+          def current_pr_head_sha():
+              """Current PR head SHA, or "" when GitHub cannot be read."""
+              if not gh_pat:
+                  return ""
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}/pulls/{pr_number}",
+                  headers={
+                      "Accept": "application/vnd.github+json",
+                      "Authorization": f"Bearer {gh_pat}",
+                      "User-Agent": "bigas-pr-review",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      pr = json.loads(resp.read().decode() or "{}")
+              except Exception as exc:
+                  print(f"Could not read PR head SHA: {exc}")
+                  return ""
+              head = pr.get("head") if isinstance(pr, dict) else None
+              if not isinstance(head, dict):
+                  return ""
+              return (head.get("sha") or "").strip()
+
           def wait_and_finalize(agent_id, run_id, *, baseline_head_sha=None, autofix_round=None):
               payload = with_github_token({
                   "repo": repo,
@@ -921,35 +1018,84 @@ jobs:
                       )
                   if fi < finalize_attempts:
                       time.sleep(30)
+              agent_ok = isinstance(last, dict) and last.get("ok") is True
+              if not agent_ok:
+                  print(
+                      "Agent did not finish successfully "
+                      f"(ok={last.get('ok') if isinstance(last, dict) else None}); "
+                      "skipping fallback re-review."
+                  )
+                  out = dict(last) if isinstance(last, dict) else {}
+                  out["fixes_pushed"] = False
+                  out["fallback_rereview"] = False
+                  return out
+              baseline = (baseline_head_sha or "").strip()
+              current_head = current_pr_head_sha()
+              head_advanced = bool(
+                  baseline and current_head and current_head != baseline
+              )
+              if not head_advanced:
+                  print(
+                      "Agent finished but PR head did not advance past "
+                      f"baseline {(baseline or 'none')[:12]}; "
+                      "fallback re-review will not count as a pushed fix."
+                  )
               print(
                   "Finalize exhausted after agent done; falling back to "
                   "review_and_comment_pr so the PR is not left orphaned."
               )
-              code, review = call(
-                  "review_and_comment_pr",
-                  with_github_token({
-                      "repo": repo,
-                      "pr_number": pr_number,
-                      "auto_merge": True,
-                  }),
-                  timeout=300,
-              )
-              print(
-                  f"fallback re-review HTTP {code}: "
-                  f"{json.dumps(review)[:1500]}"
-              )
-              if code != 200:
+              review = {}
+              code = 0
+              for ri in range(1, finalize_attempts + 1):
+                  code, review = call(
+                      "review_and_comment_pr",
+                      with_github_token({
+                          "repo": repo,
+                          "pr_number": pr_number,
+                          "auto_merge": True,
+                      }),
+                      timeout=300,
+                  )
+                  print(
+                      f"fallback re-review attempt {ri}/{finalize_attempts}: "
+                      f"HTTP {code} {json.dumps(review)[:1500]}"
+                  )
+                  if code == 200:
+                      break
+                  err = str(
+                      review.get("error") if isinstance(review, dict) else review
+                  )
+                  if code == 404 or "already merged" in err.lower():
+                      print(
+                          "fallback re-review skipped after merge "
+                          f"(HTTP {code})"
+                      )
+                      return {"skipped": True, "reason": "pr_already_merged"}
+                  if code < 500:
+                      raise SystemExit(
+                          "autofix_followup finalize failed after retries; "
+                          f"fallback re-review failed (HTTP {code})"
+                      )
+                  if ri < finalize_attempts:
+                      time.sleep(30)
+              else:
                   raise SystemExit(
                       "autofix_followup finalize failed after retries; "
                       f"fallback re-review also failed (HTTP {code})"
                   )
+              if (
+                  isinstance(review, dict)
+                  and review.get("reason") == "pr_already_merged"
+              ):
+                  print("fallback re-review skipped after merge")
+                  return {"skipped": True, "reason": "pr_already_merged"}
               out = dict(review) if isinstance(review, dict) else {}
               out.setdefault("finalized", True)
               out.setdefault("rereviewed", True)
               out["fallback_rereview"] = True
-              # Agent already pushed; keep the loop from treating this as a
-              # no-push stop before auto_merge / ready_to_merge are checked.
-              out["fixes_pushed"] = True
+              # A FINISHED agent can still push nothing. Only a head that
+              # moved past launch counts, so the no-push stop still fires.
+              out["fixes_pushed"] = bool(head_advanced)
               return out
 
           def cooldown_wait_seconds(data):

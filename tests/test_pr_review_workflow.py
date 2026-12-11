@@ -70,3 +70,29 @@ def test_autofix_finalize_retries_5xx_and_falls_back_to_rereview():
     assert "fallback_rereview" in WORKFLOW
     assert WORKFLOW.count("Finalize exhausted after agent done") == 2
     assert WORKFLOW.count("falling back to") == 2
+    # Failed or no-push agents must not be treated as a pushed fix.
+    assert 'out["fixes_pushed"] = True' not in WORKFLOW
+    assert WORKFLOW.count('last.get("ok") is True') == 2
+    assert WORKFLOW.count('out["fixes_pushed"] = bool(head_advanced)') == 2
+    assert WORKFLOW.count("skipping fallback re-review.") == 2
+    # Fallback re-review matches finalize: 5xx retry, already-merged / 404.
+    assert WORKFLOW.count("fallback re-review attempt") == 2
+    assert WORKFLOW.count("fallback re-review skipped after merge") == 4
+
+
+def test_embedded_autofix_scripts_parse():
+    import textwrap
+
+    parts = WORKFLOW.split("python3 <<'PY'\n")
+    assert len(parts) >= 3
+    for index, part in enumerate(parts[1:], 1):
+        body = part.split("\n          PY", 1)[0]
+        compile(textwrap.dedent(body), f"pr-review-script-{index}", "exec")
+
+
+def test_heal_finalize_comment_does_not_claim_poll_retries_5xx():
+    heal = WORKFLOW.split("heal_conflicted_pr:", 1)[1].split("gate:", 1)[0]
+    assert "Poll already retries 5xx" not in heal
+    assert "This heal poll does not retry 5xx" in heal
+    main = WORKFLOW.split("def wait_and_finalize(agent_id, run_id, *,", 1)[1]
+    assert "Poll already retries 5xx" in main
