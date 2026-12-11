@@ -46,6 +46,16 @@ def test_extract_project_keys_hyphenated_issue_range():
         {"issue_key": "BIG-15 to BIG-18"},
     )
     assert keys == ["BIG"]
+    keys, _ = services.extract_project_keys(
+        "lookup_ticket",
+        {"issue_keys": ["GPW-PROD-134 to GPW-PROD-136", "BIG-1"]},
+    )
+    assert keys == ["BIG", "GPW-PROD"]
+    keys, _ = services.extract_project_keys(
+        "lookup_ticket",
+        {"issue_keys": ("GPW-PROD-134 to GPW-PROD-136", "BIG-1")},
+    )
+    assert keys == ["BIG", "GPW-PROD"]
 
 
 def test_lookup_ticket_range_allows_hyphenated_project():
