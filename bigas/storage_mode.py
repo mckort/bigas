@@ -11,15 +11,18 @@ T = TypeVar("T")
 
 
 class StorageInitializationError(RuntimeError):
-    """Firestore was required by configuration but the store could not be opened."""
+    """Persistence could not be opened, or the storage mode is not recognized."""
 
 
 def configured_storage_mode_raw() -> str:
-    return (
-        (os.environ.get("BIGAS_STORAGE_MODE") or os.environ.get("CHAT_STORAGE_MODE") or "")
-        .strip()
-        .lower()
-    )
+    """Return the configured mode, preferring ``BIGAS_STORAGE_MODE``.
+
+    Each variable is stripped before the fallback so a whitespace-only
+    ``BIGAS_STORAGE_MODE`` does not hide ``CHAT_STORAGE_MODE``.
+    """
+    bigas_mode = (os.environ.get("BIGAS_STORAGE_MODE") or "").strip()
+    chat_mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip()
+    return (bigas_mode or chat_mode).lower()
 
 
 def firestore_project_id() -> str:
@@ -34,14 +37,22 @@ def firestore_project_id() -> str:
 
 
 def resolved_storage_backend() -> str:
-    """Return ``memory`` or ``firestore`` for the configured persistence target."""
+    """Return ``memory`` or ``firestore`` for the configured persistence target.
+
+    An empty mode still follows ``firestore_project_id()``. Any other value is a
+    configuration typo and raises ``StorageInitializationError``.
+    """
     mode = configured_storage_mode_raw()
-    project_id = firestore_project_id()
     if mode == "memory":
         return "memory"
     if mode == "firestore":
         return "firestore"
-    if project_id:
+    if mode:
+        raise StorageInitializationError(
+            f"Unrecognized storage mode {mode!r}. "
+            "Set BIGAS_STORAGE_MODE or CHAT_STORAGE_MODE to 'memory' or 'firestore'."
+        )
+    if firestore_project_id():
         return "firestore"
     return "memory"
 
