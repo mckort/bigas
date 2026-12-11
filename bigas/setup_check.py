@@ -162,23 +162,37 @@ def instance_checks() -> List[Check]:
 
     from bigas.access import resolve_access_mode
 
-    access_mode = resolve_access_mode()
-    if url and "localhost" not in url and "127.0.0.1" not in url:
-        if access_mode == "open":
-            checks.append(
-                Check(
-                    "access_mode",
-                    "fail",
-                    "BIGAS_PUBLIC_URL points at a public host but BIGAS_ACCESS_MODE resolves to open.",
-                    "Set BIGAS_ACCESS_MODE=restricted and BIGAS_ACCESS_KEYS before exposing Bigas on the internet.",
-                )
+    try:
+        access_mode = resolve_access_mode()
+    except ValueError as exc:
+        # An invalid BIGAS_ACCESS_MODE must be a doctor failure, not a crash.
+        checks.append(
+            Check(
+                "access_mode",
+                "fail",
+                str(exc),
+                "Set BIGAS_ACCESS_MODE=open or BIGAS_ACCESS_MODE=restricted.",
             )
+        )
+        access_mode = None
+
+    if access_mode is not None:
+        if url and "localhost" not in url and "127.0.0.1" not in url:
+            if access_mode == "open":
+                checks.append(
+                    Check(
+                        "access_mode",
+                        "fail",
+                        "BIGAS_PUBLIC_URL points at a public host but BIGAS_ACCESS_MODE resolves to open.",
+                        "Set BIGAS_ACCESS_MODE=restricted and BIGAS_ACCESS_KEYS before exposing Bigas on the internet.",
+                    )
+                )
+            else:
+                checks.append(Check("access_mode", "ok", f"Access mode {access_mode} on public URL"))
+        elif access_mode == "open":
+            checks.append(Check("access_mode", "info", "Access mode open (fine for local BIGAS_ENV=local)."))
         else:
-            checks.append(Check("access_mode", "ok", f"Access mode {access_mode} on public URL"))
-    elif access_mode == "open":
-        checks.append(Check("access_mode", "info", "Access mode open (fine for local BIGAS_ENV=local)."))
-    else:
-        checks.append(Check("access_mode", "ok", f"Access mode {access_mode}"))
+            checks.append(Check("access_mode", "ok", f"Access mode {access_mode}"))
 
     for name, why, fix in (
         ("GITHUB_TOKEN", "PR review comments, merges, release branches and deploy dispatch", "Fine-grained PAT on the product repos: Contents, Pull requests, Actions, Workflows read/write; Administration read for checks."),
@@ -204,8 +218,7 @@ def instance_checks() -> List[Check]:
     from bigas.gateway.service import gateway_enabled
 
     if gateway_enabled():
-        mode = resolve_access_mode()
-        if mode != "restricted" or not _set("BIGAS_ACCESS_KEYS"):
+        if access_mode != "restricted" or not _set("BIGAS_ACCESS_KEYS"):
             checks.append(
                 Check(
                     "agent_gateway",

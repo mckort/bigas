@@ -308,6 +308,8 @@ def create_app():
         Enforce a simple shared access key when BIGAS_ACCESS_MODE is "restricted".
         The key is expected in the configured HTTP header. If missing or invalid,
         the request is rejected before handlers run.
+
+        A ?access_key= query parameter is rejected in every mode, including open.
         """
         if request.path.rstrip("/") == "/api/agents/evaluate-goals":
             from bigas.access import verify_evaluate_goals_webhook_auth
@@ -333,6 +335,13 @@ def create_app():
                 return err
             return
 
+        # Same order as mcp_endpoint(), verify_bigas_access_key(), and
+        # verify_scheduled_task_auth(): a leaked ?access_key= is refused even
+        # when the mode is open and even on routes that do not require a key.
+        err = reject_if_query_access_key()
+        if err is not None:
+            return err
+
         mode = app.config.get("BIGAS_ACCESS_MODE", "open")
         if mode != "restricted":
             return
@@ -349,10 +358,6 @@ def create_app():
         # Allow health checks, manifest, and MCP discovery without a key
         if _is_public_path(request.path):
             return
-
-        err = reject_if_query_access_key()
-        if err is not None:
-            return err
 
         header_name = app.config.get("BIGAS_ACCESS_HEADER", "X-Bigas-Access-Key")
         if not is_valid_mcp_credential(provided_mcp_credential()):

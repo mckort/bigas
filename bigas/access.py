@@ -51,7 +51,11 @@ def query_access_key_supplied() -> bool:
 
 
 def reject_if_query_access_key():
-    """Reject credentials passed only via URL query string (logged in access logs)."""
+    """Reject any request carrying ?access_key=.
+
+    A header credential does not make the query key allowed.
+    Query-string keys are written to access logs.
+    """
     if not query_access_key_supplied():
         return None
     return unauthorized_response(
