@@ -1203,7 +1203,9 @@ def load_cockpit(
 
     The shell (``include_tickets`` and ``include_freshness`` false) skips the
     board scan, the git compare, and the staging reachability check so This
-    week, Ship, and AI working can render before Needs you.
+    week, Ship, and AI working can render before Needs you. ``part=needs``
+    loads tickets without freshness; ``part=freshness`` does the reverse so
+    the client can paint the board and Next deploy independently.
 
     Goals strip status is cached for a day; ``refresh_goals`` forces a rebuild.
     """

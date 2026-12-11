@@ -716,6 +716,85 @@ def _stamp_cross_repo_deploy_if_needed(poll: Dict[str, Any]) -> str:
     return _prod_marker_line([marker])
 
 
+def _resolve_successful_deploy_sha(poll: Dict[str, Any]) -> str:
+    """Newest successful workflow head_sha, else the product repo tip at deploy ref."""
+    from bigas.resources.devops.config import parse_repo
+    from bigas.resources.devops.service import _github_client
+
+    dispatch = (poll.get("repo") or "").strip()
+    product = (poll.get("product_repo") or "").strip() or dispatch
+    failed_ids = {
+        int(item.get("run_id"))
+        for item in (poll.get("failed_runs") or [])
+        if item.get("run_id")
+    }
+    newest_at = ""
+    newest_sha = ""
+    if dispatch:
+        try:
+            client = _github_client(None)
+            owner, name = parse_repo(dispatch)
+            for item in poll.get("triggered") or []:
+                run_id = item.get("run_id")
+                if not run_id or int(run_id) in failed_ids:
+                    continue
+                try:
+                    run = client.get_workflow_run(owner, name, int(run_id))
+                except Exception:
+                    logger.warning(
+                        "Could not read workflow run #%s for deploy baseline",
+                        run_id,
+                        exc_info=True,
+                    )
+                    continue
+                if not isinstance(run, dict):
+                    continue
+                if (run.get("conclusion") or "").lower() != "success":
+                    continue
+                sha = str(run.get("head_sha") or "").strip()
+                at = str(run.get("updated_at") or run.get("created_at") or "")
+                if sha and at >= newest_at:
+                    newest_at = at
+                    newest_sha = sha
+        except Exception:
+            logger.warning(
+                "Could not resolve deploy SHA from workflow runs", exc_info=True
+            )
+    if newest_sha:
+        return newest_sha
+    if not product:
+        return ""
+    ref = (poll.get("ref") or "main").strip() or "main"
+    try:
+        client = _github_client(None)
+        owner, name = parse_repo(product)
+        return str(client.get_ref_sha(owner, name, ref) or "").strip()
+    except Exception:
+        logger.warning(
+            "Could not resolve deploy SHA from %s@%s", product, ref, exc_info=True
+        )
+        return ""
+
+
+def _record_deploy_baseline_if_needed(poll: Dict[str, Any]) -> None:
+    """Store the production SHA after a clean deploy so cockpit can skip run lists."""
+    project_key = (
+        poll.get("project_key") or poll.get("release_project_key") or ""
+    ).strip().upper()
+    if not project_key:
+        return
+    sha = _resolve_successful_deploy_sha(poll)
+    if not sha:
+        return
+    repo = (poll.get("product_repo") or poll.get("repo") or "").strip()
+    try:
+        from bigas.deploy_baseline_store import record_deploy_baseline
+
+        record_deploy_baseline(project_key, sha, repo=repo)
+    except Exception:
+        logger.exception("Could not record deploy baseline for %s", project_key)
+
+
 def _finalize_deploy_postcheck(
     thread_id: str,
     poll: Dict[str, Any],
@@ -767,6 +846,7 @@ def _finalize_deploy_postcheck(
         marker_line = _stamp_cross_repo_deploy_if_needed(poll)
         if marker_line:
             parts.append(marker_line)
+        _record_deploy_baseline_if_needed(poll)
     _post(thread_id, "\n".join(parts))
     _set_deploy_poll(thread_id, None, project_key=_deploy_poll_slot(poll))
     if not failed_runs and not remaining and health_ok and poll.get("release_version"):

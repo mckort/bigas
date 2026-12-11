@@ -39,6 +39,17 @@ def reset_cache_for_tests() -> None:
         _cache.clear()
 
 
+def invalidate_cache_for_project(project_key: str) -> None:
+    """Drop in-memory freshness rows for one project (any mode/version)."""
+    prefix = f"{(project_key or '').strip().upper()}|"
+    if not prefix.strip("|"):
+        return
+    with _lock:
+        for key in list(_cache.keys()):
+            if key.startswith(prefix):
+                _cache.pop(key, None)
+
+
 def lookup_deploy_freshness(specs: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     """``{PROJECT: {ahead, latest, pending, pending_count}}``.
 
@@ -388,7 +399,12 @@ def _app_ahead(client: Any, spec: Dict[str, Any]) -> tuple:
         ahead, pending, count = _tag_ahead(client, owner, name, production)
         return ahead, target.repo, pending, count
     ahead, pending, count = _workflow_ahead(
-        client, owner, name, list(target.workflows or []), production
+        client,
+        owner,
+        name,
+        list(target.workflows or []),
+        production,
+        project_key=key,
     )
     return ahead, target.repo, pending, count
 
@@ -420,22 +436,64 @@ def _version_branch_ahead(
     return True, pending, count
 
 
+def _compare_to_production(
+    client: Any,
+    owner: str,
+    name: str,
+    baseline_sha: str,
+    production: str,
+) -> Tuple[Optional[bool], List[Dict[str, str]], int]:
+    """Ahead flag and pending commits for ``baseline_sha...production``."""
+    try:
+        branch_sha = client.get_ref_sha(owner, name, production)
+    except Exception:
+        logger.warning("Could not read %s on %s/%s", production, owner, name, exc_info=True)
+        return None, [], 0
+    if not branch_sha or branch_sha == baseline_sha:
+        return False, [], 0
+    try:
+        compare = client.compare_refs(owner, name, baseline_sha, production)
+    except Exception:
+        logger.warning(
+            "Could not list commits since the last deploy of %s/%s", owner, name, exc_info=True
+        )
+        return True, [], 0
+    pending, count = _pending_tuple(compare)
+    return True, pending, count
+
+
 def _workflow_ahead(
     client: Any,
     owner: str,
     name: str,
     workflows: List[str],
     production: str,
+    *,
+    project_key: str = "",
 ) -> Tuple[Optional[bool], List[Dict[str, str]], int]:
     """True when the production branch is not the commit of the latest successful deploy.
 
     The commits since that successful run are the next deploy. A compare that
     fails leaves the flag and an empty list.
 
-    See ``_newest_deploy_sha_from_runs``: unfiltered list first (avoids the
+    Prefer a Bigas-stored deploy SHA (one compare) when present. Otherwise see
+    ``_newest_deploy_sha_from_runs``: unfiltered list first (avoids the
     ``branch=`` omit quirk), then ``branch=production`` if that page had no
     production run.
     """
+    if project_key:
+        try:
+            from bigas.deploy_baseline_store import get_deploy_baseline_sha
+
+            stored = get_deploy_baseline_sha(project_key)
+        except Exception:
+            logger.warning(
+                "Could not read stored deploy baseline for %s", project_key, exc_info=True
+            )
+            stored = ""
+        if stored:
+            return _compare_to_production(client, owner, name, stored, production)
+
     names = [item for item in workflows if item and "eas-preview" not in item]
     if not names:
         return None, [], 0
@@ -462,22 +520,7 @@ def _workflow_ahead(
         if count is None:
             return True, [], 0
         return True, pending, count
-    try:
-        branch_sha = client.get_ref_sha(owner, name, production)
-    except Exception:
-        logger.warning("Could not read %s on %s/%s", production, owner, name, exc_info=True)
-        return None, [], 0
-    if not branch_sha or branch_sha == newest_sha:
-        return False, [], 0
-    try:
-        compare = client.compare_refs(owner, name, newest_sha, production)
-    except Exception:
-        logger.warning(
-            "Could not list commits since the last deploy of %s/%s", owner, name, exc_info=True
-        )
-        return True, [], 0
-    pending, count = _pending_tuple(compare)
-    return True, pending, count
+    return _compare_to_production(client, owner, name, newest_sha, production)
 
 
 def _cross_repo_baseline_ref(client: Any, owner: str, name: str) -> str:

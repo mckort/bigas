@@ -1247,6 +1247,60 @@ def test_finalize_postcheck_skips_stamp_for_same_repo(monkeypatch):
     assert stamped["called"] is False
 
 
+def test_finalize_postcheck_records_deploy_baseline(monkeypatch):
+    from bigas.deploy_baseline_store import (
+        get_deploy_baseline_sha,
+        reset_deploy_baseline_store_for_tests,
+    )
+    from bigas.resources.devops.pipeline import _finalize_deploy_postcheck
+
+    reset_deploy_baseline_store_for_tests()
+    store = get_chat_store()
+    thread = store.create_thread("user-1", "devops")
+
+    class Client:
+        def get_workflow_run(self, owner, name, run_id):
+            return {
+                "conclusion": "success",
+                "head_sha": "deadbeef123",
+                "updated_at": "2026-12-11T12:00:00Z",
+            }
+
+        def get_ref_sha(self, owner, name, ref):
+            raise AssertionError("prefer workflow head_sha")
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.service._github_client",
+        lambda token=None: Client(),
+    )
+    monkeypatch.setattr(
+        "bigas.tickets.releases.close_release_from_deploy_ref",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.pipeline.check_website_health",
+        lambda url: {"summary": f"{url} ok", "is_healthy": True},
+    )
+
+    _finalize_deploy_postcheck(
+        thread["thread_id"],
+        {
+            "repo": "mckort/bigas",
+            "product_repo": "mckort/bigas",
+            "project_key": "BIG",
+            "triggered": [
+                {"workflow": "deploy.yml", "run_id": 42, "html_url": "https://x/42"}
+            ],
+            "site_urls": ["https://bigas.me"],
+            "finished_lines": ["✅ deploy.yml run #42 success"],
+            "failed_runs": [],
+            "done_run_ids": [42],
+            "ref": "main",
+        },
+    )
+    assert get_deploy_baseline_sha("BIG") == "deadbeef123"
+
+
 def test_resume_failure_clears_only_the_matched_project(monkeypatch):
     from bigas.resources.devops.pipeline import _set_deploy_poll
 

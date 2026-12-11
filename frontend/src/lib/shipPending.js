@@ -38,3 +38,20 @@ export function mergeCockpitShipData(prev, next) {
     ship: mergeShipPending(prev.ship, next.ship),
   }
 }
+
+/**
+ * Overlay a freshness payload onto the current cockpit snapshot.
+ * Keeps Needs you / working from ``prev``; updates ship ahead/pending only.
+ */
+export function mergeCockpitFreshness(prev, freshness) {
+  if (!freshness || typeof freshness !== 'object' || !Array.isArray(freshness.ship)) {
+    return prev
+  }
+  if (!prev || typeof prev !== 'object') {
+    return { ...freshness, partial: true }
+  }
+  return {
+    ...prev,
+    ship: mergeShipPending(prev.ship, freshness.ship),
+  }
+}

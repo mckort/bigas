@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mergeCockpitShipData, mergeShipPending } from './shipPending.js'
+import { mergeCockpitFreshness, mergeCockpitShipData, mergeShipPending } from './shipPending.js'
 
 test('mergeShipPending keeps prior Next deploy while ahead is unknown', () => {
   const prev = [
@@ -57,4 +57,29 @@ test('mergeCockpitShipData only rewrites ship pending fields', () => {
   const merged = mergeCockpitShipData(prev, next)
   assert.equal(merged.working[0].id, 'w2')
   assert.equal(merged.ship[0].pending[0].key, 'BIG-1')
+})
+
+test('mergeCockpitFreshness keeps board rows and updates ship ahead', () => {
+  const prev = {
+    partial: false,
+    needs: [{ id: 'n1' }],
+    ship: [{ key: 'BIG', ahead: null, pending: [], pending_count: 0 }],
+  }
+  const freshness = {
+    partial: true,
+    needs: null,
+    ship: [
+      {
+        key: 'BIG',
+        ahead: true,
+        pending: [{ key: 'BIG-2', title: 'From git' }],
+        pending_count: 1,
+        deploy_ready: true,
+      },
+    ],
+  }
+  const merged = mergeCockpitFreshness(prev, freshness)
+  assert.equal(merged.needs[0].id, 'n1')
+  assert.equal(merged.ship[0].pending[0].key, 'BIG-2')
+  assert.equal(merged.ship[0].ahead, true)
 })
