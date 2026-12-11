@@ -91,3 +91,22 @@ def test_instance_checks_whitespace_modules_reports_unset(monkeypatch):
     feature = checks["features"]
     assert feature.status == "info"
     assert "BIGAS_MODULES=all (unset)" in feature.message
+
+
+def test_get_active_modules_refreshes_when_env_changes(monkeypatch):
+    monkeypatch.setenv("BIGAS_MODULES", "core")
+    assert active.get_active_modules() == frozenset({"core"})
+    monkeypatch.setenv("BIGAS_MODULES", "core,finance")
+    assert active.get_active_modules() == frozenset({"core", "finance"})
+    monkeypatch.delenv("BIGAS_MODULES")
+    assert active.get_active_modules() == frozenset(resolver._all_module_names())
+
+
+def test_instance_checks_force_refreshes_stale_module_cache(monkeypatch):
+    from bigas.setup_check import instance_checks
+
+    monkeypatch.setenv("BIGAS_MODULES", "core,finance")
+    active.get_active_modules()
+    active._ACTIVE = frozenset({"core"})
+    checks = {c.id: c for c in instance_checks()}
+    assert "Active modules: core, finance" in checks["features"].message

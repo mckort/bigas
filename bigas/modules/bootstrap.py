@@ -129,9 +129,9 @@ def build_combined_manifest(active: AbstractSet[str]) -> Dict:
         tools = manifest.get("tools") or []
         if isinstance(tools, list):
             all_tools.extend(tools)
-    from bigas.features import filter_tools
-
-    all_tools = filter_tools(filter_tools_for_modules(all_tools, active))
+    # BIGAS_FEATURES only hides optional areas in the UI and chat.
+    # The external MCP manifest follows the active module set.
+    all_tools = filter_tools_for_modules(all_tools, active)
     return {
         "name": "Bigas Modular AI Agent",
         "version": "1.1",

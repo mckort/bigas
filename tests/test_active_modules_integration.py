@@ -72,6 +72,37 @@ def test_unset_modules_registers_marketing_route(monkeypatch):
         assert resp.status_code != 404
 
 
+def test_unset_modules_manifest_ignores_bigas_features(monkeypatch):
+    monkeypatch.delenv("BIGAS_MODULES", raising=False)
+    monkeypatch.setenv("BIGAS_FEATURES", "none")
+    from app import create_app
+
+    app = create_app()
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        manifest = client.get("/mcp/manifest").get_json()
+        tool_names = {t["name"] for t in manifest.get("tools", [])}
+        assert "weekly_analytics_report" in tool_names
+        assert "weekly_okr_pulse" in tool_names
+        config = client.get("/api/auth/config").get_json()
+        assert config["features"]["marketing"] is False
+        assert config["features"]["objectives"] is False
+
+
+def test_filter_tools_for_modules_matches_names_case_insensitively(monkeypatch):
+    from bigas.modules.bootstrap import filter_tools_for_modules
+
+    monkeypatch.setattr(
+        "bigas.modules.bootstrap.get_tool_module_map",
+        lambda: {" FakeTool ": "marketing"},
+    )
+    kept = filter_tools_for_modules(
+        [{"name": "faketool"}, {"name": "Trigger_Deployment"}],
+        {"core"},
+    )
+    assert [tool["name"] for tool in kept] == ["Trigger_Deployment"]
+
+
 def test_chief_specialists_respect_modules(monkeypatch):
     monkeypatch.setenv("BIGAS_MODULES", "core,finance")
     active.get_active_modules(force_refresh=True)

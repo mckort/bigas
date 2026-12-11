@@ -135,12 +135,17 @@ def hidden_agent_ids() -> FrozenSet[str]:
 
     if bigas_modules_explicit():
         from bigas.modules.active import get_active_modules
+        from bigas.modules.bootstrap import agents_for_modules
         from bigas.modules.registry import load_all_manifests
 
         active = get_active_modules()
-        for mod_name, manifest in load_all_manifests().items():
-            if mod_name not in active:
-                hidden.update(manifest.agents)
+        all_agents = {
+            agent
+            for manifest in load_all_manifests().values()
+            for agent in manifest.agents
+        }
+        # An agent listed on both an active and an inactive module stays visible.
+        hidden.update(all_agents - set(agents_for_modules(active)))
     for feature, agent in FEATURE_AGENTS.items():
         if not feature_enabled(feature):
             hidden.add(agent)
