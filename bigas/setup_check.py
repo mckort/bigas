@@ -120,20 +120,30 @@ def instance_checks() -> List[Check]:
         )
     )
 
-    storage = (os.environ.get("CHAT_STORAGE_MODE") or "firestore").strip().lower()
+    from bigas.storage_mode import configured_storage_mode_raw, resolved_storage_backend
+
+    storage_backend = resolved_storage_backend()
+    storage_env = configured_storage_mode_raw() or "(unset)"
     auth = (os.environ.get("CHAT_AUTH_MODE") or "").strip().lower() or "auto"
-    if storage == "memory" or auth == "dev":
+    checks.append(
+        Check(
+            "storage_backend",
+            "ok",
+            f"Resolved storage backend: {storage_backend} (BIGAS_STORAGE_MODE/CHAT_STORAGE_MODE={storage_env}).",
+        )
+    )
+    if storage_backend == "memory" or auth == "dev":
         checks.append(
             Check(
                 "chat_mode",
                 "warn",
-                f"Local mode (CHAT_STORAGE_MODE={storage}, CHAT_AUTH_MODE={auth}). "
+                f"Local mode (storage_backend={storage_backend}, CHAT_AUTH_MODE={auth}). "
                 "Fine on a laptop; data is lost on restart and anyone with the dev token can sign in.",
                 "For a server: CHAT_STORAGE_MODE=firestore, CHAT_AUTH_MODE=firebase (README: Chat web interface → Setup).",
             )
         )
     else:
-        checks.append(Check("chat_mode", "ok", f"Chat storage {storage}, auth {auth}"))
+        checks.append(Check("chat_mode", "ok", f"Chat auth {auth} with persistent {storage_backend} storage"))
 
     if _set("BIGAS_ACCESS_KEYS"):
         checks.append(Check("access_keys", "ok", "BIGAS_ACCESS_KEYS set (GitHub workflows use one as BIGAS_API_KEY)"))

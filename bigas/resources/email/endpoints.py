@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any, Dict, List
 
 from flask import Blueprint, g, jsonify, request
@@ -58,9 +57,9 @@ def sync_email():
 
     try:
         emails = provider.fetch_unread()
-    except Exception as e:
+    except Exception:
         logger.exception("IMAP fetch failed")
-        return jsonify({"error": f"IMAP sync failed: {e}"}), 500
+        return jsonify({"error": "IMAP sync failed. Check server logs for details."}), 500
 
     processed: List[Dict[str, Any]] = []
     skipped_spam = 0
@@ -93,9 +92,9 @@ def sync_email():
                     "proposals": len(analysis.get("proposals") or []),
                 }
             )
-        except Exception as e:
+        except Exception:
             logger.exception("Failed to process email %s", msg.message_id)
-            errors.append(f"{msg.message_id}: {e}")
+            errors.append(f"{msg.message_id}: processing failed; see server logs")
 
     return jsonify(
         {

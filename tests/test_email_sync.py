@@ -55,6 +55,20 @@ class TestTruncateBody:
 
 
 class TestEmailSyncEndpoint:
+    def test_imap_fetch_failure_returns_generic_error(self, client, monkeypatch):
+        class BrokenProvider:
+            def fetch_unread(self):
+                raise RuntimeError("password failed for user@domain")
+
+        monkeypatch.setattr("bigas.resources.email.endpoints._email_provider", lambda: BrokenProvider())
+        client.application.config["BIGAS_ACCESS_MODE"] = "open"
+
+        resp = client.post("/api/v1/providers/email/sync", headers=_access_headers())
+        assert resp.status_code == 500
+        body = resp.get_json()
+        assert body["error"] == "IMAP sync failed. Check server logs for details."
+        assert "password" not in body["error"]
+
     def test_sync_requires_imap_and_posts_to_chief_thread(self, client, monkeypatch):
         from bigas.chat.db import get_chat_store
 

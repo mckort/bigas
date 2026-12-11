@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -958,16 +957,19 @@ def get_chat_store():
         if _store is not None:
             return _store
 
-        storage_mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip().lower()
-        project_id = (os.environ.get("FIREBASE_PROJECT_ID") or os.environ.get("GOOGLE_PROJECT_ID") or "").strip()
+        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_memory_store
 
-        if storage_mode == "memory" or (storage_mode != "firestore" and not project_id):
+        if use_memory_store():
             _store = MemoryChatStore()
         else:
-            try:
-                _store = FirestoreChatStore(project_id)
-            except Exception:
-                _store = MemoryChatStore()
+            project_id = firestore_project_id()
+            _store = open_firestore_store("chat", project_id, FirestoreChatStore)
 
         _store.seed_agents()
         return _store
+
+
+def reset_chat_store_for_tests() -> None:
+    global _store
+    with _store_lock:
+        _store = None
