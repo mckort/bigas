@@ -325,7 +325,7 @@ class TicketService:
         tickets = self._store.list_tickets(
             board_id, user_id=user_id, updated_since=updated_since
         )
-        return [ticket_to_api(t, include_comments=False) for t in tickets]
+        return [ticket_to_api(ticket, include_comments=False) for ticket in tickets]
 
     def add_comment(
         self,

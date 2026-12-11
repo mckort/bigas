@@ -1169,6 +1169,96 @@ def test_final_approval_moves_internal_board_ticket_when_merged(monkeypatch):
     ticket_store_module._store = None
 
 
+def test_final_approval_stamps_cycle_in_one_write(monkeypatch):
+    from bigas.resources.product.jira_automation import final_approval as fa
+    from bigas.tickets import store as ticket_store_module
+    from bigas.tickets.store import get_ticket_store
+
+    ticket_store_module._store = None
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    monkeypatch.delenv("FIREBASE_PROJECT_ID", raising=False)
+    monkeypatch.delenv("GOOGLE_PROJECT_ID", raising=False)
+
+    store = get_ticket_store()
+    board = store.create_board("user-1", name="FYDA Board", project_key="FYDA")
+    ticket = store.create_ticket(
+        board["board_id"],
+        title="Optimize website",
+        status="In Progress (AI)",
+    )
+    key = ticket["key"]
+    wall = "2026-12-01T15:29:50+00:00"
+    store.update_ticket(
+        ticket["ticket_id"],
+        pr_created_at=wall,
+        pr_merged_at=wall,
+        review={
+            "pr_url": "https://github.com/mckort/fulfillyourdreamadventure/pull/2",
+            "pr_title": "",
+            "items": [],
+        },
+    )
+
+    class FakeCfg:
+        status_final_approval = "Final approval (manual)"
+
+        def is_project_allowed(self, project_key: str) -> bool:
+            return project_key == "FYDA"
+
+    class FakeResp:
+        status_code = 200
+        text = "{}"
+
+        def json(self):
+            return {
+                "title": f"{key}: Optimize website",
+                "body": f"Jira: {key}",
+                "head": {"ref": "feature"},
+                "merged": True,
+                "created_at": "2026-12-01T14:35:37Z",
+                "merged_at": "2026-12-01T15:29:48Z",
+            }
+
+    from bigas.tickets.review import fetch_pr_cycle_timestamps
+
+    fetches = []
+
+    def _fetch(*args, **kwargs):
+        fetches.append(kwargs.get("pr"))
+        return fetch_pr_cycle_timestamps(*args, **kwargs)
+
+    stamp_writes = []
+    original_update = store.update_ticket
+
+    def _update(ticket_id, **kwargs):
+        if "pr_created_at" in kwargs or "pr_merged_at" in kwargs:
+            stamp_writes.append(kwargs)
+        return original_update(ticket_id, **kwargs)
+
+    monkeypatch.setattr(fa.JiraAutomationConfig, "from_env", staticmethod(lambda: FakeCfg()))
+    monkeypatch.setattr(fa.requests, "get", lambda *a, **k: FakeResp())
+    monkeypatch.setattr(fa, "_post_discord", lambda msg: None)
+    monkeypatch.setattr("bigas.tickets.review.list_pr_file_paths", lambda *a, **k: [])
+    monkeypatch.setattr("bigas.tickets.review.fetch_pr_cycle_timestamps", _fetch)
+    monkeypatch.setattr(store, "update_ticket", _update)
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+
+    result = fa.transition_issue_to_final_approval_for_pr(
+        repo="mckort/fulfillyourdreamadventure",
+        pr_number=2,
+        pr_url="https://github.com/mckort/fulfillyourdreamadventure/pull/2",
+        github_token="tok",
+    )
+    updated = store.get_ticket_by_key(key)
+    assert result.get("ok") is True
+    assert len(fetches) == 1
+    assert len(stamp_writes) == 1
+    assert stamp_writes[0].get("user_id") == "user-1"
+    assert updated["pr_created_at"].startswith("2026-12-01T14:35:37")
+    assert updated["pr_merged_at"].startswith("2026-12-01T15:29:48")
+    ticket_store_module._store = None
+
+
 def test_linked_issue_entries_include_relation_type():
     from bigas.resources.product.jira_automation.research import (
         _format_linked_issues,

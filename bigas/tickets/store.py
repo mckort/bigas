@@ -288,6 +288,7 @@ def _apply_ticket_field_updates(
         "in_progress_at",
         "pr_created_at",
         "pr_merged_at",
+        "cycle_stamps_verified_at",
         "research_started_at",
         "research_finished_at",
         "design_started_at",
@@ -460,6 +461,7 @@ def _apply_ticket_field_updates(
             "in_progress_at",
             "pr_created_at",
             "pr_merged_at",
+            "cycle_stamps_verified_at",
             "research_started_at",
             "research_finished_at",
             "design_started_at",
@@ -486,6 +488,21 @@ def _apply_ticket_field_updates(
     promoted = promote_objective_type(merged_type, merged_labels)
     if promoted != (ticket.get("issue_type") or "Task") or "issue_type" in updates:
         updates["issue_type"] = promoted
+    # A later stamp rewrite needs a fresh GitHub check. Keep a verification
+    # written in this same update.
+    stamps_changed = False
+    for stamp_key in ("pr_created_at", "pr_merged_at"):
+        if stamp_key not in updates:
+            continue
+        if str(updates.get(stamp_key) or "").strip() != str(ticket.get(stamp_key) or "").strip():
+            stamps_changed = True
+            break
+    if (
+        stamps_changed
+        and "cycle_stamps_verified_at" not in fields
+        and str(ticket.get("cycle_stamps_verified_at") or "").strip()
+    ):
+        updates["cycle_stamps_verified_at"] = ""
     return updates
 
 

@@ -575,12 +575,15 @@ def transition_issue_to_final_approval_for_pr(
         try:
             from bigas.tickets.review import attach_review_from_pr
 
+            # Review links and GitHub cycle stamps in one fetch and one write.
             attach_review_from_pr(
                 issue_key,
                 pr_url=pr_url,
                 pr_title=title,
                 github_token=token,
                 comment=True,
+                pr=pr if isinstance(pr, dict) else None,
+                force=True,
             )
         except Exception:
             logger.warning(
