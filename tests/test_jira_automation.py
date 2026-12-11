@@ -2357,6 +2357,16 @@ def test_handle_event_failure_clears_idempotency_and_quota(monkeypatch):
     )
     jira = MagicMock()
     jira.add_comment = MagicMock()
+    jira.get_issue.return_value = {
+        "key": "VFA-1",
+        "fields": {
+            "summary": "Test issue",
+            "issuetype": {"name": "Task"},
+            "status": {"name": "Research and describe (AI)"},
+            "project": {"key": "VFA"},
+            "labels": [],
+        },
+    }
 
     class BoomHandler:
         def __init__(self, *args, **kwargs):
@@ -2370,6 +2380,7 @@ def test_handle_event_failure_clears_idempotency_and_quota(monkeypatch):
         "ResearchDescribeHandler",
         BoomHandler,
     )
+    monkeypatch.setattr("bigas.tickets.config.use_internal_board", lambda: False)
     monkeypatch.setenv("DISCORD_WEBHOOK_URL_PRODUCT", "")
 
     svc = JiraAutomationService(config=cfg, jira=jira)
@@ -2549,6 +2560,7 @@ def test_research_complete_mirrors_to_product_chat(monkeypatch):
 
     monkeypatch.setattr(jira_automation_service, "ResearchDescribeHandler", OkHandler)
     monkeypatch.setattr(jira_automation_service, "post_to_discord", fake_discord)
+    monkeypatch.setattr("bigas.tickets.config.use_internal_board", lambda: False)
     monkeypatch.setenv("DISCORD_WEBHOOK_URL_PRODUCT", "")
 
     svc = JiraAutomationService(config=_automation_cfg(), jira=jira)

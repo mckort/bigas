@@ -886,7 +886,16 @@ def test_sync_jira_requires_project_board(client):
     assert "Jira" in denied.get_json()["error"] or "Personal" in denied.get_json()["error"]
 
 
-def test_sync_jira_rejects_concurrent_sync(client):
+def test_sync_jira_rejects_concurrent_sync(client, monkeypatch):
+    monkeypatch.setenv("JIRA_BASE_URL", "https://example.atlassian.net")
+    monkeypatch.setenv("JIRA_EMAIL", "user@example.com")
+    monkeypatch.setenv("JIRA_API_TOKEN", "token")
+    monkeypatch.setenv("JIRA_PROJECT_KEYS", "VFA")
+    monkeypatch.setenv("USE_INTERNAL_BOARD", "false")
+    monkeypatch.setattr(
+        "bigas.tickets.jira_import.dispatch_jira_board_sync",
+        lambda **kwargs: {"status": "completed", "ok": True},
+    )
     boards = client.get("/api/boards", headers=_auth_headers()).get_json()["boards"]
     vfa = next(b for b in boards if b.get("project_key") == "VFA")
     store = get_ticket_store()

@@ -816,7 +816,7 @@ def test_delegated_task_appears_in_specialist_thread(monkeypatch):
             return []
 
     class FakeLlm:
-        def complete(self, messages, temperature=0.4):
+        def complete(self, messages, temperature=0.4, max_tokens=None, **kwargs):
             return "Invoice follow-up tracked."
 
     monkeypatch.setattr("bigas.agents.chief_of_staff._mcp_client", lambda: FakeClient())
@@ -870,7 +870,7 @@ def test_direct_specialist_chat_does_not_mirror_handoff(monkeypatch):
             return []
 
     class FakeLlm:
-        def complete(self, messages, temperature=0.4):
+        def complete(self, messages, temperature=0.4, max_tokens=None, **kwargs):
             return "Direct product reply."
 
     monkeypatch.setattr("bigas.agents.chief_of_staff._mcp_client", lambda: FakeClient())
@@ -1087,12 +1087,16 @@ def test_enrich_chat_pipelines_default_to_silent():
     assert explicit["post_to_discord"] is True
 
 
-def test_dispatch_chief_tool_rejects_unauthorized_tool():
+def test_dispatch_chief_tool_runs_chief_owned_tool_via_mcp():
     from bigas.agents.chief_of_staff import _dispatch_chief_tool
+
+    called = {}
 
     class FakeMcp:
         def call_tool(self, name, args):
-            raise AssertionError("should not call unauthorized tool")
+            called["name"] = name
+            called["args"] = args
+            return {"is_error": False, "text": "Deploy queued.", "structured": {"ok": True}}
 
     result = _dispatch_chief_tool(
         "trigger_deployment",
@@ -1101,15 +1105,20 @@ def test_dispatch_chief_tool_rejects_unauthorized_tool():
         thread_id="thread-1",
         mcp_client=FakeMcp(),
     )
-    assert "Delegated to devops" in result
+    assert called["name"] == "trigger_deployment"
+    assert called["args"]["project_key"] == "VFA"
+    assert "Deploy queued" in (result or "")
 
 
-def test_dispatch_chief_tool_rewrites_pipeline_to_handoff():
+def test_dispatch_chief_tool_runs_pipeline_tool_via_mcp():
     from bigas.agents.chief_of_staff import _dispatch_chief_tool
+
+    called = {}
 
     class FakeMcp:
         def call_tool(self, name, args):
-            raise AssertionError("should not run a pipeline tool inline")
+            called["name"] = name
+            return {"is_error": False, "text": "Report started.", "structured": {"ok": True}}
 
     result = _dispatch_chief_tool(
         "weekly_analytics_report",
@@ -1118,7 +1127,8 @@ def test_dispatch_chief_tool_rewrites_pipeline_to_handoff():
         thread_id="thread-1",
         mcp_client=FakeMcp(),
     )
-    assert "Delegated to marketing" in result
+    assert called["name"] == "weekly_analytics_report"
+    assert "Report started" in (result or "")
 
 
 def test_dispatch_chief_tool_coerces_non_dict_args(monkeypatch):
@@ -1133,7 +1143,7 @@ def test_dispatch_chief_tool_coerces_non_dict_args(monkeypatch):
     monkeypatch.setattr("bigas.agents.chief_of_staff.run_specialist_task", fake_run)
 
     result = _dispatch_chief_tool(
-        "trigger_deployment",
+        "__delegate__:devops",
         ["bad", "args"],
         user_message="deploy vfa",
         thread_id="thread-1",
@@ -1155,7 +1165,7 @@ def test_dispatch_chief_tool_preserves_delegated_context(monkeypatch):
     monkeypatch.setattr("bigas.agents.chief_of_staff.run_specialist_task", fake_run)
 
     _dispatch_chief_tool(
-        "trigger_deployment",
+        "__delegate__:devops",
         {"project_key": "VFA", "environment": "production"},
         user_message="please deploy",
         thread_id="thread-1",
@@ -1180,7 +1190,7 @@ def test_chief_select_tool_prompt_documents_delegate(monkeypatch):
     captured = {}
 
     class FakeLlm:
-        def complete(self, messages, temperature=0.2):
+        def complete(self, messages, temperature=0.2, max_tokens=None, **kwargs):
             captured["system"] = messages[0]["content"]
             return json.dumps(
                 {
@@ -1210,10 +1220,10 @@ def test_chief_select_tool_prompt_documents_delegate(monkeypatch):
     assert tool_name == "__delegate__:devops"
     assert args["task"] == "Deploy VFA to production"
     system = captured["system"]
-    assert '"action":"delegate"' in system
+    assert '"action":"consult"' in system
     assert "- get_deployment_status:" in system
     assert "- fetch_analytics_report:" in system
-    assert "- trigger_deployment:" not in system
+    assert "- trigger_deployment:" in system
     assert "devops" in system.lower()
 
 
@@ -1323,7 +1333,7 @@ def test_chief_gemini_delegate_json_reaches_devops(monkeypatch):
     called = {}
 
     class FakeLlm:
-        def complete(self, messages, temperature=0.2):
+        def complete(self, messages, temperature=0.2, max_tokens=None, **kwargs):
             return json.dumps(
                 {
                     "action": "delegate",
@@ -1356,7 +1366,7 @@ def test_chief_gemini_delegate_json_reaches_devops(monkeypatch):
     assert "Deploy vcfieldassistant" in called["task"]
 
 
-def test_chief_trigger_deployment_tool_is_rewritten_to_handoff(monkeypatch):
+def test_chief_trigger_deployment_tool_runs_via_mcp(monkeypatch):
     from bigas.agents.chief_of_staff import handle_chat_message
     from bigas.chat.db import get_chat_store
 
@@ -1366,7 +1376,7 @@ def test_chief_trigger_deployment_tool_is_rewritten_to_handoff(monkeypatch):
     called = {}
 
     class FakeLlm:
-        def complete(self, messages, temperature=0.2):
+        def complete(self, messages, temperature=0.2, max_tokens=None, **kwargs):
             return json.dumps(
                 {
                     "action": "tool",
@@ -1375,10 +1385,11 @@ def test_chief_trigger_deployment_tool_is_rewritten_to_handoff(monkeypatch):
                 }
             )
 
-    def fake_run(agent_id, task, **kwargs):
-        called["agent_id"] = agent_id
-        called["task"] = task
-        return "Delegated to devops agent. Results will appear in this thread when ready."
+    class FakeMcp:
+        def call_tool(self, name, args):
+            called["name"] = name
+            called["args"] = args
+            return {"is_error": False, "text": "Production rollout queued.", "structured": {}}
 
     monkeypatch.setattr(
         "bigas.agents.chief_of_staff.get_llm_client",
@@ -1386,17 +1397,18 @@ def test_chief_trigger_deployment_tool_is_rewritten_to_handoff(monkeypatch):
     )
     monkeypatch.setattr(
         "bigas.agents.chief_of_staff._list_chief_mcp_tools",
-        lambda: (None, []),
+        lambda: (FakeMcp(), []),
     )
-    monkeypatch.setattr("bigas.agents.chief_of_staff.run_specialist_task", fake_run)
 
-    handle_chat_message(
+    result = handle_chat_message(
         thread_id=chief["thread_id"],
         user_id="chief-rewrite-user",
         user_message="can you start a production rollout for the field assistant site",
     )
-    assert called["agent_id"] == "devops"
-    assert "production rollout" in called["task"]
+    assert called["name"] == "trigger_deployment"
+    assert called["args"]["project_key"] == "VFA"
+    content = (result.get("message") or {}).get("content") or ""
+    assert "Production rollout queued" in content
 
 
 def test_specialist_loop_answers_after_lookup(monkeypatch):
@@ -1448,7 +1460,7 @@ def test_specialist_loop_answers_after_lookup(monkeypatch):
             }
 
     class FakeLlm:
-        def complete(self, messages, temperature=0.2):
+        def complete(self, messages, temperature=0.2, max_tokens=None, **kwargs):
             raise AssertionError("JSON path should use _select_tool_via_llm")
 
     monkeypatch.setattr("bigas.agents.chief_of_staff._mcp_client", lambda: FakeClient())
