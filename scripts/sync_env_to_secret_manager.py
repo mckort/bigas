@@ -11,6 +11,15 @@ import subprocess
 import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_SCRIPTS_ROOT = os.path.join(REPO_ROOT, "scripts")
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+if _SCRIPTS_ROOT not in sys.path:
+    sys.path.insert(0, _SCRIPTS_ROOT)
+
+import gen_env
+
+SECRET_NAMES = gen_env.secret_manager_secret_names()
 # Prefer ENV_FILE (e.g. ENV_FILE=.env.bigas-503008), else ./.env
 _ENV_FILE = os.environ.get("ENV_FILE", ".env")
 ENV_PATH = (
@@ -18,63 +27,6 @@ ENV_PATH = (
     if os.path.isabs(_ENV_FILE)
     else os.path.join(REPO_ROOT, _ENV_FILE)
 )
-
-# Same list as env.example SECRET_MANAGER_SECRET_NAMES (excl. GOOGLE_PROJECT_ID – must stay in .env)
-SECRET_NAMES = [
-    "GA4_PROPERTY_ID",
-    "OPENAI_API_KEY",
-    "GEMINI_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "LLM_MODEL",
-    "BIGAS_PROGRESS_UPDATES_MODEL",
-    "JIRA_BASE_URL",
-    "JIRA_EMAIL",
-    "JIRA_API_TOKEN",
-    "JIRA_PROJECT_KEY",
-    "JIRA_AUTOMATION_WEBHOOK_SECRET",
-    "DISCORD_WEBHOOK_URL_MARKETING",
-    "DISCORD_WEBHOOK_URL_PRODUCT",
-    "DISCORD_WEBHOOK_URL_CTO",
-    "STORAGE_BUCKET_NAME",
-    "LINKEDIN_CLIENT_ID",
-    "LINKEDIN_CLIENT_SECRET",
-    "LINKEDIN_REFRESH_TOKEN",
-    "LINKEDIN_AD_ACCOUNT_URN",
-    "REDDIT_CLIENT_ID",
-    "REDDIT_CLIENT_SECRET",
-    "REDDIT_REFRESH_TOKEN",
-    "REDDIT_AD_ACCOUNT_ID",
-    "META_ACCESS_TOKEN",
-    "META_AD_ACCOUNT_ID",
-    "GOOGLE_ADS_DEVELOPER_TOKEN",
-    "GOOGLE_ADS_CUSTOMER_ID",
-    "GOOGLE_ADS_LOGIN_CUSTOMER_ID",
-    "TARGET_KEYWORDS",
-    "GITHUB_TOKEN",
-    "CURSOR_API_KEY",
-    "MONITOR_URLS",
-    "X_ACCOUNTS",
-    "X_API_KEY",
-    "X_API_SECRET",
-    "X_CREDENTIALS_JSON",
-    "X_POST_SIGNING_SECRET",
-    "X_ACCESS_TOKEN_BIGASMYAITEAM",
-    "X_ACCESS_SECRET_BIGASMYAITEAM",
-    "X_API_KEY_VCFIELDASSISAN",
-    "X_API_SECRET_VCFIELDASSISAN",
-    "X_ACCESS_TOKEN_VCFIELDASSISAN",
-    "X_ACCESS_SECRET_VCFIELDASSISAN",
-    "BIGAS_EMAIL_IMAP_SERVER",
-    "BIGAS_EMAIL_USERNAME",
-    "BIGAS_EMAIL_PASSWORD",
-    "BIGAS_DEPLOY_WORKFLOW_MAP",
-    "BIGAS_DEPLOY_REPO_MAP",
-    "VFA_PASSORFUND_MCP_URL",
-    "VFA_PASSORFUND_MCP_TOKEN",
-    "ACCOUNTED_API_KEY",
-    "ACCOUNTED_CFO_COMPANIES",
-]
-
 
 def parse_env(path: str) -> dict[str, str]:
     out = {}

@@ -1,6 +1,7 @@
 name: core
 title: Core
-summary: Cockpit, built-in board, chat with Chief of Staff, ticket store, email ingest, and platform auth.
+summary: Cockpit, built-in board, chat with Chief of Staff, ticket store, email ingest,
+  and platform auth.
 requires: []
 agents:
 - chief_of_staff
@@ -22,21 +23,17 @@ tools:
 env:
   required: []
   optional:
-  - name: ANTHROPIC_API_KEY
-    example: ''
-    help: ''
-    where_to_get: ''
   - name: BIGAS_ACCESS_HEADER
     example: ''
     help: ''
     where_to_get: ''
   - name: BIGAS_ACCESS_KEYS
-    example: ''
-    help: ''
+    example: your_bigas_access_key_here
+    help: Comma-separated API keys. deploy.sh requires a non-empty value.
     where_to_get: ''
   - name: BIGAS_ACCESS_MODE
-    example: ''
-    help: ''
+    example: restricted
+    help: deploy.sh requires restricted.
     where_to_get: ''
   - name: BIGAS_CHAT_MODEL
     example: ''
@@ -58,15 +55,7 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  - name: BIGAS_EMAIL_IMAP_SERVER
-    example: ''
-    help: ''
-    where_to_get: ''
   - name: BIGAS_EMAIL_MAX_BODY_CHARS
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: BIGAS_EMAIL_PASSWORD
     example: ''
     help: ''
     where_to_get: ''
@@ -87,10 +76,6 @@ env:
     help: ''
     where_to_get: ''
   - name: BIGAS_EMAIL_SYNC_USER_UID
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: BIGAS_EMAIL_USERNAME
     example: ''
     help: ''
     where_to_get: ''
@@ -174,6 +159,10 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: BIGAS_MODULES
+    example: all
+    help: Fas 2 capability modules (see bigas/modules/*/module.yaml). Unset = every module; all = every module; none = none.
+    where_to_get: ''
   - name: BIGAS_PROJECT_BRANCH_MAPPING
     example: ''
     help: ''
@@ -254,6 +243,10 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: DOCKER_REPO
+    example: your_docker_repo_name_here
+    help: Artifact Registry repository. Required by deploy.sh to push the image.
+    where_to_get: ''
   - name: ENV_FILE
     example: ''
     help: ''
@@ -282,10 +275,6 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  - name: GEMINI_API_KEY
-    example: ''
-    help: ''
-    where_to_get: ''
   - name: GOOGLE_CLOUD_PROJECT
     example: ''
     help: ''
@@ -294,31 +283,23 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  - name: JIRA_API_TOKEN
-    example: ''
-    help: ''
+  - name: GOOGLE_SERVICE_ACCOUNT_EMAIL
+    example: your_service_account_email_here
+    help: Cloud Run runtime service account. Stays in .env for deploy.sh.
     where_to_get: ''
-  - name: JIRA_AUTOMATION_WEBHOOK_SECRET
-    example: ''
-    help: ''
+  - name: IMAGE_NAME
+    example: your_image_name_here
+    help: Container image name. Required by deploy.sh.
     where_to_get: ''
-  - name: JIRA_BASE_URL
-    example: ''
-    help: ''
+  - name: IMAGE_TAG
+    example: latest
+    help: Image tag. deploy.sh replaces latest with the git SHA.
     where_to_get: ''
   - name: JIRA_CTO_PROJECT_KEY
     example: ''
     help: ''
     where_to_get: ''
-  - name: JIRA_EMAIL
-    example: ''
-    help: ''
-    where_to_get: ''
   - name: JIRA_PM_PROJECT_KEY
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: JIRA_PROJECT_KEY
     example: ''
     help: ''
     where_to_get: ''
@@ -327,14 +308,6 @@ env:
     help: ''
     where_to_get: ''
   - name: K_SERVICE
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: LLM_MODEL
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: OPENAI_API_KEY
     example: ''
     help: ''
     where_to_get: ''
@@ -358,10 +331,6 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  - name: STORAGE_BUCKET_NAME
-    example: ''
-    help: ''
-    where_to_get: ''
   - name: USE_INTERNAL_BOARD
     example: ''
     help: ''
@@ -382,7 +351,59 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  secrets: []
+  secrets:
+  - name: ANTHROPIC_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_IMAP_SERVER
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_PASSWORD
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_EMAIL_USERNAME
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GEMINI_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_API_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_AUTOMATION_WEBHOOK_SECRET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_BASE_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_EMAIL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_PROJECT_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: LLM_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: OPENAI_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: STORAGE_BUCKET_NAME
+    example: ''
+    help: ''
+    where_to_get: ''
 needs_cloud: true
 needs_public_url: false
 schedules:

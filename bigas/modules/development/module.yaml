@@ -1,6 +1,7 @@
 name: development
 title: Development
-summary: GitHub PR review, autofix, deploys, site health, CI self-healing, and Cursor implement.
+summary: GitHub PR review, autofix, deploys, site health, CI self-healing, and Cursor
+  implement.
 requires:
 - core
 agents:
@@ -81,23 +82,7 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  - name: BIGAS_DEPLOY_REPO_MAP
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: BIGAS_DEPLOY_WORKFLOW_MAP
-    example: ''
-    help: ''
-    where_to_get: ''
   - name: BIGAS_STAGING_ENV_MAP
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: CURSOR_API_KEY
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: DISCORD_WEBHOOK_URL_CTO
     example: ''
     help: ''
     where_to_get: ''
@@ -109,15 +94,7 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  - name: GITHUB_TOKEN
-    example: ''
-    help: ''
-    where_to_get: ''
   - name: GITHUB_WEBHOOK_SECRET
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: MONITOR_URLS
     example: ''
     help: ''
     where_to_get: ''
@@ -125,7 +102,31 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  secrets: []
+  secrets:
+  - name: BIGAS_DEPLOY_REPO_MAP
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_DEPLOY_WORKFLOW_MAP
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: CURSOR_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: DISCORD_WEBHOOK_URL_CTO
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GITHUB_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: MONITOR_URLS
+    example: ''
+    help: ''
+    where_to_get: ''
 needs_cloud: true
 needs_public_url: true
 schedules:

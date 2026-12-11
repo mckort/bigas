@@ -17,8 +17,8 @@ env:
   required: []
   optional:
   - name: BIGAS_AGENT_GATEWAY
-    example: ''
-    help: ''
+    example: 'off'
+    help: Explicit on or off. deploy.sh exits when this is empty.
     where_to_get: ''
   - name: DISCORD_WEBHOOK_URL_GATEWAY
     example: ''
