@@ -75,6 +75,15 @@ def test_compact_jira_issue_without_parent():
 
 
 def test_parse_issue_keys_expands_range_and_lists():
+    assert parse_issue_keys("GPW-PROD-130 to GPW-PROD-136") == [
+        "GPW-PROD-130",
+        "GPW-PROD-131",
+        "GPW-PROD-132",
+        "GPW-PROD-133",
+        "GPW-PROD-134",
+        "GPW-PROD-135",
+        "GPW-PROD-136",
+    ]
     assert parse_issue_keys("BIG-15 to BIG-18") == ["BIG-15", "BIG-16", "BIG-17", "BIG-18"]
     assert parse_issue_keys("BIG-15 - BIG-18") == ["BIG-15", "BIG-16", "BIG-17", "BIG-18"]
     assert parse_issue_keys("BIG-15-18") == ["BIG-15", "BIG-16", "BIG-17", "BIG-18"]

@@ -1172,12 +1172,14 @@ def search_tickets():
     data = request.json if isinstance(request.json, dict) else {}
     jql = str(data.get("jql") or data.get("query") or "").strip()
     max_results = data.get("max_results", data.get("maxResults", 25))
+    project_key = data.get("project_key")
     assignee = data.get("assignee")
     reporter = data.get("reporter")
     unclaimed_only = request_flag(data, "unclaimed_only", False)
     try:
         result = SearchJiraService().search(
             jql=jql,
+            project_key=str(project_key).strip() if project_key is not None else None,
             max_results=max_results,
             assignee=str(assignee).strip() if assignee is not None else None,
             reporter=str(reporter).strip() if reporter is not None else None,
@@ -2285,6 +2287,14 @@ def get_manifest():
                                 "JQL query, e.g. type = Bug AND text ~ \"Stripe\" "
                                 "AND statusCategory != Done, or up_next = true. "
                                 "Project scope is added automatically when omitted."
+                            ),
+                        },
+                        "project_key": {
+                            "type": "string",
+                            "description": (
+                                "Portfolio project key (e.g. GPW-PROD, VFA). "
+                                "Scopes search to this project when JQL has no project clause. "
+                                "Must match any project = clause in JQL."
                             ),
                         },
                         "max_results": {

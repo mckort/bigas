@@ -10,6 +10,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from bigas.gateway.store import as_epoch, get_gateway_store
+from bigas.portfolio import ISSUE_KEY_RE as _issue_key_re
 from bigas.tickets.cycle_time import is_in_progress_status
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,6 @@ PR_TOOLS = frozenset({"create_github_pr", "review_and_comment_pr"})
 CARD_MOVE_TOOLS = frozenset({"update_ticket"})
 
 _lock = threading.Lock()
-_issue_key_re = re.compile(r"^[A-Z][A-Z0-9]*-\d+$", re.I)
 
 
 def _now() -> float:

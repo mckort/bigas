@@ -3,7 +3,12 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Union
 
-from bigas.portfolio import ISSUE_KEY_SEARCH_RE as _ISSUE_KEY_SEARCH_RE
+from bigas.portfolio import (
+    ISSUE_KEY_PATTERN,
+    ISSUE_KEY_SEARCH_RE as _ISSUE_KEY_SEARCH_RE,
+    issue_number_from_key,
+    project_key_from_issue_key,
+)
 from bigas.resources.product.create_release_notes.jira_client import (
     JiraClient,
     JiraConfig,
@@ -17,7 +22,7 @@ from bigas.resources.product.create_release_notes.jira_client import (
 MAX_LOOKUP_KEYS = 40
 
 _RANGE_RE = re.compile(
-    r"\b([A-Z][A-Z0-9]+)-(\d+)\s*(?:to|through|–|—|-|\.\.)\s*(?:([A-Z][A-Z0-9]+)-)?(\d+)\b",
+    rf"\b({ISSUE_KEY_PATTERN})\s*(?:to|through|–|—|-|\.\.)\s*(?:({ISSUE_KEY_PATTERN})|(\d+))\b",
     re.IGNORECASE,
 )
 
@@ -77,10 +82,23 @@ def parse_issue_keys(*values: Any, max_keys: int = MAX_LOOKUP_KEYS) -> List[str]
     for text in _flatten_key_values(*values):
         range_keys: List[str] = []
         for match in _RANGE_RE.finditer(text):
-            project_a = match.group(1)
-            start = int(match.group(2))
-            project_b = match.group(3) or project_a
-            end = int(match.group(4))
+            start_key = match.group(1)
+            end_key = match.group(2)
+            end_number_only = match.group(3)
+            project_a = project_key_from_issue_key(start_key)
+            start = issue_number_from_key(start_key, project_a)
+            if not project_a or start is None:
+                continue
+            if end_key:
+                project_b = project_key_from_issue_key(end_key)
+                end = issue_number_from_key(end_key, project_b)
+                if not project_b or end is None:
+                    continue
+            elif end_number_only is not None:
+                project_b = project_a
+                end = int(end_number_only)
+            else:
+                continue
             if project_a.upper() != project_b.upper():
                 continue
             lo, hi = (start, end) if start <= end else (end, start)
