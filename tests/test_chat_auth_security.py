@@ -53,6 +53,20 @@ def test_create_app_raises_without_admin_emails_in_firebase_mode(monkeypatch):
         create_app()
 
 
+def test_create_app_raises_without_admin_emails_when_chat_disabled(monkeypatch):
+    monkeypatch.setenv("GA4_PROPERTY_ID", "123")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("CHAT_AUTH_MODE", "firebase")
+    monkeypatch.setenv("CHAT_ENABLED", "false")
+    monkeypatch.delenv("CHAT_ADMIN_EMAILS", raising=False)
+    monkeypatch.setattr("bigas.chat.auth._init_firebase", lambda: False)
+
+    from app import create_app
+
+    with pytest.raises(RuntimeError, match="CHAT_ADMIN_EMAILS"):
+        create_app()
+
+
 def test_dev_mode_requires_explicit_ch_dev_token(monkeypatch):
     monkeypatch.setenv("CHAT_AUTH_MODE", "dev")
     monkeypatch.delenv("CHAT_DEV_TOKEN", raising=False)
