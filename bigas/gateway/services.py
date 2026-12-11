@@ -12,6 +12,7 @@ from bigas.gateway.tiers import LOOK, NEVER, tool_tier
 from bigas.portfolio import (
     DEFAULT_PROJECT_REPOS,
     DEFAULT_SITE_TO_PROJECT,
+    ISSUE_KEY_SEARCH_RE,
     known_project_keys,
     normalize_project_key,
     project_key_from_issue_key,
@@ -500,10 +501,21 @@ def extract_project_keys(tool: str, arguments: Optional[Dict[str, Any]]) -> Tupl
     for key in _ISSUE_ARG_KEYS:
         if key not in args:
             continue
-        for item in _coerce_string_list(args.get(key)):
-            pk = project_key_from_issue_key(item)
-            if pk:
-                found.add(pk)
+        # Scan for full issue keys inside the arg. Calling
+        # project_key_from_issue_key on the raw range string
+        # "GPW-PROD-134 to GPW-PROD-136" would split on the first hyphen
+        # and invent project "GPW".
+        texts: List[str] = []
+        val = args.get(key)
+        if isinstance(val, (list, tuple)):
+            texts.extend(str(item) for item in val if item is not None and str(item).strip())
+        elif val is not None and str(val).strip():
+            texts.append(str(val))
+        for text in texts:
+            for match in ISSUE_KEY_SEARCH_RE.finditer(text):
+                pk = project_key_from_issue_key(match.group(1))
+                if pk:
+                    found.add(pk)
 
     for key in _REPO_ARG_KEYS:
         if key in args:
