@@ -55,7 +55,9 @@ def test_missing_pr_number_returns_400_without_discord(mock_discord):
 
 
 @patch("bigas.resources.cto.endpoints._post_to_discord_cto")
-def test_pr_url_satisfies_repo_and_number(mock_discord):
+def test_pr_url_satisfies_repo_and_number(mock_discord, monkeypatch):
+    for key in ("GITHUB_TOKEN", "GH_TOKEN", "github_token"):
+        monkeypatch.delenv(key, raising=False)
     client = _app().test_client()
     res = client.post(
         "/mcp/tools/review_and_comment_pr",

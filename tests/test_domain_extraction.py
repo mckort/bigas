@@ -7,7 +7,10 @@ and constructs proper URLs without hardcoded placeholders.
 """
 
 import json
+from unittest.mock import MagicMock, patch
+
 from bigas.resources.marketing.storage_service import StorageService
+
 
 def test_domain_extraction():
     """Test domain extraction from mock GA4 data."""
@@ -42,8 +45,11 @@ def test_domain_extraction():
         ]
     }
     
-    # Create storage service instance
-    storage_service = StorageService()
+    with patch("bigas.resources.marketing.storage_service.storage.Client") as client_cls:
+        bucket = MagicMock()
+        bucket.name = "test-bucket"
+        client_cls.return_value.bucket.return_value = bucket
+        storage_service = StorageService(bucket_name="test-bucket")
     
     # Test URL extraction
     page_urls = storage_service._extract_page_urls_from_raw_data(mock_ga4_data)
