@@ -1218,10 +1218,14 @@ def dispatch_with_owner_key(
                     resp = client.open(path, method=method or "POST", headers=headers, json=arguments)
         text = resp.get_data(as_text=True)
         body = resp.get_json(silent=True) if resp.is_json else None
-        if isinstance(body, dict) and isinstance(body.get("summary"), str) and body["summary"].strip():
-            text = body["summary"].strip()
-        elif body is not None:
-            text = json.dumps(body, ensure_ascii=False)
+        if body is not None:
+            from bigas.gateway.mcp_text import mcp_response_text
+
+            text = mcp_response_text(
+                (path or "").rsplit("/", 1)[-1],
+                body,
+                fallback_json=text,
+            )
         return resp.status_code, body, text
 
     return _dispatch

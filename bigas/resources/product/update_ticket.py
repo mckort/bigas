@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from bigas.resources.product.create_release_notes.jira_client import (
     JiraClient,
@@ -33,13 +33,16 @@ def _format_jira_error(exc: JiraError, *, issue_key: str) -> str:
 
 
 def _result_from_ticket(updated: Dict[str, Any], *, key: str) -> Dict[str, Any]:
+    title = updated.get("title") or updated.get("summary") or key
     return {
         "ok": True,
         "key": updated.get("key") or key,
         "url": updated.get("url"),
-        "summary": updated.get("title") or updated.get("summary") or key,
+        "title": title,
+        "summary": title,
         "status": updated.get("status"),
         "description": updated.get("description") or "",
+        "labels": updated.get("labels") or [],
         "reporter": updated.get("reporter"),
         "assignee": updated.get("assignee"),
         "up_next": bool(updated.get("up_next")),
@@ -54,20 +57,25 @@ def _jira_snapshot(
     base_url: str,
     resolved_status: Optional[str],
     written_description: Optional[str],
+    written_labels: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Same keys as the internal-board payload, including unchanged fields.
 
     ``written_description`` is None when this call did not replace the body.
-    A failed re-read keeps the values this call wrote and still returns
-    ``status`` and ``description``.
+    ``written_labels`` is the list this call wrote, used when the re-read
+    does not include labels. A failed re-read keeps the values this call
+    wrote and still returns ``status``, ``description``, and ``labels``.
     """
+    from bigas.tickets.labels import normalize_labels
+
     summary: Optional[str] = None
     status = resolved_status
     description = "" if written_description is None else written_description
+    labels: List[str] = list(written_labels) if written_labels is not None else []
     try:
         issue = client.get_issue(
             key,
-            fields=["summary", "status", "description"],
+            fields=["summary", "status", "description", "labels"],
         )
     except JiraError as exc:
         logger.warning(
@@ -92,14 +100,20 @@ def _jira_snapshot(
             status = status_name
         if written_description is None:
             description = adf_to_plain_text(fields.get("description"))
+        fetched_labels = fields.get("labels")
+        if isinstance(fetched_labels, list):
+            labels = normalize_labels(fetched_labels)
     root = (base_url or "").rstrip("/")
+    title = summary or key
     return {
         "ok": True,
         "key": key,
         "url": f"{root}/browse/{key}" if root else None,
-        "summary": summary or key,
+        "title": title,
+        "summary": title,
         "status": status,
         "description": description or "",
+        "labels": labels,
         "source": "jira",
     }
 
@@ -121,6 +135,10 @@ class UpdateTicketService:
         assignee_set: bool = False,
         up_next: Optional[bool] = None,
         up_next_set: bool = False,
+        labels: Optional[List[Any]] = None,
+        add_labels: Optional[List[Any]] = None,
+        remove_labels: Optional[List[Any]] = None,
+        labels_set: bool = False,
         user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         key = normalize_issue_key(issue_key)
@@ -128,9 +146,9 @@ class UpdateTicketService:
             raise UpdateTicketError("issue_key is required")
         raw_status = str(status or "").strip()
         has_description = description is not None
-        if not raw_status and not has_description and not assignee_set and not up_next_set:
+        if not raw_status and not has_description and not assignee_set and not up_next_set and not labels_set:
             raise UpdateTicketError(
-                "status, description, assignee, or up_next is required"
+                "status, description, assignee, up_next, or labels is required"
             )
 
         from bigas.tickets.config import use_internal_board
@@ -151,7 +169,7 @@ class UpdateTicketService:
                         str(description or ""),
                         user_id=user_id,
                     )
-                if (assignee_set or up_next_set) and ticket:
+                if (assignee_set or up_next_set or labels_set) and ticket:
                     board = svc._store.get_board(ticket.get("board_id") or "")
                     from bigas.tickets.service import _sync_user_id
 
@@ -161,6 +179,17 @@ class UpdateTicketService:
                         fields["assignee"] = assignee
                     if up_next_set:
                         fields["up_next"] = bool(up_next)
+                    if labels_set:
+                        from bigas.tickets.labels import apply_label_delta, resolve_ticket_labels
+
+                        current = resolve_ticket_labels(ticket)
+                        next_labels = apply_label_delta(
+                            current,
+                            labels=labels,
+                            add_labels=add_labels,
+                            remove_labels=remove_labels,
+                        )
+                        fields["labels"] = next_labels
                     updated = svc.update_ticket(
                         ticket["ticket_id"],
                         user_id=owner_id,
@@ -176,9 +205,11 @@ class UpdateTicketService:
             raise UpdateTicketError("up_next is only supported on the internal board")
 
         from bigas.portfolio import project_key_from_issue_key
+        from bigas.tickets.labels import apply_label_delta, normalize_labels
 
         proj = project_key_from_issue_key(key)
         resolved_status: Optional[str] = None
+        written_labels: Optional[List[str]] = None
         try:
             config = JiraConfig.from_env()
             client = JiraClient(config)
@@ -187,6 +218,20 @@ class UpdateTicketService:
                 client.transition_issue(key, to_status_name=resolved_status)
             if has_description:
                 client.update_description(key, str(description or ""))
+            if labels_set:
+                issue = client.get_issue(key, fields=["labels"])
+                fields = issue.get("fields") if isinstance(issue, dict) else {}
+                if not isinstance(fields, dict):
+                    fields = {}
+                current = normalize_labels(fields.get("labels"))
+                next_labels = apply_label_delta(
+                    current,
+                    labels=labels,
+                    add_labels=add_labels,
+                    remove_labels=remove_labels,
+                )
+                client.update_labels(key, next_labels)
+                written_labels = next_labels
         except JiraError as exc:
             raise UpdateTicketError(_format_jira_error(exc, issue_key=key)) from exc
         else:
@@ -196,4 +241,5 @@ class UpdateTicketService:
                 base_url=config.base_url,
                 resolved_status=resolved_status,
                 written_description=str(description or "") if has_description else None,
+                written_labels=written_labels,
             )

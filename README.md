@@ -1041,7 +1041,7 @@ Requires `GOOGLE_ADS_DEVELOPER_TOKEN` plus ADC (Cloud Run SA or local ADC). Gran
 | `POST claim_ticket` | Atomically claim a card before work (`claimed_by`, lease, assignee). Returns **409** if another agent holds an active claim. Propose tier. |
 | `POST release_ticket` | Release your claim (or `force: true` for the owner to break a stale lock). Propose tier. |
 | `POST heartbeat_ticket` | Extend your active claim lease. Propose tier. |
-| `POST update_ticket` | Update an existing ticket: board column (`status`), description (`description`), and/or `assignee` (pass `""` to unassign). At least one field with `issue_key`. The response includes current `status`, `description`, `reporter`, and `assignee`. |
+| `POST update_ticket` | Update an existing ticket: board column (`status`), description (`description`), `assignee` (pass `""` to unassign), Up next (`up_next`), and labels (`labels`, `add_labels`, `remove_labels`). At least one of those fields with `issue_key`. The response includes current `status`, `description`, `labels`, `reporter`, and `assignee` (and `title` / `summary`). |
 | `POST jira_status_automation` | Jira Automation webhook: AI handlers when issues move into AI columns — see [walkthrough](#walkthrough-from-jira-card-to-merged-pr) |
 | `POST jira_status_automation_job` | Poll a background `jira_status_automation` job by `job_id` |
 | `POST create_release_notes` | Board/Jira Fix Version → release notes + blog draft + social copy; optional semver GitHub Release and mark released (board carry-forward) |

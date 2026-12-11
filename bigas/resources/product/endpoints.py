@@ -20,6 +20,10 @@ from bigas.resources.product.update_ticket import (
     UpdateTicketError,
     UpdateTicketService,
 )
+from bigas.resources.product.comment_ticket import (
+    CommentTicketError,
+    CommentTicketService,
+)
 from bigas.resources.product.create_jira_issue.lookup import (
     LookupJiraError,
     LookupJiraService,
@@ -788,6 +792,19 @@ def publish_external_channel_tool():
         return jsonify({"error": sanitize_error_message(str(e))}), 500
 
 
+def _optional_label_list(data, field):
+    """Return ``(labels, error)``. Absent or null is ``(None, None)``.
+
+    A non-list value is an error so a string is not silently ignored.
+    """
+    if not isinstance(data, dict) or field not in data or data.get(field) is None:
+        return None, None
+    raw = data.get(field)
+    if isinstance(raw, (list, tuple)):
+        return list(raw), None
+    return None, f"{field} must be a list"
+
+
 @product_bp.route('/create_ticket', methods=['POST'])
 @product_bp.route('/create_jira_issue', methods=['POST'])
 @require_bigas_access_key
@@ -821,6 +838,9 @@ def create_ticket():
 
     issue_type = normalize_issue_type(data.get("issue_type"))
     marketing = request_flag(data, "marketing", False)
+    labels, label_error = _optional_label_list(data, "labels")
+    if label_error:
+        return jsonify({"ok": False, "error": label_error}), 400
     parent_epic_key = str(data.get("parent_epic_key") or "").strip() or None
     user_id = str(data.get("user_id") or "").strip() or None
     status = str(data.get("status") or "").strip() or None
@@ -837,6 +857,7 @@ def create_ticket():
             description=data.get("description"),
             issue_type=issue_type,
             marketing=marketing,
+            labels=labels,
             parent_epic_key=parent_epic_key,
             user_id=user_id,
             status=status,
@@ -866,19 +887,24 @@ def create_ticket():
 @require_bigas_access_key
 def update_ticket():
     """
-    Update an existing ticket's board column, description, and/or Up next flag.
+    Update an existing ticket's board column, description, assignee, Up next flag, and/or labels.
 
     Request JSON:
       {
         "issue_key": "VFA-48",
         "status": "Final Review",
         "description": "Updated markdown body",
-        "up_next": true
+        "up_next": true,
+        "labels": ["fas-1"],
+        "add_labels": ["backend"],
+        "remove_labels": ["wontfix"]
       }
 
-    At least one of status, description, assignee, or up_next is required.
-    The response includes the current status and description for both
-    the internal board and Jira, including fields this call left unchanged.
+    At least one of status, description, assignee, up_next, labels, add_labels,
+    or remove_labels is required. ``labels`` replaces the full list.
+    ``add_labels`` and ``remove_labels`` change it. Non-list label values
+    are rejected. The response includes the current status and description
+    for both the internal board and Jira, including fields this call left unchanged.
     """
     data = request.json or {}
     is_valid, error_msg = validate_request_data(
@@ -897,6 +923,14 @@ def update_ticket():
     assignee = parse_assignee_input(data.get("assignee")) if assignee_set else None
     up_next_set = "up_next" in data
     up_next = request_flag(data, "up_next", False) if up_next_set else None
+    labels_set = any(k in data for k in ("labels", "add_labels", "remove_labels"))
+    labels, labels_error = _optional_label_list(data, "labels")
+    add_labels, add_error = _optional_label_list(data, "add_labels")
+    remove_labels, remove_error = _optional_label_list(data, "remove_labels")
+    label_error = labels_error or add_error or remove_error
+    if label_error:
+        return jsonify({"ok": False, "error": label_error}), 400
+
     try:
         result = UpdateTicketService().update(
             issue_key=str(data.get("issue_key") or ""),
@@ -906,6 +940,10 @@ def update_ticket():
             assignee_set=assignee_set,
             up_next=up_next,
             up_next_set=up_next_set,
+            labels=labels,
+            add_labels=add_labels,
+            remove_labels=remove_labels,
+            labels_set=labels_set,
             user_id=str(data.get("user_id") or "").strip() or None,
         )
         return jsonify(result)
@@ -923,6 +961,43 @@ def update_ticket():
         return jsonify({"ok": False, "error": sanitize_error_message(msg)}), status
     except Exception as e:
         logger.error("Error in update_ticket", exc_info=True)
+        return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 500
+
+
+@product_bp.route("/comment_ticket", methods=["POST"])
+@require_bigas_access_key
+def comment_ticket():
+    """Add a comment on an internal-board or Jira ticket."""
+    data = request.json if isinstance(request.json, dict) else {}
+    is_valid, error_msg = validate_request_data(
+        data,
+        max_chars=100_000,
+    )
+    if not is_valid:
+        return jsonify({"ok": False, "error": error_msg}), 400
+    issue_key = str(data.get("issue_key") or data.get("key") or "").strip()
+    comment = str(data.get("comment") or data.get("body") or "").strip()
+    if not issue_key:
+        return jsonify({"ok": False, "error": "issue_key is required"}), 400
+    if not comment:
+        return jsonify({"ok": False, "error": "comment is required"}), 400
+    from bigas.tickets.actors import actor_display, request_creation_reporter
+
+    reporter = request_creation_reporter(data.get("author"))
+    try:
+        result = CommentTicketService().comment(
+            issue_key=issue_key,
+            comment=comment,
+            author_name=actor_display(reporter),
+            author_id=str(reporter.get("id") or "").strip() or None,
+        )
+        return jsonify(result)
+    except CommentTicketError as exc:
+        msg = str(exc)
+        status = 404 if "not found" in msg.lower() else 400
+        return jsonify({"ok": False, "error": sanitize_error_message(msg)}), status
+    except Exception as e:
+        logger.error("Error in comment_ticket", exc_info=True)
         return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 500
 
 
@@ -950,11 +1025,26 @@ def lookup_ticket():
     )
     issue_keys = data.get("issue_keys")
     project_key = str(data.get("project_key") or "").strip() or None
+    include_description = data.get("include_description")
+    include_comments = data.get("include_comments")
+    raw_max_comments = data.get("max_comments", 5)
+    if raw_max_comments is None or raw_max_comments == "":
+        max_comments = 5
+    elif isinstance(raw_max_comments, bool):
+        return jsonify({"ok": False, "error": "max_comments must be an integer"}), 400
+    else:
+        try:
+            max_comments = int(raw_max_comments)
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "max_comments must be an integer"}), 400
     try:
         result = LookupJiraService().lookup(
             issue_key=issue_key,
             issue_keys=issue_keys,
             project_key=project_key,
+            include_description=include_description,
+            include_comments=include_comments,
+            max_comments=max_comments,
         )
         return jsonify(result)
     except LookupJiraError as e:
@@ -1829,6 +1919,14 @@ def get_manifest():
                             ),
                             "default": False,
                         },
+                        "labels": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": (
+                                "Optional labels (e.g. fas-1 for phase 1 review). Merged with marketing=true "
+                                "via the same normalization as the board API."
+                            ),
+                        },
                         "parent_epic_key": {
                             "type": "string",
                             "description": (
@@ -1860,8 +1958,9 @@ def get_manifest():
                 "description": (
                     "Update an existing internal-board (or Jira) ticket. "
                     "Move it to a column (Final Review / Final approval (manual) and aliases), "
-                    "replace the description text (markdown), and/or set up_next. "
-                    "Pass at least one of status, description, assignee, or up_next. "
+                    "replace the description text (markdown), set up_next, and/or change labels. "
+                    "Pass at least one of status, description, assignee, up_next, "
+                    "labels, add_labels, or remove_labels. "
                     "Returns the ticket's current status and description, "
                     "including fields this call left unchanged. "
                     "Outside agents at Description/Design approval: resolve open questions you can "
@@ -1905,8 +2004,46 @@ def get_manifest():
                                 "Prefer run_up_next to start the queue for a project."
                             ),
                         },
+                        "labels": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Replace the ticket's full label list when set.",
+                        },
+                        "add_labels": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Append labels to the ticket.",
+                        },
+                        "remove_labels": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Remove labels from the ticket.",
+                        },
                     },
                     "required": ["issue_key"],
+                },
+            },
+            {
+                "name": "comment_ticket",
+                "description": (
+                    "Post a comment on a board or Jira ticket. Use at Description/Design approval "
+                    "to answer open questions or record decisions."
+                ),
+                "path": "/mcp/tools/comment_ticket",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "issue_key": {
+                            "type": "string",
+                            "description": "Ticket key, e.g. BIG-309",
+                        },
+                        "comment": {
+                            "type": "string",
+                            "description": "Comment body (plain text or markdown).",
+                        },
+                    },
+                    "required": ["issue_key", "comment"],
                 },
             },
             {
@@ -1973,11 +2110,11 @@ def get_manifest():
             {
                 "name": "lookup_ticket",
                 "description": (
-                    "Look up tickets (summary, type, status, parent Epic) and/or list "
-                    "open Epics in a project. Accepts one key, several keys, or a range "
-                    "(e.g. BIG-15 to BIG-18). Use this to answer status questions, then write "
-                    "the answer yourself — do not paste this dump as the reply. "
-                    "Also use before create_ticket when you need Epic context. "
+                    "Look up tickets (summary, type, status, labels, description, comments, parent Epic) "
+                    "and/or list open Epics in a project. Accepts one key, several keys, or a range "
+                    "(e.g. BIG-15 to BIG-18). For a single key, description and recent comments are "
+                    "included by default; batch lookups omit them unless requested. "
+                    "Use this to answer status questions and resolve open questions at approval gates. "
                     "A parent on a referenced ticket is not automatically the parent "
                     "for a new ticket — only link parent_epic_key if the new work belongs under "
                     "that Epic; otherwise create a standalone Task, Bug, Feature, or Improvement."
@@ -2002,6 +2139,19 @@ def get_manifest():
                         "project_key": {
                             "type": "string",
                             "description": "Project whose open Epics should be listed, e.g. GPWW.",
+                        },
+                        "include_description": {
+                            "type": "boolean",
+                            "description": "Include ticket description. Default true for one key, false for batches.",
+                        },
+                        "include_comments": {
+                            "type": "boolean",
+                            "description": "Include recent comments. Default true for one key, false for batches.",
+                        },
+                        "max_comments": {
+                            "type": "integer",
+                            "description": "Max comments when include_comments is true (default 5, max 20).",
+                            "default": 5,
                         },
                     },
                 },

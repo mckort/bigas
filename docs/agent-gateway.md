@@ -202,6 +202,8 @@ Internal AI column triggers (Research, Design, Implement) claim as `bigas-intern
 
 Default lease: **2 hours** (`BIGAS_TICKET_CLAIM_TTL_SECONDS`, default 7200). Expired claims can be taken over; the event is stored on the card's `claim_audit` trail.
 
+**Ticket MCP tools (labels and readability):** `create_ticket` accepts optional `labels` (merged with `marketing=true`). `update_ticket` accepts `labels` (replace), `add_labels`, and `remove_labels`. `lookup_ticket` returns description, labels, claim state, and recent comments; single-key lookups include description and comments by default, and MCP `content[].text` is formatted for text-only clients. `comment_ticket` (Propose tier) posts a card comment so agents can answer open questions at Description/Design approval.
+
 ## MCP analytics and telemetry
 
 Every JSON-RPC call on `POST /mcp` can emit a structured analytics event (on by default). Use this to see which harness is calling (from MCP `initialize` `clientInfo` or the HTTP `User-Agent`), per-tool latency, success vs error, and **missing capability** attempts when an agent calls a tool or method Bigas does not expose.

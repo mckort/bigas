@@ -408,6 +408,97 @@ def test_update_ticket_assignee_only(client, monkeypatch):
     assert body["assignee"]["id"] == "grok"
 
 
+def test_create_ticket_rejects_non_list_labels(client):
+    resp = client.post(
+        "/mcp/tools/create_ticket",
+        data=json.dumps(
+            {
+                "project_key": "BIG",
+                "summary": "Bad labels",
+                "description": "Body",
+                "labels": "fas-1",
+            }
+        ),
+        content_type="application/json",
+    )
+    assert resp.status_code == 400
+    assert "labels" in resp.get_json()["error"].lower()
+
+
+def test_create_ticket_accepts_null_labels(client):
+    resp = client.post(
+        "/mcp/tools/create_ticket",
+        data=json.dumps(
+            {
+                "project_key": "BIG",
+                "summary": "Null labels",
+                "description": "Body",
+                "labels": None,
+            }
+        ),
+        content_type="application/json",
+    )
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["ok"] is True
+    assert body["summary"] == body["title"]
+
+
+def test_update_ticket_rejects_non_list_labels(client):
+    created = client.post(
+        "/mcp/tools/create_ticket",
+        data=json.dumps(
+            {
+                "project_key": "BIG",
+                "summary": "Label shape",
+                "description": "Body",
+            }
+        ),
+        content_type="application/json",
+    )
+    key = created.get_json()["key"]
+    for field in ("labels", "add_labels", "remove_labels"):
+        resp = client.post(
+            "/mcp/tools/update_ticket",
+            data=json.dumps({"issue_key": key, field: "fas-1"}),
+            content_type="application/json",
+        )
+        assert resp.status_code == 400
+        assert field in resp.get_json()["error"].lower()
+
+
+def test_lookup_ticket_rejects_non_numeric_max_comments(client):
+    resp = client.post(
+        "/mcp/tools/lookup_ticket",
+        data=json.dumps({"issue_key": "BIG-1", "max_comments": "abc"}),
+        content_type="application/json",
+    )
+    assert resp.status_code == 400
+    assert "max_comments" in resp.get_json()["error"].lower()
+
+
+def test_comment_ticket_rejects_oversized_body(client):
+    created = client.post(
+        "/mcp/tools/create_ticket",
+        data=json.dumps(
+            {
+                "project_key": "BIG",
+                "summary": "Comment size",
+                "description": "Body",
+            }
+        ),
+        content_type="application/json",
+    )
+    key = created.get_json()["key"]
+    resp = client.post(
+        "/mcp/tools/comment_ticket",
+        data=json.dumps({"issue_key": key, "comment": "x" * 100_001}),
+        content_type="application/json",
+    )
+    assert resp.status_code == 400
+    assert "too large" in resp.get_json()["error"].lower()
+
+
 def test_update_ticket_requires_status_or_description(client, monkeypatch):
     monkeypatch.setitem(client.application.config, "BIGAS_ACCESS_MODE", "open")
     created = client.post(

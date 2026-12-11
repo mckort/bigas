@@ -13,9 +13,9 @@ from bigas.resources.product.create_release_notes.jira_client import (
     normalize_project_keys,
 )
 from bigas.tickets.constants import CREATABLE_ISSUE_TYPES, normalize_issue_type
+from bigas.tickets.labels import normalize_labels
 
 ALLOWED_ISSUE_TYPES = CREATABLE_ISSUE_TYPES
-_MARKETING_LABEL = "marketing"
 
 
 class CreateJiraIssueError(RuntimeError):
@@ -47,6 +47,7 @@ class CreateJiraIssueService:
         description: str,
         issue_type: str = "Task",
         marketing: bool = False,
+        labels: Optional[List[Any]] = None,
         parent_epic_key: Optional[str] = None,
         user_id: Optional[str] = None,
         status: Optional[str] = None,
@@ -75,6 +76,8 @@ class CreateJiraIssueService:
                 f"issue_type must be one of: {allowed} (got {issue_type!r})"
             )
 
+        resolved_labels = normalize_labels(labels, marketing=marketing)
+
         if use_internal_board():
             from bigas.tickets.service import TicketService
 
@@ -86,7 +89,7 @@ class CreateJiraIssueService:
                     description=body,
                     issue_type=itype,
                     marketing=marketing,
-                    labels=[_MARKETING_LABEL] if marketing else None,
+                    labels=resolved_labels or None,
                     parent_key=epic,
                     user_id=user_id,
                     status=(status or "").strip() or "To Do",
@@ -99,6 +102,7 @@ class CreateJiraIssueService:
                 "ok": True,
                 "key": ticket.get("key"),
                 "url": ticket.get("url"),
+                "title": ticket.get("title") or title,
                 "summary": ticket.get("title") or title,
                 "issue_type": itype,
                 "status": ticket.get("status"),
@@ -119,10 +123,6 @@ class CreateJiraIssueService:
                 out["reused"] = True
             return out
 
-        labels: Optional[List[str]] = None
-        if marketing:
-            labels = [_MARKETING_LABEL]
-
         try:
             client = JiraClient(JiraConfig.from_env())
             epic = normalize_parent_epic_key(parent_epic_key, project_key=proj)
@@ -131,7 +131,7 @@ class CreateJiraIssueService:
                 summary=title,
                 description_markdown=body,
                 issue_type=itype,
-                labels=labels,
+                labels=resolved_labels or None,
                 parent_epic_key=epic,
             )
             issue_key = result.get("key") or ""
@@ -139,6 +139,8 @@ class CreateJiraIssueService:
                 "ok": True,
                 "key": issue_key,
                 "url": result.get("url"),
+                "title": title,
+                "summary": title,
                 "issue_type": itype,
                 "project_key": proj,
             }
@@ -175,8 +177,8 @@ class CreateJiraIssueService:
                     out["status_warning"] = _format_jira_error(exc, project_key=proj)
             else:
                 out["status"] = _jira_issue_status()
-            if labels:
-                out["labels"] = labels
+            if resolved_labels:
+                out["labels"] = resolved_labels
             if result.get("parent_dropped"):
                 out["parent_dropped"] = True
             elif result.get("parent_epic_key") or epic:

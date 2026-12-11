@@ -785,17 +785,30 @@ class TicketService:
         ticket = self._store.get_ticket_by_key(key)
         return ticket_to_api(ticket) if ticket else None
 
-    def lookup_tickets(self, keys: List[str]) -> List[Dict[str, Any]]:
+    def lookup_tickets(
+        self,
+        keys: List[str],
+        *,
+        include_description: bool = False,
+        include_comments: bool = False,
+        max_comments: int = 5,
+    ) -> List[Dict[str, Any]]:
+        from bigas.gateway.mcp_text import COMMENT_BODY_MAX, DESCRIPTION_MAX, clip_text
+        from bigas.tickets.claims import claim_display_name
         from bigas.tickets.review import infer_agent_url, normalize_review
 
         out = []
         from bigas.okr.kr_context import format_okr_context_block, resolve_kr_link_context
 
         objectives_by_project: Dict[str, List[Dict[str, Any]]] = {}
+        comment_limit = max(1, min(int(max_comments or 5), 20))
         for key in keys:
             raw = self._store.get_ticket_by_key(key)
             if raw:
-                ticket = ticket_to_api(raw)
+                ticket = ticket_to_api(
+                    raw,
+                    include_comments=include_comments,
+                )
                 review = normalize_review(ticket.get("review"))
                 okr_ctx = resolve_kr_link_context(
                     self._store,
@@ -805,15 +818,40 @@ class TicketService:
                 okr_text = format_okr_context_block(okr_ctx)
                 row = {
                     "key": ticket["key"],
+                    "title": ticket.get("title") or ticket["key"],
                     "summary": ticket.get("title") or ticket["key"],
                     "status": ticket.get("status"),
                     "url": ticket.get("url"),
                     "issue_type": ticket.get("issue_type"),
                     "fix_version": ticket.get("fix_version"),
+                    "labels": ticket.get("labels") or [],
+                    "up_next": bool(ticket.get("up_next")),
                     "agent_url": infer_agent_url(ticket) or "",
                     "pr_url": review.get("pr_url") or "",
                     "pr_title": review.get("pr_title") or "",
                 }
+                claimed_by = str(ticket.get("claimed_by") or "").strip()
+                if claimed_by:
+                    row["claim"] = {
+                        "claimed_by": claimed_by,
+                        "claimed_by_label": ticket.get("claimed_by_label")
+                        or claim_display_name(claimed_by, ticket=raw),
+                        "claim_expires_at": str(ticket.get("claim_expires_at") or "").strip(),
+                    }
+                if include_description:
+                    row["description"] = clip_text(ticket.get("description"), DESCRIPTION_MAX)
+                if include_comments:
+                    comments = list(ticket.get("comments") or [])
+                    trimmed = comments[-comment_limit:] if len(comments) > comment_limit else comments
+                    row["comments"] = [
+                        {
+                            "author": (c.get("author_name") or "Bigas").strip(),
+                            "created_at": c.get("created_at"),
+                            "body": clip_text(c.get("body"), COMMENT_BODY_MAX),
+                        }
+                        for c in trimmed
+                        if isinstance(c, dict)
+                    ]
                 if ticket.get("parent_kr_id"):
                     row["parent_kr_id"] = ticket.get("parent_kr_id")
                 if okr_text:

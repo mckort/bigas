@@ -52,3 +52,24 @@ def merge_labels(*groups: Optional[Iterable[Any]]) -> List[str]:
         if group:
             combined.extend(list(group))
     return normalize_labels(combined)
+
+
+def apply_label_delta(
+    existing: Optional[Iterable[Any]] = None,
+    *,
+    labels: Optional[Iterable[Any]] = None,
+    add_labels: Optional[Iterable[Any]] = None,
+    remove_labels: Optional[Iterable[Any]] = None,
+) -> List[str]:
+    """Replace, add, and/or remove labels on top of ``existing``."""
+    if labels is not None:
+        current = normalize_labels(labels)
+    else:
+        current = normalize_labels(existing)
+    if add_labels:
+        current = merge_labels(current, add_labels)
+    if remove_labels:
+        drop = {normalize_label(item) for item in remove_labels}
+        current = [item for item in current if item not in drop]
+        current = normalize_labels(current)
+    return current
