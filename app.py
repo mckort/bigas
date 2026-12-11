@@ -127,12 +127,21 @@ def create_app():
         # In SaaS mode, GA4_PROPERTY_ID comes from the SaaS layer per-company
         logger.info("Running in SaaS mode - GA4_PROPERTY_ID will be provided per-request")
     else:
-        # In standalone/CLI mode, GA4_PROPERTY_ID must be set
         if not os.environ.get("GA4_PROPERTY_ID"):
-            raise ValueError("GA4_PROPERTY_ID environment variable not set.")
+            logger.info(
+                "GA4 analytics disabled (GA4_PROPERTY_ID not set); marketing GA4 tools return "
+                "'GA4 not configured' until you set it."
+            )
 
-    if not os.environ.get("OPENAI_API_KEY"):
-        logger.warning("OPENAI_API_KEY environment variable not set. LLM features will not work.")
+    has_llm_key = any(
+        os.environ.get(name)
+        for name in ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")
+    )
+    if not has_llm_key:
+        logger.warning(
+            "No LLM API key set (GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY). "
+            "LLM features will not work."
+        )
 
     # Load simple access control configuration (open vs restricted)
     _load_access_control_config(app)

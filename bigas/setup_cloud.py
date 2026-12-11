@@ -1,7 +1,7 @@
 """Plan and apply the Cloud Run plumbing from the README deploy tutorial.
 
 Billing, ``gcloud auth login``, and the Firebase web app stay with the human.
-``./deploy.sh`` still needs ``GA4_PROPERTY_ID`` and one LLM key.
+``./deploy.sh`` needs one LLM key; ``GA4_PROPERTY_ID`` is optional (marketing analytics).
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ Still done by you:
      turn off public sign-up, and set CHAT_AUTH_MODE=firebase,
      CHAT_STORAGE_MODE=firestore, FIREBASE_* and VITE_FIREBASE_*
      (README: Chat web interface → Production).
-  4. GA4_PROPERTY_ID. deploy.sh still requires it.
+  4. GA4_PROPERTY_ID (optional). Marketing GA4 tools need it; deploy proceeds without it.
 """.strip()
 
 
@@ -121,7 +121,7 @@ def missing_deploy_requirements(env: dict) -> List[str]:
     missing = []
     if not any((env.get(name) or "").strip() for name in ("OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY")):
         missing.append("one of GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY")
-    for name in ("GA4_PROPERTY_ID", "GOOGLE_PROJECT_ID", "GOOGLE_SERVICE_ACCOUNT_EMAIL", "DOCKER_REPO", "IMAGE_NAME"):
+    for name in ("GOOGLE_PROJECT_ID", "GOOGLE_SERVICE_ACCOUNT_EMAIL", "DOCKER_REPO", "IMAGE_NAME"):
         if not (env.get(name) or "").strip():
             missing.append(name)
     return missing
@@ -253,7 +253,7 @@ def setup_cloud(
         print(f"✓ {env_file} already has the Cloud Run settings")
 
     if not deploy:
-        print("\nNext: set GA4_PROPERTY_ID if it is empty, then")
+        print("\nNext: add GA4_PROPERTY_ID when you want marketing analytics, then")
         print(f"  python scripts/setup_cloud.py --project {project} --apply --deploy")
         print("Copy the service URL into BIGAS_PUBLIC_URL, then python scripts/apply_portfolio.py --apply")
         return 0

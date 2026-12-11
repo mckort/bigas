@@ -110,7 +110,6 @@ def test_deploy_runs_after_requirements_are_met(tmp_path):
     assert setup_cloud(project="acme-bigas", apply=True, deploy=True, env_file=env, runner=run, repo_root=tmp_path) == 0
     assert any(str(args[0]).endswith("deploy.sh") for args in calls)
     assert missing_deploy_requirements({"GEMINI_API_KEY": "gem"}) == [
-        "GA4_PROPERTY_ID",
         "GOOGLE_PROJECT_ID",
         "GOOGLE_SERVICE_ACCOUNT_EMAIL",
         "DOCKER_REPO",

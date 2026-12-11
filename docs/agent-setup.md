@@ -99,7 +99,7 @@ Set these in `.env` (the human supplies the values). `BIGAS_PUBLIC_URL` is the U
 | `CURSOR_API_KEY` | Cards → pull requests, and review autofix. Cursor dashboard → Integrations. |
 | `GITHUB_WEBHOOK_SECRET` | Random string. Signs the `workflow_run` webhook (self-healing CI, deploy post-checks). |
 
-Then deploy. `./deploy.sh` needs `GA4_PROPERTY_ID` and one of `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY`. With `SECRET_MANAGER=true`, the script syncs Secret Manager first (those values win over Cloud Run env at startup).
+Then deploy. `./deploy.sh` needs one of `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` (`GA4_PROPERTY_ID` is optional until you use marketing analytics). With `SECRET_MANAGER=true`, the script syncs Secret Manager first (those values win over Cloud Run env at startup).
 
 ```bash
 python scripts/setup_cloud.py --project acme-bigas --apply --deploy
