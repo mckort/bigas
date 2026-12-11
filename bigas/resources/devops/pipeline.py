@@ -439,9 +439,15 @@ def _format_finding_details(risk: Dict[str, Any]) -> List[str]:
             continue
         reason = str(item.get("reason") or "").strip()
         change = str(item.get("change") or "").strip()
+        change_summary = str(item.get("change_summary") or "").strip()
+        assessment = str(item.get("assessment") or "").strip()
         suffix_bits = [bit for bit in (change, reason) if bit]
         suffix = f" ({'; '.join(suffix_bits)})" if suffix_bits else ""
         lines.append(f"- `{path}`{suffix}")
+        if change_summary:
+            lines.append(f"  Change: {change_summary}")
+        if assessment:
+            lines.append(f"  Why risky: {assessment}")
     if len(details) > 20:
         lines.append(f"- … and {len(details) - 20} more")
     return lines
@@ -454,7 +460,7 @@ def _format_risk_for_chat(risk: Dict[str, Any]) -> str:
         lines.append(f"**Why risk is elevated:** {rationale}")
     detail_lines = _format_finding_details(risk)
     if detail_lines:
-        lines.append("Changed risk files:")
+        lines.append("Risky changes:")
         lines.extend(detail_lines)
     else:
         findings = risk.get("findings") or {}
@@ -464,7 +470,7 @@ def _format_risk_for_chat(risk: Dict[str, Any]) -> str:
             if paths:
                 risky.append(f"- {label}: {_quoted_paths(paths, 8)}")
         if risky:
-            lines.append("Changed risk files:")
+            lines.append("Risky changes:")
             lines.extend(risky)
     return "\n".join(line for line in lines if line).strip()
 

@@ -27,15 +27,33 @@ from bigas.resources.devops.config import resolve_deploy_target
 from bigas.resources.devops.service import (
     _classify_file,
     _finding_flag_reason,
+    _other_risky_token,
     build_risk_rationale_prompt,
     check_deployment_risk,
     check_website_health,
     filter_unchanged_workflows,
     get_deployment_status,
     path_deploy_components,
+    review_flagged_risk_changes,
     stamp_cross_repo_deploy_marker,
     trigger_deployment,
 )
+
+
+def _confirm_all_risk_candidates(candidates):
+    """Test default: skip LLM, keep path-flagged files elevated."""
+    out = []
+    for item in candidates:
+        row = dict(item)
+        path = (row.get("path") or "").strip()
+        row["risky"] = True
+        row["reviewed"] = False
+        row["change_summary"] = (
+            f"{(row.get('change') or 'modified').strip() or 'modified'} `{path}`"
+        )
+        row["assessment"] = (row.get("reason") or "").strip() or "path flagged"
+        out.append(row)
+    return out
 
 
 @pytest.fixture(autouse=True)
@@ -43,6 +61,10 @@ def _skip_deploy_risk_llm(monkeypatch):
     monkeypatch.setattr(
         "bigas.resources.devops.service.explain_deployment_risk",
         lambda risk: None,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.service.review_flagged_risk_changes",
+        _confirm_all_risk_candidates,
     )
 
 
@@ -320,8 +342,10 @@ def test_build_risk_rationale_prompt_names_match_reasons():
                 {
                     "path": "web/src/pages/ProductionMetrics.tsx",
                     "category": "other_risky",
-                    "reason": "path contains 'production'",
+                    "reason": "path segment matches 'production'",
                     "change": "modified",
+                    "change_summary": "Renames a chart title on the metrics page",
+                    "assessment": "UI copy only; not a deploy config change",
                 }
             ],
             "warnings": ["1 other potentially risky file(s)"],
@@ -330,8 +354,37 @@ def test_build_risk_rationale_prompt_names_match_reasons():
     )
     assert "Risk level: medium" in prompt
     assert "ProductionMetrics.tsx" in prompt
-    assert "path contains 'production'" in prompt
+    assert "path segment matches 'production'" in prompt
     assert "secrets-or-production path heuristic" in prompt
+    assert "Change: Renames a chart title on the metrics page" in prompt
+    assert "Why risky: UI copy only; not a deploy config change" in prompt
+
+
+@pytest.mark.parametrize(
+    ("path", "token"),
+    [
+        ("config/prod.env", "prod"),
+        ("secrets/api.key", "secret"),
+        ("credentials/service-account.json", "credential"),
+        ("web/src/pages/ProductionMetrics.tsx", "production"),
+        ("deploy/production/values.yaml", "production"),
+    ],
+)
+def test_other_risky_token_matches_path_segments(path, token):
+    assert _other_risky_token(path) == token
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "bigas/resources/product/endpoints.py",
+        "bigas/resources/product/create_jira_issue/service.py",
+        "frontend/src/components/ProductCard.tsx",
+        "docs/productivity.md",
+    ],
+)
+def test_other_risky_token_ignores_product_substring(path):
+    assert _other_risky_token(path) is None
 
 
 class _OtherRiskyGitHubClient(_FakeGitHubClient):
@@ -342,7 +395,26 @@ class _OtherRiskyGitHubClient(_FakeGitHubClient):
                 {
                     "filename": "web/src/pages/ProductionMetrics.tsx",
                     "status": "modified",
+                    "patch": "@@ -1 +1 @@\n-title\n+Title",
                 }
+            ]
+        }
+
+
+class _ProductPathGitHubClient(_FakeGitHubClient):
+    def compare_refs(self, owner, repo, base, head):
+        self.compared.append((base, head))
+        return {
+            "files": [
+                {
+                    "filename": "bigas/resources/product/endpoints.py",
+                    "status": "modified",
+                    "patch": "@@ -1 +1 @@\n-old\n+new",
+                },
+                {
+                    "filename": "bigas/resources/product/update_ticket.py",
+                    "status": "modified",
+                },
             ]
         }
 
@@ -358,8 +430,119 @@ def test_check_deployment_risk_other_risky_includes_match_reason(monkeypatch):
         "web/src/pages/ProductionMetrics.tsx"
     ]
     detail = result["finding_details"][0]
-    assert detail["reason"] == "path contains 'production'"
+    assert detail["reason"] == "path segment matches 'production'"
     assert detail["change"] == "modified"
+    assert detail["change_summary"]
+    assert detail["assessment"]
+
+
+def test_check_deployment_risk_product_path_is_not_other_risky(monkeypatch):
+    monkeypatch.setattr(
+        "bigas.resources.devops.service._github_client",
+        lambda token=None: _ProductPathGitHubClient(),
+    )
+    result = check_deployment_risk(project_key="VFA")
+    assert result["risk_level"] == "low"
+    assert result["findings"]["other_risky"] == []
+    assert result["finding_details"] == []
+
+
+def test_check_deployment_risk_change_review_can_clear_false_positive(monkeypatch):
+    monkeypatch.setattr(
+        "bigas.resources.devops.service._github_client",
+        lambda token=None: _OtherRiskyGitHubClient(),
+    )
+
+    def _clear_ui(candidates):
+        out = []
+        for item in candidates:
+            row = dict(item)
+            row["risky"] = False
+            row["reviewed"] = True
+            row["change_summary"] = "Renames a chart title"
+            row["assessment"] = "UI page named Production*; not secrets or deploy config"
+            out.append(row)
+        return out
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.service.review_flagged_risk_changes",
+        _clear_ui,
+    )
+    result = check_deployment_risk(project_key="VFA")
+    assert result["risk_level"] == "low"
+    assert result["finding_details"] == []
+    assert result["findings"]["other_risky"] == []
+    assert len(result["dismissed_findings"]) == 1
+    assert "cleared after change review" in " ".join(result["warnings"])
+
+
+def test_check_deployment_risk_change_review_keeps_confirmed_risky(monkeypatch):
+    monkeypatch.setattr(
+        "bigas.resources.devops.service._github_client",
+        lambda token=None: _OtherRiskyGitHubClient(),
+    )
+
+    def _confirm(candidates):
+        out = []
+        for item in candidates:
+            row = dict(item)
+            row["risky"] = True
+            row["reviewed"] = True
+            row["change_summary"] = "Adds a hardcoded API token in the page"
+            row["assessment"] = "Introduces a credential into client code"
+            out.append(row)
+        return out
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.service.review_flagged_risk_changes",
+        _confirm,
+    )
+    result = check_deployment_risk(project_key="VFA")
+    assert result["risk_level"] == "medium"
+    detail = result["finding_details"][0]
+    assert detail["change_summary"] == "Adds a hardcoded API token in the page"
+    assert detail["assessment"] == "Introduces a credential into client code"
+    assert "patch" not in detail
+
+
+def test_review_flagged_risk_changes_parses_llm_json(monkeypatch):
+    monkeypatch.setattr(
+        "bigas.resources.devops.service.review_flagged_risk_changes",
+        review_flagged_risk_changes,
+    )
+
+    class _FakeLlm:
+        def complete(self, messages, max_tokens=0, temperature=0.0):
+            return json.dumps(
+                [
+                    {
+                        "path": "config/prod.env",
+                        "risky": True,
+                        "change_summary": "Rotates DATABASE_URL",
+                        "why": "Changes production database credentials",
+                    }
+                ]
+            )
+
+    monkeypatch.setattr(
+        "bigas.llm.factory.get_llm_client",
+        lambda feature="chat": (_FakeLlm(), "test-model"),
+    )
+    reviewed = review_flagged_risk_changes(
+        [
+            {
+                "path": "config/prod.env",
+                "category": "other_risky",
+                "reason": "path segment matches 'prod'",
+                "change": "modified",
+                "patch": "@@ -1 +1 @@\n-old\n+new",
+            }
+        ]
+    )
+    assert reviewed[0]["risky"] is True
+    assert reviewed[0]["reviewed"] is True
+    assert "DATABASE_URL" in reviewed[0]["change_summary"]
+    assert "credentials" in reviewed[0]["assessment"]
 
 
 def test_trigger_deployment(monkeypatch):
