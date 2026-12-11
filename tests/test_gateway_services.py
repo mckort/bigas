@@ -30,6 +30,30 @@ def test_project_denied_message():
     assert d.code == "project_denied"
 
 
+def test_comment_ticket_visible_only_when_board_tickets_is_write():
+    base = {
+        "id": "g",
+        "name": "grok",
+        "kind": "agent",
+        "level": "propose",
+        "projects": {"GPWW": "propose"},
+        "services": services.preset_services_for_level("propose"),
+    }
+    write_agent = base
+    read_agent = {
+        **base,
+        "services": {**base["services"], "board_tickets": services.SERVICE_READ},
+    }
+    args = {"issue_key": "GPWW-1", "comment": "Answer from outside agent."}
+    assert policy.tool_visible(write_agent, "comment_ticket")
+    assert not policy.tool_visible(read_agent, "comment_ticket")
+    allowed = policy.decide(write_agent, "comment_ticket", arguments=args)
+    assert allowed.outcome == policy.ALLOW
+    denied = policy.decide(read_agent, "comment_ticket", arguments=args)
+    assert denied.outcome == policy.DENY
+    assert denied.code == "service_read_only"
+
+
 def test_service_off_hides_google_ads():
     agent = {
         "id": "g",
