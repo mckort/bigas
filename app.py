@@ -4,7 +4,12 @@ import logging
 from flask import Flask, jsonify, request
 from dotenv import load_dotenv
 
-from bigas.access import is_valid_mcp_credential, provided_mcp_credential, unauthorized_response
+from bigas.access import (
+    is_valid_mcp_credential,
+    provided_mcp_credential,
+    reject_if_query_access_key,
+    unauthorized_response,
+)
 from bigas.mcp_urls import mcp_public_base_url
 from bigas.registry import registry
 
@@ -62,8 +67,8 @@ def _load_access_control_config(app: Flask) -> None:
     attach it to the Flask app config.
 
     BIGAS_ACCESS_MODE:
-        - "open" (default): no access key required.
-        - "restricted": require a valid access key on protected routes.
+        - "open": no access key required (default only when BIGAS_ENV=local off Cloud Run).
+        - "restricted": require a valid access key on protected routes (default elsewhere).
 
     BIGAS_ACCESS_KEYS:
         - Comma-separated list of allowed access keys.
@@ -73,9 +78,9 @@ def _load_access_control_config(app: Flask) -> None:
         - HTTP header name to read the access key from.
         - Defaults to "X-Bigas-Access-Key".
     """
-    mode = os.environ.get("BIGAS_ACCESS_MODE", "open").strip().lower() or "open"
-    if mode not in ("open", "restricted"):
-        raise ValueError("BIGAS_ACCESS_MODE must be either 'open' or 'restricted'.")
+    from bigas.access import resolve_access_mode
+
+    mode = resolve_access_mode()
 
     header_name = os.environ.get("BIGAS_ACCESS_HEADER", "X-Bigas-Access-Key").strip() or "X-Bigas-Access-Key"
 
@@ -316,6 +321,8 @@ def create_app():
         Enforce a simple shared access key when BIGAS_ACCESS_MODE is "restricted".
         The key is expected in the configured HTTP header. If missing or invalid,
         the request is rejected before handlers run.
+
+        A ?access_key= query parameter is rejected in every mode, including open.
         """
         if request.path.rstrip("/") == "/api/agents/evaluate-goals":
             from bigas.access import verify_evaluate_goals_webhook_auth
@@ -340,6 +347,13 @@ def create_app():
             if err is not None:
                 return err
             return
+
+        # Same order as mcp_endpoint(), verify_bigas_access_key(), and
+        # verify_scheduled_task_auth(): a leaked ?access_key= is refused even
+        # when the mode is open and even on routes that do not require a key.
+        err = reject_if_query_access_key()
+        if err is not None:
+            return err
 
         mode = app.config.get("BIGAS_ACCESS_MODE", "open")
         if mode != "restricted":
@@ -655,6 +669,10 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
 
         from bigas.gateway import service as gateway
         from bigas.gateway.policy import ALLOW as GW_ALLOW
+
+        err = reject_if_query_access_key()
+        if err is not None:
+            return err
 
         mode = app.config.get("BIGAS_ACCESS_MODE", "open")
         provided_key = provided_mcp_credential()
