@@ -10,7 +10,6 @@ The label is the report heading. The uuid is the Accounted company id.
 from __future__ import annotations
 
 import logging
-import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
