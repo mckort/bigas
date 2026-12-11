@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import argparse
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional
+from types import MappingProxyType
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 import yaml
 
@@ -39,7 +40,10 @@ class EnvVarDeclaration:
 class ScheduleDeclaration:
     path: str
     cron: str
-    body: Optional[Dict[str, Any]] = None
+    body: Optional[Mapping[str, Any]] = None
+
+
+_EMPTY_ENV: Mapping[str, Tuple[EnvVarDeclaration, ...]] = MappingProxyType({})
 
 
 @dataclass(frozen=True)
@@ -47,14 +51,14 @@ class ModuleManifest:
     name: str
     title: str
     summary: str
-    requires: List[str] = field(default_factory=list)
-    agents: List[str] = field(default_factory=list)
-    blueprints: List[str] = field(default_factory=list)
-    tools: List[str] = field(default_factory=list)
-    env: Dict[str, List[EnvVarDeclaration]] = field(default_factory=dict)
+    requires: Tuple[str, ...] = ()
+    agents: Tuple[str, ...] = ()
+    blueprints: Tuple[str, ...] = ()
+    tools: Tuple[str, ...] = ()
+    env: Mapping[str, Tuple[EnvVarDeclaration, ...]] = _EMPTY_ENV
     needs_cloud: bool = False
     needs_public_url: bool = False
-    schedules: List[ScheduleDeclaration] = field(default_factory=list)
+    schedules: Tuple[ScheduleDeclaration, ...] = ()
     try_prompt: str = ""
 
 
@@ -71,6 +75,13 @@ def _require_mapping(data: Any, context: str) -> Mapping[str, Any]:
     return data
 
 
+def _optional_text(data: Mapping[str, Any], key: str) -> str:
+    value = data.get(key)
+    if value is None:
+        return ""
+    return str(value)
+
+
 def _parse_env_var(raw: Any, context: str) -> EnvVarDeclaration:
     data = _require_mapping(raw, context)
     name = data.get("name")
@@ -80,9 +91,9 @@ def _parse_env_var(raw: Any, context: str) -> EnvVarDeclaration:
         )
     return EnvVarDeclaration(
         name=name.strip(),
-        example=str(data.get("example") or ""),
-        help=str(data.get("help") or ""),
-        where_to_get=str(data.get("where_to_get") or ""),
+        example=_optional_text(data, "example"),
+        help=_optional_text(data, "help"),
+        where_to_get=_optional_text(data, "where_to_get"),
     )
 
 
@@ -120,7 +131,10 @@ def _parse_schedule(raw: Any, context: str) -> ScheduleDeclaration:
         raise ManifestValidationError(
             f"{context}: schedule body must be a mapping"
         )
-    return ScheduleDeclaration(path=path.strip(), cron=cron.strip(), body=body)
+    frozen_body = None if body is None else MappingProxyType(dict(body))
+    return ScheduleDeclaration(
+        path=path.strip(), cron=cron.strip(), body=frozen_body
+    )
 
 
 def _parse_string_list(raw: Any, field_name: str) -> List[str]:
@@ -167,23 +181,34 @@ def manifest_from_dict(
     if not isinstance(try_prompt, str):
         raise ManifestValidationError(f"{prefix}try must be a string")
 
+    raw_schedules = data.get("schedules")
+    if raw_schedules is None:
+        raw_schedules = []
+    if not isinstance(raw_schedules, list):
+        raise ManifestValidationError(f"{prefix}schedules must be a list")
+
+    parsed_env = _parse_env_block(data.get("env"))
     return ModuleManifest(
         name=name,
         title=title.strip(),
         summary=summary.strip(),
-        requires=_parse_string_list(data.get("requires"), "requires"),
-        agents=_parse_string_list(data.get("agents"), "agents"),
-        blueprints=_parse_string_list(data.get("blueprints"), "blueprints"),
-        tools=_parse_string_list(data.get("tools"), "tools"),
-        env=_parse_env_block(data.get("env")),
+        requires=tuple(_parse_string_list(data.get("requires"), "requires")),
+        agents=tuple(_parse_string_list(data.get("agents"), "agents")),
+        blueprints=tuple(
+            _parse_string_list(data.get("blueprints"), "blueprints")
+        ),
+        tools=tuple(_parse_string_list(data.get("tools"), "tools")),
+        env=MappingProxyType(
+            {section: tuple(decls) for section, decls in parsed_env.items()}
+        ),
         needs_cloud=_parse_bool(data.get("needs_cloud"), "needs_cloud"),
         needs_public_url=_parse_bool(
             data.get("needs_public_url"), "needs_public_url"
         ),
-        schedules=[
+        schedules=tuple(
             _parse_schedule(item, f"schedules[{idx}]")
-            for idx, item in enumerate(data.get("schedules") or [])
-        ],
+            for idx, item in enumerate(raw_schedules)
+        ),
         try_prompt=try_prompt,
     )
 
@@ -329,7 +354,7 @@ def _cli(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="Validate manifests and exit with status 1 on failure",
     )
-    args = parser.parse_args(argv)
+    parser.parse_args(argv)
     try:
         modules = load_all_manifests()
     except ManifestValidationError as exc:
@@ -351,8 +376,6 @@ def _cli(argv: Optional[List[str]] = None) -> int:
             f"{name}: tools={len(m.tools)} "
             f"blueprints={len(m.blueprints)} env={env_count}"
         )
-    if args.validate:
-        get_tool_module_map()
     return 0
 
 

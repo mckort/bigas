@@ -10,9 +10,12 @@ from bigas.gateway.tiers import NEVER, TOOL_TIERS
 from bigas.modules.registry import (
     EXPECTED_MODULE_NAMES,
     ManifestValidationError,
+    _cli,
     get_all_env_declarations,
+    get_module,
     get_tool_module_map,
     load_all_manifests,
+    manifest_from_dict,
     reset_registry_cache_for_tests,
 )
 
@@ -112,14 +115,8 @@ def _env_names_from_ast() -> set[str]:
 
     found: set[str] = set()
     for py_path in BIGAS_ROOT.rglob("*.py"):
-        parts = py_path.parts
-        bigas_idx = parts.index("bigas") if "bigas" in parts else -1
-        skip_modules = (
-            bigas_idx >= 0
-            and bigas_idx + 1 < len(parts)
-            and parts[bigas_idx + 1] == "modules"
-        )
-        if skip_modules:
+        rel_parts = py_path.relative_to(BIGAS_ROOT).parts
+        if rel_parts and rel_parts[0] == "modules":
             continue
         text = py_path.read_text(encoding="utf-8")
         tree = ast.parse(text, filename=str(py_path))
@@ -164,3 +161,74 @@ try: ""
     (mod_b / "module.yaml").write_text(body.format(name="b"), encoding="utf-8")
     with pytest.raises(ManifestValidationError):
         load_all_manifests(tmp_path)
+
+
+def _min_manifest(**overrides):
+    data = {
+        "name": "demo",
+        "title": "Demo",
+        "summary": "Summary",
+    }
+    data.update(overrides)
+    return data
+
+
+def test_schedules_must_be_a_list():
+    with pytest.raises(
+        ManifestValidationError, match="schedules must be a list"
+    ):
+        manifest_from_dict(_min_manifest(schedules=123))
+
+
+def test_env_text_fields_keep_falsy_values():
+    manifest = manifest_from_dict(
+        _min_manifest(
+            env={
+                "optional": [
+                    {
+                        "name": "COUNT",
+                        "example": 0,
+                        "help": False,
+                        "where_to_get": 0,
+                    }
+                ]
+            }
+        )
+    )
+    decl = manifest.env["optional"][0]
+    assert decl.example == "0"
+    assert decl.help == "False"
+    assert decl.where_to_get == "0"
+
+    blank = manifest_from_dict(
+        _min_manifest(env={"optional": [{"name": "EMPTY"}]})
+    )
+    empty = blank.env["optional"][0]
+    assert empty.example == ""
+    assert empty.help == ""
+    assert empty.where_to_get == ""
+
+
+def test_cached_manifest_collections_are_immutable():
+    manifest = get_module("core")
+    assert get_module("core") is manifest
+    with pytest.raises(TypeError):
+        manifest.tools[0] = "mutated"
+    with pytest.raises(TypeError):
+        manifest.env["optional"] = ()
+    body = manifest.schedules[0].body
+    assert body is not None
+    with pytest.raises(TypeError):
+        body["mutated"] = True
+
+
+def test_cli_validate_uses_load_all_manifests(monkeypatch, capsys):
+    def _unexpected():
+        raise AssertionError("get_tool_module_map is redundant with load")
+
+    monkeypatch.setattr(
+        "bigas.modules.registry.get_tool_module_map", _unexpected
+    )
+    assert _cli(["--validate"]) == 0
+    captured = capsys.readouterr()
+    assert "core:" in captured.out
