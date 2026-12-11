@@ -31,8 +31,14 @@ beautifulsoup4>=4.12.3,<5.0.0
 # Eval packs (YAML)
 PyYAML==6.0.2
 
-# X (Twitter) API v2 posting
+# X (Twitter) API v2 posting.
+# tweepy 4.17.0 requires oauthlib>=3.2.0,<4 and requests-oauthlib>=1.2.0,<3.
+# CVE-2026-49272 / PYSEC-2026-4114 are fixed in oauthlib 4.0.1. pip rejects
+# that release while tweepy keeps the <4 ceiling (tweepy/tweepy#2245).
+# 3.3.1 is the newest release that resolves with tweepy 4.17.0 and
+# requests-oauthlib 2.0.0.
 tweepy>=4.14.0
+oauthlib==3.3.1
 
 # Chat interface (Firebase Auth + Firestore)
 firebase-admin>=6.5.0
