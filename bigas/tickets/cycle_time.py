@@ -58,8 +58,14 @@ def round_hours(value: Optional[float]) -> Optional[float]:
 
 
 def cycle_stamps_look_collapsed(ticket: Optional[Dict[str, Any]]) -> bool:
-    """True when PR and merge stamps are missing/identical and need GitHub repair."""
+    """True when PR and merge stamps still need a GitHub check.
+
+    ``cycle_stamps_verified_at`` means GitHub was already consulted, including a
+    PR that really opened and merged within two minutes.
+    """
     if not ticket:
+        return False
+    if str(ticket.get("cycle_stamps_verified_at") or "").strip():
         return False
     created = parse_iso(ticket.get("pr_created_at"))
     merged = parse_iso(ticket.get("pr_merged_at"))

@@ -208,6 +208,254 @@ def test_attach_at_merge_uses_github_created_and_merged_at(monkeypatch):
     assert m2["hours_to_merge"] > m2["hours_to_pr"]
 
 
+def test_attach_fetches_merged_at_when_open_stamp_already_exists(monkeypatch):
+    opened = "2026-12-01T14:35:37+00:00"
+    merged = "2026-12-01T15:29:48+00:00"
+    fetches = []
+
+    def _fetch(*args, **kwargs):
+        fetches.append(kwargs.get("pr"))
+        return {"created_at": opened, "merged_at": merged}
+
+    monkeypatch.setattr("bigas.tickets.review.list_pr_file_paths", lambda *args, **kwargs: [])
+    monkeypatch.setattr("bigas.tickets.review.fetch_pr_cycle_timestamps", _fetch)
+    svc = TicketService()
+    ticket = svc.create_ticket_for_project(
+        "BIG",
+        title="Need merged stamp",
+        description="",
+        status="In Progress (AI)",
+    )
+    store = ticket_store_module.get_ticket_store()
+    store.update_ticket(ticket["ticket_id"], pr_created_at=opened)
+    attach_review_from_pr(
+        ticket["key"],
+        pr_url="https://github.com/mckort/bigas/pull/500",
+        pr_title="BIG: merged later",
+        file_paths=[],
+        comment=False,
+    )
+    after = store.get_ticket_by_key(ticket["key"])
+    assert len(fetches) == 1
+    assert after["pr_created_at"].startswith("2026-12-01T14:35:37")
+    assert after["pr_merged_at"].startswith("2026-12-01T15:29:48")
+
+
+def test_apply_skips_store_write_when_timestamps_match(monkeypatch):
+    from bigas.tickets.review import apply_pr_cycle_stamps
+
+    opened = "2026-12-01T14:35:37+00:00"
+    merged = "2026-12-01T15:29:48+00:00"
+    monkeypatch.setattr(
+        "bigas.tickets.review.fetch_pr_cycle_timestamps",
+        lambda *args, **kwargs: {"created_at": opened, "merged_at": merged},
+    )
+    svc = TicketService()
+    ticket = svc.create_ticket_for_project(
+        "BIG",
+        title="Already stamped",
+        description="",
+        status="In Progress (AI)",
+    )
+    store = ticket_store_module.get_ticket_store()
+    store.update_ticket(
+        ticket["ticket_id"],
+        pr_created_at=opened,
+        pr_merged_at=merged,
+        review={"pr_url": "https://github.com/mckort/bigas/pull/501", "pr_title": "", "items": []},
+    )
+    before = store.get_ticket_by_key(ticket["key"])
+    writes = []
+    original = store.update_ticket
+
+    def _spy(ticket_id, **kwargs):
+        writes.append(kwargs)
+        return original(ticket_id, **kwargs)
+
+    monkeypatch.setattr(store, "update_ticket", _spy)
+    apply_pr_cycle_stamps(
+        ticket["key"],
+        pr_url="https://github.com/mckort/bigas/pull/501",
+        force=True,
+    )
+    after = store.get_ticket_by_key(ticket["key"])
+    assert writes == []
+    assert after["updated_at"] == before["updated_at"]
+    assert after["pr_created_at"] == before["pr_created_at"]
+    assert after["pr_merged_at"] == before["pr_merged_at"]
+
+
+def test_fast_pr_is_checked_once(monkeypatch):
+    from bigas.tickets.cycle_time import cycle_stamps_look_collapsed
+    from bigas.tickets.review import repair_collapsed_cycle_stamps_if_needed
+
+    opened = "2026-12-01T15:29:00+00:00"
+    merged = "2026-12-01T15:29:40+00:00"
+    fetches = []
+
+    def _fetch(*args, **kwargs):
+        fetches.append(1)
+        return {"created_at": opened, "merged_at": merged}
+
+    monkeypatch.setattr("bigas.tickets.review.fetch_pr_cycle_timestamps", _fetch)
+    svc = TicketService()
+    ticket = svc.create_ticket_for_project(
+        "BIG",
+        title="Fast merge",
+        description="",
+        status="Final approval (manual)",
+    )
+    store = ticket_store_module.get_ticket_store()
+    store.update_ticket(
+        ticket["ticket_id"],
+        pr_created_at=opened,
+        pr_merged_at=merged,
+        review={"pr_url": "https://github.com/mckort/bigas/pull/502", "pr_title": "", "items": []},
+    )
+    broken = store.get_ticket_by_key(ticket["key"])
+    assert cycle_stamps_look_collapsed(broken)
+    writes = []
+    original = store.update_ticket
+
+    def _spy(ticket_id, **kwargs):
+        writes.append(kwargs)
+        return original(ticket_id, **kwargs)
+
+    monkeypatch.setattr(store, "update_ticket", _spy)
+    repair_collapsed_cycle_stamps_if_needed(broken)
+    checked = store.get_ticket_by_key(ticket["key"])
+    assert checked.get("cycle_stamps_verified_at")
+    assert not cycle_stamps_look_collapsed(checked)
+    assert writes
+    assert "pr_created_at" not in writes[0]
+    assert "pr_merged_at" not in writes[0]
+    assert writes[0].get("user_id") == "dev-user"
+    repair_collapsed_cycle_stamps_if_needed(checked)
+    assert fetches == [1]
+
+
+def test_repair_batch_counts_failures_toward_the_cap(monkeypatch):
+    from bigas.tickets.review import repair_collapsed_cycle_stamps
+
+    fetches = []
+
+    def _fetch(*args, **kwargs):
+        fetches.append(1)
+        return {"created_at": "", "merged_at": ""}
+
+    monkeypatch.setattr("bigas.tickets.review.fetch_pr_cycle_timestamps", _fetch)
+    svc = TicketService()
+    store = ticket_store_module.get_ticket_store()
+    wall = "2026-12-01T15:29:50+00:00"
+    tickets = []
+    for index in range(3):
+        ticket = svc.create_ticket_for_project(
+            "BIG",
+            title=f"Unrepairable {index}",
+            description="",
+            status="Final approval (manual)",
+        )
+        store.update_ticket(
+            ticket["ticket_id"],
+            pr_created_at=wall,
+            pr_merged_at=wall,
+            review={
+                "pr_url": f"https://github.com/mckort/bigas/pull/{510 + index}",
+                "pr_title": "",
+                "items": [],
+            },
+        )
+        tickets.append(store.get_ticket_by_key(ticket["key"]))
+    result = repair_collapsed_cycle_stamps(tickets, limit=2)
+    assert result == {"attempts": 2, "updated": 0, "failed": 2}
+    assert fetches == [1, 1]
+    assert not store.get_ticket_by_key(tickets[0]["key"]).get("cycle_stamps_verified_at")
+
+
+def test_reads_do_not_repair_collapsed_cycle_stamps(monkeypatch):
+    def _boom(*args, **kwargs):
+        raise AssertionError("read path fetched GitHub cycle stamps")
+
+    monkeypatch.setattr("bigas.tickets.review.fetch_pr_cycle_timestamps", _boom)
+    monkeypatch.setattr(
+        "bigas.tickets.review.repair_collapsed_cycle_stamps_if_needed",
+        _boom,
+    )
+    svc = TicketService()
+    store = ticket_store_module.get_ticket_store()
+    wall = "2026-12-01T15:29:50+00:00"
+    board_id = ""
+    for index in range(15):
+        ticket = svc.create_ticket_for_project(
+            "BIG",
+            title=f"Collapsed read {index}",
+            description="",
+            status="Final approval (manual)",
+        )
+        board_id = ticket["board_id"]
+        store.update_ticket(
+            ticket["ticket_id"],
+            pr_created_at=wall,
+            pr_merged_at=wall,
+            review={
+                "pr_url": f"https://github.com/mckort/missing/pull/{index}",
+                "pr_title": "",
+                "items": [],
+            },
+        )
+    listed = svc.list_tickets(board_id, user_id="dev-user")
+    assert len(listed) >= 15
+
+    now = datetime(2026, 12, 1, 16, tzinfo=timezone.utc)
+    payload = build_cockpit(
+        boards=[{"board_id": "b1", "project_key": "BIG", "name": "Bigas"}],
+        tickets_by_board={
+            "b1": [
+                {
+                    "ticket_id": "collapsed",
+                    "board_id": "b1",
+                    "key": "BIG-1",
+                    "title": "Collapsed",
+                    "status": "Final approval (manual)",
+                    "issue_type": "Task",
+                    "updated_at": wall,
+                    "pr_created_at": wall,
+                    "pr_merged_at": wall,
+                    "review": {"pr_url": "https://github.com/mckort/bigas/pull/1"},
+                }
+            ]
+        },
+        threads=[],
+        now=now,
+    )
+    assert payload["signoff"]
+    assert payload["signoff"][0]["ticket"]["pr_created_at"] == wall
+
+
+def test_stamp_rewrite_clears_cycle_verification():
+    svc = TicketService()
+    ticket = svc.create_ticket_for_project(
+        "BIG",
+        title="Verified then rewritten",
+        description="",
+        status="Final approval (manual)",
+    )
+    store = ticket_store_module.get_ticket_store()
+    opened = "2026-12-01T15:29:00+00:00"
+    merged = "2026-12-01T15:29:40+00:00"
+    later = "2026-12-01T18:00:00+00:00"
+    store.update_ticket(
+        ticket["ticket_id"],
+        pr_created_at=opened,
+        pr_merged_at=merged,
+        cycle_stamps_verified_at="2026-12-01T16:00:00+00:00",
+    )
+    store.update_ticket(ticket["ticket_id"], pr_merged_at=later)
+    after = store.get_ticket_by_key(ticket["key"])
+    assert after["pr_merged_at"].startswith("2026-12-01T18:00:00")
+    assert after["cycle_stamps_verified_at"] == ""
+
+
 def test_personal_in_progress_also_stamps():
     store = ticket_store_module.get_ticket_store()
     boards = store.ensure_default_boards("dev-user")

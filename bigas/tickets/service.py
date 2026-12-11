@@ -322,23 +322,10 @@ class TicketService:
         user_id: str,
         updated_since: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        from bigas.tickets.cycle_time import cycle_stamps_look_collapsed
-        from bigas.tickets.review import repair_collapsed_cycle_stamps_if_needed
-
         tickets = self._store.list_tickets(
             board_id, user_id=user_id, updated_since=updated_since
         )
-        # One-time repair: attach-at-merge used to stamp PR open ≈ merge.
-        repairs = 0
-        out: List[Dict[str, Any]] = []
-        for ticket in tickets:
-            if repairs < 12 and cycle_stamps_look_collapsed(ticket):
-                repaired = repair_collapsed_cycle_stamps_if_needed(ticket)
-                if repaired and repaired is not ticket:
-                    repairs += 1
-                    ticket = repaired
-            out.append(ticket_to_api(ticket, include_comments=False))
-        return out
+        return [ticket_to_api(ticket, include_comments=False) for ticket in tickets]
 
     def add_comment(
         self,
