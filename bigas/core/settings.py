@@ -5,9 +5,16 @@ import os
 from dataclasses import dataclass, field
 from typing import Dict, Mapping, Optional
 
-from bigas.core.config_utils import env_text, parse_bool_env, parse_mapping_env
+from bigas.core.config_utils import (
+    EnvReadTracker,
+    env_stamp_matches,
+    env_text,
+    parse_bool_env,
+    parse_mapping_env,
+)
 
 _MODULE = "core"
+_DEFAULT_WORKFLOW_SOURCE = "mckort/bigas@main"
 
 
 @dataclass(frozen=True)
@@ -32,9 +39,9 @@ class CoreConfig:
     bigas_storage_mode: str
     chat_storage_mode: str
     deployment_mode: str
-    trust_proxy_headers: str
-    chat_enabled: str
-    enable_outbound_email: str
+    trust_proxy_headers: bool
+    chat_enabled: bool
+    enable_outbound_email: bool
     firebase_project_id: str
     google_project_id: str
     google_cloud_project: str
@@ -96,8 +103,9 @@ class CoreConfig:
             ),
             bigas_features=env_text(source, "BIGAS_FEATURES"),
             bigas_workflow_source=env_text(
-                source, "BIGAS_WORKFLOW_SOURCE", "mckort/bigas@main"
-            ),
+                source, "BIGAS_WORKFLOW_SOURCE", _DEFAULT_WORKFLOW_SOURCE
+            ).strip()
+            or _DEFAULT_WORKFLOW_SOURCE,
             bigas_access_mode=env_text(source, "BIGAS_ACCESS_MODE"),
             bigas_access_keys=env_text(source, "BIGAS_ACCESS_KEYS"),
             bigas_access_header=env_text(
@@ -107,13 +115,22 @@ class CoreConfig:
             bigas_storage_mode=env_text(source, "BIGAS_STORAGE_MODE"),
             chat_storage_mode=env_text(source, "CHAT_STORAGE_MODE"),
             deployment_mode=env_text(source, "DEPLOYMENT_MODE", "standalone"),
-            trust_proxy_headers=env_text(source, "TRUST_PROXY_HEADERS", "true"),
+            trust_proxy_headers=parse_bool_env(
+                env_text(source, "TRUST_PROXY_HEADERS", "true"),
+                default=True,
+            ),
             gemini_api_key=_optional_secret(source, "GEMINI_API_KEY"),
             openai_api_key=_optional_secret(source, "OPENAI_API_KEY"),
             anthropic_api_key=_optional_secret(source, "ANTHROPIC_API_KEY"),
             cron_secret=_optional_secret(source, "CRON_SECRET"),
-            chat_enabled=env_text(source, "CHAT_ENABLED", "true"),
-            enable_outbound_email=env_text(source, "ENABLE_OUTBOUND_EMAIL"),
+            chat_enabled=parse_bool_env(
+                env_text(source, "CHAT_ENABLED", "true"),
+                default=True,
+            ),
+            enable_outbound_email=parse_bool_env(
+                env_text(source, "ENABLE_OUTBOUND_EMAIL"),
+                default=False,
+            ),
             firebase_project_id=env_text(source, "FIREBASE_PROJECT_ID"),
             google_project_id=env_text(source, "GOOGLE_PROJECT_ID"),
             google_cloud_project=env_text(source, "GOOGLE_CLOUD_PROJECT"),
@@ -136,7 +153,7 @@ class CoreConfig:
         )
 
     def trust_proxy(self) -> bool:
-        return parse_bool_env(self.trust_proxy_headers, default=True)
+        return self.trust_proxy_headers
 
     def firestore_project_id(self) -> str:
         for value in (
@@ -152,10 +169,10 @@ class CoreConfig:
         return ""
 
     def chat_is_enabled(self) -> bool:
-        return parse_bool_env(self.chat_enabled, default=True)
+        return self.chat_enabled
 
     def outbound_email_enabled(self) -> bool:
-        return parse_bool_env(self.enable_outbound_email, default=False)
+        return self.enable_outbound_email
 
 
 def _optional_secret(env: Mapping[str, str], name: str) -> Optional[str]:
@@ -163,9 +180,35 @@ def _optional_secret(env: Mapping[str, str], name: str) -> Optional[str]:
     return value or None
 
 
+_core_config: Optional[CoreConfig] = None
+_core_stamp: Optional[tuple] = None
+
+
 def get_core_config() -> CoreConfig:
-    return CoreConfig.from_environ()
+    """Return core config, parsed once until a value it reads changes."""
+    global _core_config, _core_stamp
+    cached = _core_config
+    stamp = _core_stamp
+    if (
+        cached is not None
+        and stamp is not None
+        and env_stamp_matches(os.environ, stamp)
+    ):
+        return cached
+    tracker = EnvReadTracker(os.environ)
+    cached = CoreConfig.from_environ(tracker)
+    _core_config = cached
+    _core_stamp = tracker.stamp()
+    return cached
+
+
+def refresh_core_config() -> None:
+    """Drop the cached core config so the next read reloads the environment."""
+    global _core_config, _core_stamp
+    _core_config = None
+    _core_stamp = None
 
 
 def reset_core_config_for_tests() -> None:
-    """No-op retained for tests that reset config between env changes."""
+    """Clear the cached core config. Tests use this between environment changes."""
+    refresh_core_config()

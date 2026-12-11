@@ -5,8 +5,8 @@ import os
 from typing import Callable, Iterable, List, Mapping, Optional
 
 from bigas.core.config_utils import ConfigurationError
-from bigas.core.settings import CoreConfig, reset_core_config_for_tests
-from bigas.modules.finance.settings import FinanceConfig, reset_finance_config_for_tests
+from bigas.core.settings import CoreConfig, refresh_core_config
+from bigas.modules.finance.settings import FinanceConfig, refresh_finance_config
 from bigas.modules.registry import get_module
 
 _CONFIG_LOADERS: dict[str, Callable[[Mapping[str, str]], object]] = {
@@ -34,8 +34,8 @@ def validate_module_configs(
                     f"[{name}] Missing required environment variable {decl.name!r}"
                 )
 
-    reset_core_config_for_tests()
-    reset_finance_config_for_tests()
+    refresh_core_config()
+    refresh_finance_config()
 
     for name in names:
         loader = _CONFIG_LOADERS.get(name)

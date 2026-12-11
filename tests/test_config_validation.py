@@ -3,9 +3,17 @@ from __future__ import annotations
 import pytest
 
 from bigas.core.config_utils import ConfigurationError
-from bigas.core.settings import get_core_config, reset_core_config_for_tests
+from bigas.core.settings import (
+    get_core_config,
+    refresh_core_config,
+    reset_core_config_for_tests,
+)
 from bigas.modules.config_validation import validate_module_configs
-from bigas.modules.finance.settings import get_finance_config, reset_finance_config_for_tests
+from bigas.modules.finance.settings import (
+    get_finance_config,
+    refresh_finance_config,
+    reset_finance_config_for_tests,
+)
 from bigas.modules.registry import reset_registry_cache_for_tests
 
 
@@ -79,3 +87,72 @@ def test_core_config_project_branch_mapping_raw(monkeypatch):
     monkeypatch.setenv("BIGAS_PROJECT_BRANCH_MAPPING", "BIG:main")
     reset_core_config_for_tests()
     assert get_core_config().project_branch_mapping_raw() == "BIG:main"
+
+
+def test_workflow_source_blank_uses_default(monkeypatch):
+    monkeypatch.delenv("BIGAS_WORKFLOW_SOURCE", raising=False)
+    reset_core_config_for_tests()
+    assert get_core_config().bigas_workflow_source == "mckort/bigas@main"
+    for raw in ("", "   "):
+        monkeypatch.setenv("BIGAS_WORKFLOW_SOURCE", raw)
+        reset_core_config_for_tests()
+        assert get_core_config().bigas_workflow_source == "mckort/bigas@main"
+    monkeypatch.setenv("BIGAS_WORKFLOW_SOURCE", " you/bigas@main ")
+    reset_core_config_for_tests()
+    assert get_core_config().bigas_workflow_source == "you/bigas@main"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["TRUST_PROXY_HEADERS", "CHAT_ENABLED", "ENABLE_OUTBOUND_EMAIL"],
+)
+def test_validate_module_configs_invalid_bool(monkeypatch, name):
+    monkeypatch.setenv(name, "maybe")
+    with pytest.raises(ConfigurationError, match="Invalid boolean value 'maybe'"):
+        validate_module_configs(["core"])
+
+
+def test_core_config_parses_bools_at_load(monkeypatch):
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "false")
+    monkeypatch.setenv("CHAT_ENABLED", "no")
+    monkeypatch.setenv("ENABLE_OUTBOUND_EMAIL", "yes")
+    reset_core_config_for_tests()
+    cfg = get_core_config()
+    assert cfg.trust_proxy_headers is False
+    assert cfg.chat_enabled is False
+    assert cfg.enable_outbound_email is True
+    assert cfg.trust_proxy() is False
+    assert cfg.chat_is_enabled() is False
+    assert cfg.outbound_email_enabled() is True
+
+
+def test_core_config_cached_until_env_changes_or_refresh(monkeypatch):
+    monkeypatch.setenv("BIGAS_FEATURES", "none")
+    refresh_core_config()
+    first = get_core_config()
+    assert get_core_config() is first
+    monkeypatch.setenv("BIGAS_FEATURES", "marketing")
+    updated = get_core_config()
+    assert updated is not first
+    assert updated.bigas_features == "marketing"
+    refresh_core_config()
+    refreshed = get_core_config()
+    assert refreshed is not updated
+    assert refreshed.bigas_features == "marketing"
+    assert get_core_config() is refreshed
+
+
+def test_finance_config_cached_until_env_changes_or_refresh(monkeypatch):
+    monkeypatch.setenv("BIGAS_USAGE_PROVIDERS", "cursor")
+    refresh_finance_config()
+    first = get_finance_config()
+    assert get_finance_config() is first
+    assert first.usage_providers_enabled() is True
+    monkeypatch.setenv("BIGAS_USAGE_PROVIDERS", "")
+    cleared = get_finance_config()
+    assert cleared is not first
+    assert cleared.usage_providers_enabled() is False
+    refresh_finance_config()
+    refreshed = get_finance_config()
+    assert refreshed is not cleared
+    assert refreshed.usage_providers_enabled() is False

@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from typing import Dict, Mapping, Optional
 
 from bigas.core.config_utils import (
+    EnvReadTracker,
+    env_stamp_matches,
     env_text,
     parse_mapping_env,
 )
@@ -96,9 +98,35 @@ def _optional_secret(env: Mapping[str, str], name: str) -> Optional[str]:
     return value or None
 
 
+_finance_config: Optional[FinanceConfig] = None
+_finance_stamp: Optional[tuple] = None
+
+
 def get_finance_config() -> FinanceConfig:
-    return FinanceConfig.from_environ()
+    """Return finance config, parsed once until a value it reads changes."""
+    global _finance_config, _finance_stamp
+    cached = _finance_config
+    stamp = _finance_stamp
+    if (
+        cached is not None
+        and stamp is not None
+        and env_stamp_matches(os.environ, stamp)
+    ):
+        return cached
+    tracker = EnvReadTracker(os.environ)
+    cached = FinanceConfig.from_environ(tracker)
+    _finance_config = cached
+    _finance_stamp = tracker.stamp()
+    return cached
+
+
+def refresh_finance_config() -> None:
+    """Drop the cached finance config so the next read reloads the environment."""
+    global _finance_config, _finance_stamp
+    _finance_config = None
+    _finance_stamp = None
 
 
 def reset_finance_config_for_tests() -> None:
-    """No-op retained for tests that reset config between env changes."""
+    """Clear the cached finance config. Tests use this between environment changes."""
+    refresh_finance_config()
