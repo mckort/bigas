@@ -65,6 +65,7 @@ CATALOG: Dict[str, ServiceDefinition] = {
         _s(
             "create_ticket",
             "update_ticket",
+            "comment_ticket",
             "run_up_next",
             "claim_ticket",
             "heartbeat_ticket",
