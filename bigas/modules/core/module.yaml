@@ -161,7 +161,7 @@ env:
     where_to_get: ''
   - name: BIGAS_MODULES
     example: all
-    help: Fas 2 capability modules (see bigas/modules/*/module.yaml). Unset = every module; all = every module; none = none.
+    help: Fas 2 capability modules (see bigas/modules/*/module.yaml). Unset or all = every module. none or an empty value = no modules.
     where_to_get: ''
   - name: BIGAS_PROJECT_BRANCH_MAPPING
     example: ''

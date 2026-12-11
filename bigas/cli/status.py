@@ -5,7 +5,7 @@ import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Tuple
+from typing import Any, Dict, Iterator, List
 
 from bigas.cli.active_modules import active_module_names
 from bigas.cli.env_editor import env_values_from_path
@@ -23,51 +23,23 @@ def _env_configured(name: str, env: Dict[str, str]) -> bool:
     return not any(marker in lower for marker in _PLACEHOLDER_MARKERS)
 
 
-# Keys those resolvers read from ``os.environ``. Callers of ``build_status``
-# pass an env file; the CLI also loads that file, but direct callers do not.
-_AUTH_ENV_KEYS = (
-    "CHAT_AUTH_MODE",
-    "FIREBASE_PROJECT_ID",
-    "GOOGLE_PROJECT_ID",
-    "FIREBASE_SERVICE_ACCOUNT_JSON",
-    "K_SERVICE",
-    "BIGAS_ENV",
-)
-_STORAGE_ENV_KEYS = (
-    "BIGAS_STORAGE_MODE",
-    "CHAT_STORAGE_MODE",
-    "FIREBASE_PROJECT_ID",
-    "GOOGLE_PROJECT_ID",
-    "GOOGLE_CLOUD_PROJECT",
-    "GCLOUD_PROJECT",
-    "GCP_PROJECT",
-)
-
-
 @contextmanager
-def _overlay_environ(env: Dict[str, str], keys: Tuple[str, ...]) -> Iterator[None]:
-    """Apply ``env`` for ``keys``, then restore the process environment."""
-    saved: Dict[str, str | None] = {}
+def _overlay_env(env: Dict[str, str]) -> Iterator[None]:
+    """Show resolvers that read ``os.environ`` the merged env instead."""
+    saved = dict(os.environ)
     try:
-        for key in keys:
-            saved[key] = os.environ.get(key)
-            if key in env:
-                os.environ[key] = env[key]
-            else:
-                os.environ.pop(key, None)
+        os.environ.clear()
+        os.environ.update(env)
         yield
     finally:
-        for key, old in saved.items():
-            if old is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = old
+        os.environ.clear()
+        os.environ.update(saved)
 
 
 def _auth_backend_label(env: Dict[str, str]) -> str:
     from bigas.chat.auth import chat_auth_mode
 
-    with _overlay_environ(env, _AUTH_ENV_KEYS):
+    with _overlay_env(env):
         mode = (chat_auth_mode() or "").strip().lower()
     if mode == "firebase":
         return "firebase"
@@ -79,7 +51,7 @@ def _auth_backend_label(env: Dict[str, str]) -> str:
 def _storage_backend_label(env: Dict[str, str]) -> str:
     from bigas.storage_mode import resolved_storage_backend
 
-    with _overlay_environ(env, _STORAGE_ENV_KEYS):
+    with _overlay_env(env):
         return resolved_storage_backend()
 
 

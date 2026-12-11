@@ -121,5 +121,7 @@ def run_cli(
     if as_json:
         print(json.dumps(report, indent=2))
     else:
+        if not env_file.is_file():
+            print(f"! {env_file} not found; using the current environment only.\n")
         print_human_report(report)
     return doctor_exit_code(report)
