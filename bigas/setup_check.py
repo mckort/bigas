@@ -259,20 +259,36 @@ def instance_checks() -> List[Check]:
             Check("agent_gateway", "info", "Agent gateway off (BIGAS_AGENT_GATEWAY). Outside agents need your full access key.")
         )
 
-    on = sorted(enabled_features())
     from bigas.modules.active import get_active_modules
     from bigas.modules.resolver import bigas_modules_explicit
 
-    modules_note = os.environ.get("BIGAS_MODULES") or ("all (unset)" if not bigas_modules_explicit() else "")
-    checks.append(
-        Check(
-            "features",
-            "info",
-            f"Active modules: {', '.join(sorted(get_active_modules()))}; optional UI areas: "
-            f"{', '.join(on) if on else 'none'} (BIGAS_MODULES={modules_note or 'unset'}, "
-            f"BIGAS_FEATURES={os.environ.get('BIGAS_FEATURES') or 'unset'})",
-        )
+    modules_note = (os.environ.get("BIGAS_MODULES") or "").strip() or (
+        "all (unset)" if not bigas_modules_explicit() else ""
     )
+    try:
+        # enabled_features() also resolves modules when BIGAS_MODULES is set.
+        on = sorted(enabled_features())
+        active_label = ", ".join(sorted(get_active_modules()))
+    except ValueError as exc:
+        # An invalid BIGAS_MODULES must be a doctor failure, not a crash.
+        checks.append(
+            Check(
+                "features",
+                "fail",
+                f"BIGAS_MODULES is invalid: {exc}",
+                "Set BIGAS_MODULES to module names such as core,finance, or unset it to enable every module.",
+            )
+        )
+    else:
+        checks.append(
+            Check(
+                "features",
+                "info",
+                f"Active modules: {active_label}; optional UI areas: "
+                f"{', '.join(on) if on else 'none'} (BIGAS_MODULES={modules_note or 'unset'}, "
+                f"BIGAS_FEATURES={os.environ.get('BIGAS_FEATURES') or 'unset'})",
+            )
+        )
     return checks
 
 

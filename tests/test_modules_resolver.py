@@ -43,6 +43,12 @@ def test_unknown_module_raises():
         resolver.modules_from_env(modules_raw="not-a-module", features_raw=None)
 
 
+@pytest.mark.parametrize("raw", [",", ",,", " , , "])
+def test_comma_only_modules_raise(raw):
+    with pytest.raises(ValueError, match="lists no modules"):
+        resolver.modules_from_env(modules_raw=raw, features_raw=None)
+
+
 def test_bigas_features_logs_deprecation_but_keeps_all_modules(caplog):
     caplog.set_level(logging.WARNING)
     names = resolver.modules_from_env(modules_raw=None, features_raw="none")
@@ -54,3 +60,34 @@ def test_bigas_modules_explicit_detection():
     assert not resolver.bigas_modules_explicit(modules_raw=None)
     assert not resolver.bigas_modules_explicit(modules_raw="")
     assert resolver.bigas_modules_explicit(modules_raw="core")
+
+
+def test_instance_checks_invalid_modules_is_fail(monkeypatch):
+    from bigas.setup_check import instance_checks
+
+    monkeypatch.setenv("BIGAS_MODULES", "not-a-module")
+    checks = {c.id: c for c in instance_checks()}
+    feature = checks["features"]
+    assert feature.status == "fail"
+    assert "BIGAS_MODULES" in feature.message
+    assert "not-a-module" in feature.message
+    assert feature.fix
+
+
+def test_instance_checks_comma_only_modules_is_fail(monkeypatch):
+    from bigas.setup_check import instance_checks
+
+    monkeypatch.setenv("BIGAS_MODULES", ",")
+    checks = {c.id: c for c in instance_checks()}
+    assert checks["features"].status == "fail"
+    assert "lists no modules" in checks["features"].message
+
+
+def test_instance_checks_whitespace_modules_reports_unset(monkeypatch):
+    from bigas.setup_check import instance_checks
+
+    monkeypatch.setenv("BIGAS_MODULES", "   ")
+    checks = {c.id: c for c in instance_checks()}
+    feature = checks["features"]
+    assert feature.status == "info"
+    assert "BIGAS_MODULES=all (unset)" in feature.message

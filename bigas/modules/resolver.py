@@ -56,6 +56,11 @@ def _parse_seed_tokens(raw: str) -> list[str]:
             tokens.append(_LEGACY_FEATURE_ALIASES[key])
             continue
         raise ValueError(f"Unknown Bigas module or feature: {key!r}")
+    if not tokens:
+        raise ValueError(
+            "BIGAS_MODULES lists no modules. "
+            "Name at least one module, or unset BIGAS_MODULES."
+        )
     return tokens
 
 

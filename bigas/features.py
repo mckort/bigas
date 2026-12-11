@@ -121,7 +121,7 @@ def hidden_tool_names() -> FrozenSet[str]:
         active = get_active_modules()
         for tool, mod in get_tool_module_map().items():
             if mod not in active:
-                hidden.add(tool)
+                hidden.add(tool.strip().lower())
     for feature, names in FEATURE_TOOLS.items():
         if not feature_enabled(feature):
             hidden.update(names)

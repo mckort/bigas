@@ -41,6 +41,20 @@ def test_core_areas_cannot_be_switched_off(monkeypatch):
     assert not features.feature_enabled("marketing")
 
 
+def test_hidden_tool_names_are_normalized(monkeypatch):
+    from bigas.modules import active
+
+    monkeypatch.setenv("BIGAS_MODULES", "core")
+    monkeypatch.delenv("BIGAS_FEATURES", raising=False)
+    active.reset_active_modules_for_tests()
+    monkeypatch.setattr(
+        "bigas.modules.registry.get_tool_module_map",
+        lambda: {" FakeTool ": "marketing"},
+    )
+    assert "faketool" in features.hidden_tool_names()
+    active.reset_active_modules_for_tests()
+
+
 def test_filters_hide_marketing_tools_and_agent(monkeypatch):
     monkeypatch.setenv("BIGAS_FEATURES", "objectives")
     tools = [{"name": "weekly_analytics_report"}, {"name": "trigger_deployment"}, {"name": "weekly_okr_pulse"}]

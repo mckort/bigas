@@ -18,7 +18,6 @@ _CHAT_CORE = frozenset(
         "bigas.resources.tickets.endpoints:tickets_bp",
     }
 )
-_EMAIL_INGEST = "bigas.resources.email.endpoints:email_bp"
 _OUTBOUND = "bigas.resources.email.outbound_endpoints:outbound_email_bp"
 _CTO_BLUEPRINT = "bigas.resources.cto.endpoints:cto_bp"
 
