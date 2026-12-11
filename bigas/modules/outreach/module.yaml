@@ -1,0 +1,45 @@
+name: outreach
+title: Outreach
+summary: Board-backed outbound marketing email drafts and sends when outbound email is enabled.
+requires:
+- core
+- marketing
+agents: []
+blueprints:
+- bigas.resources.email.outbound_endpoints:outbound_email_bp
+tools:
+- draft_marketing_email
+- preview_marketing_email
+- list_board_recipients
+env:
+  required: []
+  optional:
+  - name: BOARD_EMAIL_SECRET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: ENABLE_OUTBOUND_EMAIL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: OUTBOUND_CAMPAIGN_STALE_SECONDS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: OUTBOUND_EMAIL_SEND_DELAY_SECONDS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: OUTBOUND_MAX_CSV_BYTES
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: OUTBOUND_MAX_RECIPIENTS
+    example: ''
+    help: ''
+    where_to_get: ''
+  secrets: []
+needs_cloud: false
+needs_public_url: false
+schedules: []
+try: 'With ENABLE_OUTBOUND_EMAIL on: "Draft a short update email for board recipients on VFA."'

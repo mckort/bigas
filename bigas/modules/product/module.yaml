@@ -1,0 +1,137 @@
+name: product
+title: Product
+summary: Objectives and OKRs, release notes, progress updates, proactive goal engine on delivery epics.
+requires:
+- core
+- development
+agents:
+- product
+blueprints:
+- bigas.resources.product.endpoints:product_bp
+tools:
+- create_release_notes
+- cherry_pick_hotfix
+- weekly_okr_pulse
+- weekly_okr_plan
+- monthly_okr_impact_review
+- monthly_okr_research
+- progress_updates
+env:
+  required: []
+  optional:
+  - name: BIGAS_GOAL_DEFAULT_TIMEFRAME_DAYS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_GOAL_EPIC_STATUSES
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_GOAL_IN_PROGRESS_TASK_STATUSES
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_GOAL_LOOP_MAX_TURNS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_OKR_IMPACT_REVIEW_DAYS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_OKR_PLAN_THINKING_BUDGET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_OKR_RESEARCH_THINKING_BUDGET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_OKR_STALE_DAYS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_OKR_WEEKLY_CARD_CAP
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_PROACTIVE_GOALS_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_PROGRESS_UPDATES_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_PROJECT_ACTIVE_FIX_VERSION
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_QA_AGENT_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_RELEASE_NOTES_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_X_POSTS_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: DISCORD_WEBHOOK_URL_PRODUCT
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GPW_STORE_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GPW_STORE_API_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GPW_STORE_OKR_METRICS_PATH
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GPW_STORE_OKR_METRICS_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_EPIC_JQL_FIELD
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: JIRA_EPIC_LINK_FIELD
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: OKR_AUTO_LINK_THRESHOLD
+    example: ''
+    help: ''
+    where_to_get: ''
+  secrets: []
+needs_cloud: false
+needs_public_url: false
+schedules:
+- path: /mcp/tools/weekly_okr_pulse
+  cron: 0 9 * * 1
+  body:
+    propose_work: false
+    post_to_discord: true
+- path: /mcp/tools/weekly_okr_plan
+  cron: 15 9 * * 1
+  body:
+    card_cap: 3
+- path: /mcp/tools/monthly_okr_impact_review
+  cron: 0 9 1 * *
+  body: {}
+- path: /mcp/tools/monthly_okr_research
+  cron: 15 9 1 * *
+  body: {}
+- path: /api/agents/evaluate-goals
+  cron: 0 23 * * 0
+  body:
+    timeframe_days: 7
+try: On /objectives, drag a quarterly aim to Research and describe (AI).

@@ -1,0 +1,191 @@
+name: marketing
+title: Marketing
+summary: GA4 analytics, paid ads across Google, Meta, LinkedIn, and Reddit, and cross-platform reporting.
+requires:
+- core
+agents:
+- marketing
+blueprints:
+- bigas.resources.marketing.endpoints:marketing_bp
+tools:
+- analyze_trends
+- analyze_underperforming_pages
+- ask_analytics_question
+- fetch_analytics_report
+- fetch_custom_report
+- fetch_linkedin_ad_analytics_report
+- fetch_reddit_ad_analytics_report
+- fetch_reddit_audience_report
+- get_latest_report
+- get_stored_reports
+- google_ads_health_check
+- fetch_google_ads_recommendations
+- linkedin_ads_health_check
+- reddit_ads_health_check
+- run_cross_platform_marketing_analysis
+- run_cross_platform_marketing_analysis_async
+- run_google_ads_portfolio_report
+- run_google_ads_portfolio_report_async
+- run_linkedin_portfolio_report
+- run_linkedin_portfolio_report_async
+- run_meta_portfolio_report
+- run_meta_portfolio_report_async
+- run_reddit_portfolio_report
+- run_reddit_portfolio_report_async
+- summarize_reddit_ad_analytics
+- weekly_analytics_report
+- weekly_analytics_report_async
+- publish_passorfund_case_blog
+env:
+  required: []
+  optional:
+  - name: BIGAS_GA4_PROPERTY_MAP
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_MARKETING_LLM_MODEL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: DISCORD_WEBHOOK_URL_MARKETING
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GA4_MEASUREMENT_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GA4_PROPERTY_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GOOGLE_ADS_CUSTOMER_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GOOGLE_ADS_DEVELOPER_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GOOGLE_ADS_LOGIN_CUSTOMER_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: GOOGLE_APPLICATION_CREDENTIALS_GA4
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: KOF_VFA_MCP_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: KOF_VFA_MCP_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: LINKEDIN_ACCESS_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: LINKEDIN_AD_ACCOUNT_URN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: LINKEDIN_CLIENT_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: LINKEDIN_CLIENT_SECRET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: LINKEDIN_REFRESH_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: LINKEDIN_VERSION
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: META_ACCESS_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: META_AD_ACCOUNT_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: PASSORFUND_SITE_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: POF_BLOG_POF_TICKET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: POF_BLOG_VFA_TICKET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: POF_GITHUB_REPO
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: REDDIT_ACCESS_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: REDDIT_AD_ACCOUNT_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: REDDIT_CLIENT_ID
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: REDDIT_CLIENT_SECRET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: REDDIT_REFRESH_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: TARGET_KEYWORDS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: VFA_GITHUB_REPO
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: VFA_PASSORFUND_MCP_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: VFA_PASSORFUND_MCP_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  secrets: []
+needs_cloud: true
+needs_public_url: false
+schedules:
+- path: /mcp/tools/weekly_analytics_report
+  cron: 0 9 * * 1
+  body: {}
+- path: /mcp/tools/analyze_underperforming_pages
+  cron: 0 10 * * 2
+  body: {}
+- path: /mcp/tools/run_linkedin_portfolio_report
+  cron: 0 9 * * 1
+  body: {}
+- path: /mcp/tools/publish_passorfund_case_blog
+  cron: 0 9 * * 5
+  body:
+    every_n_weeks: 2
+    post_to_discord: true
+- path: /mcp/tools/cleanup_old_reports
+  cron: 0 2 1 * *
+  body: {}
+try: 'In the Marketing chat: "How did the site do last week?"'

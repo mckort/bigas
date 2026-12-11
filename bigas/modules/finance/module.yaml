@@ -1,0 +1,86 @@
+name: finance
+title: Finance
+summary: CFO agent, AI and cloud usage rollups, and Accounted books integration.
+requires:
+- core
+agents:
+- cfo
+blueprints: []
+tools:
+- fetch_ai_usage
+- weekly_cto_ai_report
+env:
+  required: []
+  optional:
+  - name: ACCOUNTED_API_BASE
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: ACCOUNTED_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: ACCOUNTED_CFO_COMPANIES
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: ACCOUNTED_COMPANY
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: ACCOUNTED_MCP_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_BILLING_ACCOUNT
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_BUDGET_USD_SEK
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_GCP_BILLING_DATASET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_GCP_BILLING_PROJECTS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_GCP_BILLING_TABLE
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_LLM_USAGE_PROJECTS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_TAVILY_USAGE_PROJECT
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_USAGE_GCP_PROJECT_MAP
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: BIGAS_USAGE_PROVIDERS
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: DISCORD_WEBHOOK_URL_CFO
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: STRIPE_API_KEY
+    example: ''
+    help: ''
+    where_to_get: ''
+  secrets: []
+needs_cloud: true
+needs_public_url: false
+schedules:
+- path: /mcp/tools/weekly_cto_ai_report
+  cron: 0 16 * * 0
+  body: {}
+try: 'In the CFO chat: "What did we spend on AI last week?"'
