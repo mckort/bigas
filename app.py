@@ -161,72 +161,16 @@ def create_app():
     if gateway_enabled():
         logger.info("Agent gateway is on: outside agents are checked against their access level.")
 
+    from bigas.modules.active import get_active_modules
+    from bigas.modules.bootstrap import build_combined_manifest, register_module_blueprints
+    from bigas.modules.resolver import active_module_list
+
+    active_modules = get_active_modules(force_refresh=True)
+    app.config["BIGAS_ACTIVE_MODULES"] = sorted(active_modules)
+    logger.info("Active Bigas modules: %s", active_module_list(active_modules))
+
     with app.app_context():
-        # Import and register blueprints from each resource
-        from bigas.resources.marketing.endpoints import marketing_bp, get_manifest as get_marketing_manifest
-        from bigas.resources.product.endpoints import product_bp, get_manifest as get_product_manifest
-        from bigas.resources.product.x_posts.endpoints import x_posts_bp
-        from bigas.social_posts.endpoints import social_posts_bp
-        from bigas.resources.product.external_publish.endpoints import external_publish_bp
-        from bigas.resources.cto.endpoints import cto_bp, get_manifest as get_cto_manifest
-        from bigas.resources.cto.qa_agent.endpoints import qa_proposals_bp
-        from bigas.resources.devops.endpoints import devops_bp, get_manifest as get_devops_manifest
-
-        app.register_blueprint(marketing_bp)
-        app.register_blueprint(product_bp)
-        app.register_blueprint(x_posts_bp)
-        app.register_blueprint(social_posts_bp)
-        app.register_blueprint(external_publish_bp)
-        app.register_blueprint(qa_proposals_bp)
-        app.register_blueprint(cto_bp)
-        app.register_blueprint(devops_bp)
-
-        get_chat_manifest = None
-        if os.environ.get("CHAT_ENABLED", "true").strip().lower() in ("1", "true", "yes"):
-            from bigas.resources.chat.endpoints import chat_bp, get_manifest as get_chat_manifest
-
-            app.register_blueprint(chat_bp)
-            logger.info("Registered chat blueprint.")
-
-            from bigas.resources.tickets.endpoints import tickets_bp
-
-            app.register_blueprint(tickets_bp)
-            logger.info("Registered tickets blueprint.")
-
-        from bigas.resources.email.endpoints import email_bp
-
-        app.register_blueprint(email_bp)
-        logger.info("Registered email ingest blueprint.")
-
-        get_outbound_email_manifest = None
-        if os.environ.get("ENABLE_OUTBOUND_EMAIL", "").strip().lower() in ("1", "true", "yes"):
-            from bigas.resources.email.outbound_endpoints import (
-                get_manifest as get_outbound_email_manifest,
-                outbound_email_bp,
-            )
-
-            app.register_blueprint(outbound_email_bp)
-            logger.info("Registered outbound email blueprint.")
-        else:
-            get_outbound_email_manifest = None
-
-        from bigas.gateway.endpoints import gateway_bp
-        from bigas.gateway.agent_runs import agent_runs_bp
-
-        app.register_blueprint(gateway_bp)
-        app.register_blueprint(agent_runs_bp)
-
-        from bigas.eval.endpoints import eval_bp
-
-        app.register_blueprint(eval_bp)
-        logger.info("Registered model eval blueprint.")
-
-        logger.info("Registered marketing blueprint.")
-        logger.info("Registered product blueprint.")
-        logger.info("Registered X-post approval blueprint.")
-        logger.info("Registered QA proposal approval blueprint.")
-        logger.info("Registered CTO blueprint.")
-        logger.info("Registered DevOps blueprint.")
+        register_module_blueprints(app, active_modules)
 
     # Discover configured providers once at startup
     try:
@@ -391,70 +335,15 @@ def create_app():
         """Return provider discovery status for all domains."""
         return jsonify(registry.status())
 
+    def _combined_manifest_dict():
+        return build_combined_manifest(set(app.config.get("BIGAS_ACTIVE_MODULES") or []))
+
     @app.route('/mcp/manifest', methods=['GET'])
     def combined_manifest():
-        """
-        Dynamically generates a combined manifest from all registered resources.
-        """
-        marketing_manifest = {}
-        product_manifest = {}
-        cto_manifest = {}
-        devops_manifest = {}
-        chat_manifest = {}
-        outbound_email_manifest = {}
+        """Dynamically generates a combined manifest from enabled modules."""
+        return jsonify(_combined_manifest_dict())
 
-        try:
-            marketing_manifest = get_marketing_manifest() or {}
-        except Exception:
-            logger.exception("Failed to build marketing manifest")
-
-        try:
-            product_manifest = get_product_manifest() or {}
-        except Exception:
-            logger.exception("Failed to build product manifest")
-
-        try:
-            cto_manifest = get_cto_manifest() or {}
-        except Exception:
-            logger.exception("Failed to build CTO manifest")
-
-        try:
-            devops_manifest = get_devops_manifest() or {}
-        except Exception:
-            logger.exception("Failed to build DevOps manifest")
-
-        if get_chat_manifest is not None:
-            try:
-                chat_manifest = get_chat_manifest() or {}
-            except Exception:
-                logger.exception("Failed to build chat manifest")
-
-        try:
-            if get_outbound_email_manifest is not None:
-                outbound_email_manifest = get_outbound_email_manifest() or {}
-        except Exception:
-            logger.exception("Failed to build outbound email manifest")
-
-        # Combine the tools from all manifests
-        all_tools = (
-            marketing_manifest.get('tools', [])
-            + product_manifest.get('tools', [])
-            + cto_manifest.get('tools', [])
-            + devops_manifest.get('tools', [])
-            + chat_manifest.get('tools', [])
-            + outbound_email_manifest.get('tools', [])
-        )
-
-        # Create the combined manifest
-        manifest = {
-            "name": "Bigas Modular AI Agent",
-            "version": "1.1",
-            "description": "A multi-resource AI agent for marketing, product, CTO, and DevOps operations.",
-            "tools": all_tools
-        }
-        return jsonify(manifest)
-
-    register_mcp_jsonrpc_routes(app, lambda: combined_manifest().get_json() or {})
+    register_mcp_jsonrpc_routes(app, lambda: _combined_manifest_dict())
     from bigas.oauth.endpoints import register_mcp_oauth_routes
 
     register_mcp_oauth_routes(app)

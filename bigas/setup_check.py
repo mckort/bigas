@@ -260,11 +260,17 @@ def instance_checks() -> List[Check]:
         )
 
     on = sorted(enabled_features())
+    from bigas.modules.active import get_active_modules
+    from bigas.modules.resolver import bigas_modules_explicit
+
+    modules_note = os.environ.get("BIGAS_MODULES") or ("all (unset)" if not bigas_modules_explicit() else "")
     checks.append(
         Check(
             "features",
             "info",
-            f"Optional areas on: {', '.join(on) if on else 'none'} (BIGAS_FEATURES={os.environ.get('BIGAS_FEATURES') or 'unset = all'})",
+            f"Active modules: {', '.join(sorted(get_active_modules()))}; optional UI areas: "
+            f"{', '.join(on) if on else 'none'} (BIGAS_MODULES={modules_note or 'unset'}, "
+            f"BIGAS_FEATURES={os.environ.get('BIGAS_FEATURES') or 'unset'})",
         )
     )
     return checks

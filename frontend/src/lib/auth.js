@@ -9,7 +9,7 @@ import {
 import { setToken } from './api'
 import { clearCockpitCache } from './cockpitCache'
 import { configureProductAnalytics } from './productAnalytics'
-import { setFeatures } from './features'
+import { setFeatures, setModules } from './features'
 
 let auth = null
 let authMode = 'dev'
@@ -19,6 +19,7 @@ export async function initAuth() {
   const config = await res.json()
   authMode = config.auth_mode || 'dev'
   setFeatures(config.features)
+  setModules(config.modules)
 
   if (authMode === 'firebase' && config.firebase?.apiKey) {
     const app = initializeApp(config.firebase)
