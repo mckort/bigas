@@ -14,6 +14,9 @@ CURSOR_API_BASE = "https://api.cursor.com/v1"
 # fetch of the PR is rate-limited. Brief retries usually clear it.
 _CURSOR_PR_RATE_LIMIT_RETRIES = 3
 _CURSOR_PR_RATE_LIMIT_SLEEP_SECONDS = 20
+# GET agent/run status can hit read timeouts; retry before failing autofix finalize.
+_CURSOR_GET_RETRIES = 3
+_CURSOR_GET_RETRY_SLEEP_SECONDS = 5
 
 
 class CursorCloudAgentError(RuntimeError):
@@ -261,27 +264,58 @@ class CursorCloudAgentClient:
         *,
         params: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
-        try:
-            resp = requests.get(
-                url,
-                auth=(self._api_key, ""),
-                params=params,
-                timeout=60,
-            )
-        except requests.RequestException as e:
-            raise CursorCloudAgentError(f"Cursor API request failed: {e}") from e
-        if resp.status_code in (401, 403):
-            raise CursorCloudAgentError(
-                f"Cursor API auth error {resp.status_code}: {resp.text[:300]}"
-            )
-        if resp.status_code >= 400:
-            raise CursorCloudAgentError(
-                f"Cursor API error {resp.status_code}: {resp.text[:500]}"
-            )
-        data = resp.json() if resp.text else {}
-        if not isinstance(data, dict):
-            raise CursorCloudAgentError("Cursor API returned unexpected payload")
-        return data
+        last_error = ""
+        for attempt in range(1, _CURSOR_GET_RETRIES + 1):
+            try:
+                resp = requests.get(
+                    url,
+                    auth=(self._api_key, ""),
+                    params=params,
+                    timeout=60,
+                )
+            except requests.RequestException as e:
+                last_error = f"Cursor API request failed: {e}"
+                if attempt < _CURSOR_GET_RETRIES:
+                    logger.warning(
+                        "Cursor GET timed out or failed for %s "
+                        "(attempt %s/%s); retrying in %ss",
+                        url,
+                        attempt,
+                        _CURSOR_GET_RETRIES,
+                        _CURSOR_GET_RETRY_SLEEP_SECONDS,
+                    )
+                    time.sleep(_CURSOR_GET_RETRY_SLEEP_SECONDS)
+                    continue
+                raise CursorCloudAgentError(last_error) from e
+
+            if resp.status_code in (401, 403):
+                raise CursorCloudAgentError(
+                    f"Cursor API auth error {resp.status_code}: {resp.text[:300]}"
+                )
+            if resp.status_code >= 500:
+                last_error = (
+                    f"Cursor API error {resp.status_code}: {resp.text[:500]}"
+                )
+                if attempt < _CURSOR_GET_RETRIES:
+                    logger.warning(
+                        "Cursor GET 5xx for %s (attempt %s/%s); retrying in %ss",
+                        url,
+                        attempt,
+                        _CURSOR_GET_RETRIES,
+                        _CURSOR_GET_RETRY_SLEEP_SECONDS,
+                    )
+                    time.sleep(_CURSOR_GET_RETRY_SLEEP_SECONDS)
+                    continue
+                raise CursorCloudAgentError(last_error)
+            if resp.status_code >= 400:
+                raise CursorCloudAgentError(
+                    f"Cursor API error {resp.status_code}: {resp.text[:500]}"
+                )
+            data = resp.json() if resp.text else {}
+            if not isinstance(data, dict):
+                raise CursorCloudAgentError("Cursor API returned unexpected payload")
+            return data
+        raise CursorCloudAgentError(last_error or "Cursor API GET failed")
 
 
 def extract_pr_and_branch(*payloads: Any) -> tuple[str, str]:

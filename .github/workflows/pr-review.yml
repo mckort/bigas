@@ -327,7 +327,7 @@ jobs:
                       raise SystemExit("autofix_followup timed out waiting for agent")
                   print("Agent finished on last-chance poll after timeout window.")
 
-              payload = with_github_token({
+              finalize_payload = with_github_token({
                   "repo": repo,
                   "pr_number": pr_number,
                   "agent_id": agent_id,
@@ -335,16 +335,70 @@ jobs:
                   "auto_merge": True,
               })
               if run_id:
-                  payload["run_id"] = run_id
+                  finalize_payload["run_id"] = run_id
               if baseline_head_sha:
-                  payload["baseline_head_sha"] = baseline_head_sha
+                  finalize_payload["baseline_head_sha"] = baseline_head_sha
               if autofix_round is not None:
-                  payload["autofix_round"] = autofix_round
-              code, final = call("autofix_followup", payload, timeout=300)
-              print(f"finalize HTTP {code}: {json.dumps(final)[:800]}")
+                  finalize_payload["autofix_round"] = autofix_round
+              # Poll already retries 5xx; finalize must too — a Cursor read
+              # timeout on the final poll used to exit the job and leave the
+              # PR with [bigas-autofix] commits and no re-review (BIG-331).
+              finalize_attempts = 5
+              final = None
+              code = 0
+              for fi in range(1, finalize_attempts + 1):
+                  code, final = call(
+                      "autofix_followup", finalize_payload, timeout=300
+                  )
+                  print(
+                      f"finalize attempt {fi}/{finalize_attempts}: "
+                      f"HTTP {code} {json.dumps(final)[:800]}"
+                  )
+                  if code == 200:
+                      return final
+                  err = str(
+                      final.get("error") if isinstance(final, dict) else final
+                  )
+                  if code == 404 or "already merged" in err.lower():
+                      print(
+                          "autofix_followup finalize skipped after merge "
+                          f"(HTTP {code})"
+                      )
+                      return {"skipped": True, "reason": "pr_already_merged"}
+                  if code < 500:
+                      raise SystemExit(
+                          f"autofix_followup finalize failed: HTTP {code}"
+                      )
+                  if fi < finalize_attempts:
+                      time.sleep(30)
+              print(
+                  "Finalize exhausted after agent done; falling back to "
+                  "review_and_comment_pr so the PR is not left orphaned."
+              )
+              code, review = call(
+                  "review_and_comment_pr",
+                  with_github_token({
+                      "repo": repo,
+                      "pr_number": pr_number,
+                      "auto_merge": True,
+                  }),
+                  timeout=300,
+              )
+              print(
+                  f"fallback re-review HTTP {code}: "
+                  f"{json.dumps(review)[:800]}"
+              )
               if code != 200:
-                  raise SystemExit(f"autofix_followup finalize failed: HTTP {code}")
-              return final
+                  raise SystemExit(
+                      "autofix_followup finalize failed after retries; "
+                      f"fallback re-review also failed (HTTP {code})"
+                  )
+              out = dict(review) if isinstance(review, dict) else {}
+              out.setdefault("finalized", True)
+              out.setdefault("rereviewed", True)
+              out["fallback_rereview"] = True
+              out["fixes_pushed"] = True
+              return out
 
           def cooldown_wait_seconds(data):
               try:
@@ -837,15 +891,66 @@ jobs:
 
               finalize_payload = dict(payload)
               finalize_payload["finalize"] = True
-              code, final = call("autofix_followup", finalize_payload, timeout=300)
-              print(f"finalize: HTTP {code} {json.dumps(final)[:1500]}")
-              if code != 200:
-                  err = str(final.get("error") if isinstance(final, dict) else final)
+              # Poll already retries 5xx; finalize must too — a Cursor read
+              # timeout on the final poll used to exit the job and leave the
+              # PR with [bigas-autofix] commits and no re-review (BIG-331).
+              finalize_attempts = 5
+              final = None
+              code = 0
+              for fi in range(1, finalize_attempts + 1):
+                  code, final = call(
+                      "autofix_followup", finalize_payload, timeout=300
+                  )
+                  print(
+                      f"finalize attempt {fi}/{finalize_attempts}: "
+                      f"HTTP {code} {json.dumps(final)[:1500]}"
+                  )
+                  if code == 200:
+                      return final
+                  err = str(
+                      final.get("error") if isinstance(final, dict) else final
+                  )
                   if code == 404 or "already merged" in err.lower():
-                      print(f"autofix_followup finalize skipped after merge (HTTP {code})")
+                      print(
+                          f"autofix_followup finalize skipped after merge (HTTP {code})"
+                      )
                       return {"skipped": True, "reason": "pr_already_merged"}
-                  raise SystemExit(f"autofix_followup finalize failed: HTTP {code}")
-              return final
+                  if code < 500:
+                      raise SystemExit(
+                          f"autofix_followup finalize failed: HTTP {code}"
+                      )
+                  if fi < finalize_attempts:
+                      time.sleep(30)
+              print(
+                  "Finalize exhausted after agent done; falling back to "
+                  "review_and_comment_pr so the PR is not left orphaned."
+              )
+              code, review = call(
+                  "review_and_comment_pr",
+                  with_github_token({
+                      "repo": repo,
+                      "pr_number": pr_number,
+                      "auto_merge": True,
+                  }),
+                  timeout=300,
+              )
+              print(
+                  f"fallback re-review HTTP {code}: "
+                  f"{json.dumps(review)[:1500]}"
+              )
+              if code != 200:
+                  raise SystemExit(
+                      "autofix_followup finalize failed after retries; "
+                      f"fallback re-review also failed (HTTP {code})"
+                  )
+              out = dict(review) if isinstance(review, dict) else {}
+              out.setdefault("finalized", True)
+              out.setdefault("rereviewed", True)
+              out["fallback_rereview"] = True
+              # Agent already pushed; keep the loop from treating this as a
+              # no-push stop before auto_merge / ready_to_merge are checked.
+              out["fixes_pushed"] = True
+              return out
 
           def cooldown_wait_seconds(data):
               try:

@@ -62,3 +62,11 @@ def test_heal_last_chance_poll_waits_before_retry():
     else_block = heal.split("else:", 1)[1]
     before_poll = else_block.split('call("autofix_followup"', 1)[0]
     assert "time.sleep(20)" in before_poll
+
+
+def test_autofix_finalize_retries_5xx_and_falls_back_to_rereview():
+    # Cursor timeouts on finalize must not orphan [bigas-autofix] heads (BIG-331).
+    assert "finalize_attempts = 5" in WORKFLOW
+    assert "fallback_rereview" in WORKFLOW
+    assert WORKFLOW.count("Finalize exhausted after agent done") == 2
+    assert WORKFLOW.count("falling back to") == 2
