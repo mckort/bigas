@@ -8,6 +8,7 @@ import pytest
 from bigas.cli.env_editor import (
     ensure_module_placeholders,
     env_keys_in_text,
+    env_values_from_path,
     get_bigas_modules_from_text,
     read_env_text,
     set_bigas_modules_in_text,
@@ -56,6 +57,32 @@ def test_enable_placeholders_add_missing_with_comments(tmp_path: Path):
     assert "BIGAS_AGENT_GATEWAY=" in out
     assert "BIGAS_AGENT_GATEWAY" in result.added
     assert env_keys_in_text(out)
+
+
+def test_bigas_modules_all_expands_for_disable(tmp_path: Path):
+    from bigas.cli.active_modules import active_module_names
+    from bigas.cli.modules_cmd import run_modules_disable
+
+    env = tmp_path / ".env"
+    env.write_text('BIGAS_MODULES="all"\n', encoding="utf-8")
+    assert "gateway" in active_module_names({"BIGAS_MODULES": "all"})
+    rc = run_modules_disable(env_path=env, name="gateway")
+    assert rc == 0
+    text = env.read_text(encoding="utf-8")
+    active = get_bigas_modules_from_text(text)
+    assert "gateway" not in active
+    assert "core" in active
+
+
+def test_bigas_modules_none_when_last_disabled(tmp_path: Path):
+    from bigas.cli.active_modules import active_module_names
+    from bigas.cli.modules_cmd import run_modules_disable
+
+    env = tmp_path / ".env"
+    env.write_text("BIGAS_MODULES=core\n", encoding="utf-8")
+    run_modules_disable(env_path=env, name="core")
+    assert active_module_names(env_values_from_path(env)) == []
+    assert "BIGAS_MODULES=none" in env.read_text(encoding="utf-8")
 
 
 def test_disable_preserves_secret_values(tmp_path: Path):

@@ -109,6 +109,7 @@ def test_doctor_unknown_module_exit_code(tmp_path: Path):
         env_file=env,
     )
     assert proc.returncode == 2
+    assert "Unknown module" in proc.stderr or "error" in proc.stdout
 
 
 def test_legacy_bigas_doctor_script(tmp_path: Path):

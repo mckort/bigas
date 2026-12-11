@@ -40,11 +40,11 @@ def _storage_backend_label() -> str:
 
 
 def _public_url(env: Dict[str, str]) -> str:
-    url = (env.get("BIGAS_PUBLIC_URL") or os.environ.get("BIGAS_PUBLIC_URL") or "").strip()
+    url = (env.get("BIGAS_PUBLIC_URL") or "").strip()
     if url:
         return url.rstrip("/")
-    host = (env.get("HOST") or os.environ.get("HOST") or "localhost").strip()
-    port = (env.get("PORT") or os.environ.get("PORT") or "8080").strip()
+    host = (env.get("HOST") or "localhost").strip()
+    port = (env.get("PORT") or "8080").strip()
     return f"http://{host}:{port}".rstrip("/")
 
 
@@ -110,12 +110,16 @@ def _next_step(payload: Dict[str, Any], env: Dict[str, str]) -> str:
     return "Run python -m bigas doctor to verify the installation"
 
 
-def build_status(env_path: Path) -> Dict[str, Any]:
+def _merged_env(env_path: Path) -> Dict[str, str]:
     env_file_values = env_values_from_path(env_path)
-    merged = {
+    return {
         **env_file_values,
         **{k: v for k, v in os.environ.items() if k not in env_file_values},
     }
+
+
+def build_status(env_path: Path) -> Dict[str, Any]:
+    merged = _merged_env(env_path)
 
     manifests = load_all_manifests()
     active = active_module_names(merged, manifests=manifests)
@@ -149,10 +153,7 @@ def run_status(*, env_path: Path, as_json: bool) -> int:
     missing_any = any(
         m.get("missing_required") for m in payload["modules"].values()
     )
-    merged = {
-        **env_values_from_path(env_path),
-        **os.environ,
-    }
+    merged = _merged_env(env_path)
     if missing_any or not any(_env_configured(k, merged) for k in LLM_KEYS):
         return 1
     return 0

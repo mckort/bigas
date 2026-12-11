@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path
-from typing import Dict, Iterable, List, Set, Tuple
+from typing import Dict, List, Set, Tuple
 
-from bigas.modules.registry import EnvVarDeclaration, ModuleManifest, _ENV_SECTIONS
+from dotenv import dotenv_values
+
+from bigas.cli.active_modules import format_bigas_modules_for_env, modules_from_raw
+from bigas.modules.registry import EnvVarDeclaration, ModuleManifest, _ENV_SECTIONS, load_all_manifests
 
 _EXPORT_PREFIX = re.compile(r"^export\s+", re.IGNORECASE)
 
@@ -43,41 +47,38 @@ def write_env_text(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def parse_csv_modules(raw: str) -> List[str]:
-    return [part.strip() for part in (raw or "").split(",") if part.strip()]
+def bigas_modules_assignment_in_text(text: str) -> Tuple[bool, str | None]:
+    """Whether ``BIGAS_MODULES`` appears in ``text``, and its parsed value (dotenv rules)."""
+    if not text.strip():
+        return False, None
+    vals = dotenv_values(stream=StringIO(text))
+    if "BIGAS_MODULES" not in vals:
+        return False, None
+    return True, vals.get("BIGAS_MODULES") or ""
 
 
 def get_bigas_modules_from_text(text: str) -> List[str]:
-    for line in text.splitlines():
-        key = _parse_key_from_line(line)
-        if key == "BIGAS_MODULES":
-            stripped = line.strip()
-            _, _, value = stripped.partition("=")
-            return parse_csv_modules(value)
-    return []
-
-
-def _format_bigas_modules(modules: Iterable[str]) -> str:
-    return ",".join(sorted({m.strip() for m in modules if m.strip()}, key=str.lower))
+    """Effective active modules implied by ``BIGAS_MODULES`` lines in ``text`` only."""
+    present, raw = bigas_modules_assignment_in_text(text)
+    manifests = load_all_manifests()
+    if not present:
+        return []
+    return modules_from_raw(raw, key_present=True, manifests=manifests)
 
 
 def set_bigas_modules_in_text(text: str, modules: List[str]) -> str:
-    """Set or append ``BIGAS_MODULES=`` without touching other lines."""
-    formatted = _format_bigas_modules(modules)
-    lines = text.splitlines()
-    replaced = False
-    for i, line in enumerate(lines):
-        key = _parse_key_from_line(line)
-        if key == "BIGAS_MODULES":
-            lines[i] = f"BIGAS_MODULES={formatted}"
-            replaced = True
-            break
-    if not replaced:
-        if lines and lines[-1].strip():
-            lines.append("")
-        if not lines or not any(l.strip() for l in lines):
-            lines = ["# Bigas module toggles (python -m bigas modules ...)"]
-        lines.append(f"BIGAS_MODULES={formatted}")
+    """Set a single ``BIGAS_MODULES=`` line (drops duplicate assignments)."""
+    formatted = format_bigas_modules_for_env(modules)
+    lines = [
+        line for line in text.splitlines() if _parse_key_from_line(line) != "BIGAS_MODULES"
+    ]
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if lines and lines[-1].strip():
+        lines.append("")
+    if not lines or not any(line.strip() for line in lines):
+        lines = ["# Bigas module toggles (python -m bigas modules ...)"]
+    lines.append(f"BIGAS_MODULES={formatted}")
     out = "\n".join(lines)
     return out + ("\n" if out else "")
 
@@ -130,8 +131,6 @@ def ensure_module_placeholders(
 
 
 def env_values_from_path(path: Path) -> Dict[str, str]:
-    from dotenv import dotenv_values
-
     if not path.is_file():
         return {}
     return {k: (v or "") for k, v in dotenv_values(path).items()}

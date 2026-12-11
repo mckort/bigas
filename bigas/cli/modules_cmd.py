@@ -10,7 +10,6 @@ from bigas.cli.active_modules import active_module_names
 from bigas.cli.env_editor import (
     ensure_module_placeholders,
     env_values_from_path,
-    get_bigas_modules_from_text,
     read_env_text,
     set_bigas_modules_in_text,
     write_env_text,
@@ -28,18 +27,6 @@ def _load_env_into_process(path: Path) -> None:
         from dotenv import load_dotenv
 
         load_dotenv(path, override=True)
-
-
-def _current_module_list(env_path: Path) -> list[str]:
-    text = read_env_text(env_path)
-    from_file = get_bigas_modules_from_text(text)
-    if from_file:
-        return from_file
-    merged = _merged_env(env_path)
-    raw = (merged.get("BIGAS_MODULES") or "").strip()
-    if raw and raw.lower() != "all":
-        return [p.strip() for p in raw.split(",") if p.strip()]
-    return sorted(load_all_manifests().keys())
 
 
 def run_modules_list(*, env_path: Path, as_json: bool) -> int:
@@ -75,7 +62,7 @@ def run_modules_enable(*, env_path: Path, name: str, dry_run: bool = False) -> i
         return 2
 
     text = read_env_text(env_path)
-    current = _current_module_list(env_path)
+    current = active_module_names(_merged_env(env_path))
     if name not in current:
         current = sorted(set(current) | {name})
         text = set_bigas_modules_in_text(text, current)
@@ -85,14 +72,16 @@ def run_modules_enable(*, env_path: Path, name: str, dry_run: bool = False) -> i
     if not dry_run:
         write_env_text(env_path, text)
 
+    verb = "Would enable" if dry_run else "Enabled"
     already = len(placeholders.already_present)
     added = list(placeholders.added)
-    parts = [f"Module {name!r} enabled."]
+    parts = [f"{verb} module {name!r}."]
     if already:
         parts.append(f"{already} variable(s) already in .env")
     if added:
         parts.append(f"{len(added)} added: {', '.join(added)}")
-    parts.append("Paste required values into .env (values are never printed here).")
+    if not dry_run:
+        parts.append("Paste required values into .env (values are never printed here).")
     print(" ".join(parts))
     return 0
 
@@ -104,7 +93,7 @@ def run_modules_disable(*, env_path: Path, name: str, dry_run: bool = False) -> 
         return 2
 
     text = read_env_text(env_path)
-    current = _current_module_list(env_path)
+    current = active_module_names(_merged_env(env_path))
 
     if name not in current:
         print(f"Module {name!r} is not active.")
@@ -114,5 +103,6 @@ def run_modules_disable(*, env_path: Path, name: str, dry_run: bool = False) -> 
     text = set_bigas_modules_in_text(text, current)
     if not dry_run:
         write_env_text(env_path, text)
-    print(f"Module {name!r} disabled. Existing .env values were left unchanged.")
+    verb = "Would disable" if dry_run else "Disabled"
+    print(f"{verb} module {name!r}. Existing .env values were left unchanged.")
     return 0

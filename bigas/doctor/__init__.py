@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -108,14 +109,17 @@ def run_cli(
     env_path_note = prepare_environment(env_file)
     try:
         report = run_doctor_report(offline=offline, module=module)
-    except KeyError:
+    except KeyError as exc:
+        bad = exc.args[0] if exc.args else module
+        msg = f"Unknown module {bad!r}."
+        print(msg, file=sys.stderr)
+        if as_json:
+            print(json.dumps({"ok": False, "error": msg, "checks": []}))
         return 2
     report["env_file"] = env_path_note
 
     if as_json:
         print(json.dumps(report, indent=2))
     else:
-        if module and not env_path_note and not env_file.is_file():
-            print(f"! {env_file} not found; using the current environment only.\n")
         print_human_report(report)
     return doctor_exit_code(report)
