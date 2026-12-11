@@ -9,8 +9,8 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | Variable | Kind | Help | Example | Where to get |
 | --- | --- | --- | --- | --- |
 | `BIGAS_ACCESS_HEADER` | Optional |  | `` |  |
-| `BIGAS_ACCESS_KEYS` | Optional |  | `` |  |
-| `BIGAS_ACCESS_MODE` | Optional |  | `` |  |
+| `BIGAS_ACCESS_KEYS` | Optional | Comma-separated API keys. deploy.sh requires a non-empty value. | `your_bigas_access_key_here` |  |
+| `BIGAS_ACCESS_MODE` | Optional | deploy.sh requires restricted. | `restricted` |  |
 | `BIGAS_CHAT_MODEL` | Optional |  | `` |  |
 | `BIGAS_DEFAULT_REPORTER_ID` | Optional |  | `your_bigas_default_reporter_id_here` |  |
 | `BIGAS_DEFAULT_REPORTER_NAME` | Optional |  | `` |  |
@@ -45,7 +45,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_PROJECT_BRANCH_MAPPING` | Optional |  | `` |  |
 | `BIGAS_PROJECT_LOCAL_PATH_MAP` | Optional |  | `` |  |
 | `BIGAS_PROJECT_NAME_MAP` | Optional |  | `` |  |
-| `BIGAS_PUBLIC_URL` | Optional |  | `` |  |
+| `BIGAS_PUBLIC_URL` | Optional |  | `https://example.com/bigas_public_url` |  |
 | `BIGAS_STORAGE_MODE` | Optional |  | `` |  |
 | `BIGAS_TICKET_CLAIM_TTL_SECONDS` | Optional |  | `` |  |
 | `BIGAS_WORKFLOW_SOURCE` | Optional |  | `` |  |
@@ -59,9 +59,10 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `CRON_SECRET` | Optional |  | `your_cron_secret_here` |  |
 | `DEPLOYMENT_MODE` | Optional |  | `` |  |
 | `DISCORD_HTTP_TIMEOUT` | Optional |  | `` |  |
-| `DISCORD_WEBHOOK_URL` | Optional |  | `` |  |
+| `DISCORD_WEBHOOK_URL` | Optional |  | `https://example.com/discord_webhook_url` |  |
 | `DISCORD_WEBHOOK_URL_CHIEF` | Optional |  | `` |  |
 | `DISCORD_WEBHOOK_URL_DEVOPS` | Optional |  | `` |  |
+| `DOCKER_REPO` | Optional | Artifact Registry repository. Required by deploy.sh to push the image. | `your_docker_repo_name_here` |  |
 | `ENV_FILE` | Optional |  | `` |  |
 | `FIREBASE_PROJECT_ID` | Optional |  | `your_firebase_project_id_here` |  |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | Optional |  | `` |  |
@@ -71,6 +72,9 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `GCP_PROJECT` | Optional |  | `` |  |
 | `GOOGLE_CLOUD_PROJECT` | Optional |  | `` |  |
 | `GOOGLE_PROJECT_ID` | Optional |  | `your_google_project_id_here` |  |
+| `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Optional | Cloud Run runtime service account. Stays in .env for deploy.sh. | `your_service_account_email_here` |  |
+| `IMAGE_NAME` | Optional | Container image name. Required by deploy.sh. | `your_image_name_here` |  |
+| `IMAGE_TAG` | Optional | Image tag. deploy.sh replaces latest with the git SHA. | `latest` |  |
 | `JIRA_CTO_PROJECT_KEY` | Optional |  | `your_jira_cto_project_key_here` |  |
 | `JIRA_PM_PROJECT_KEY` | Optional |  | `your_jira_pm_project_key_here` |  |
 | `JIRA_PROJECT_KEYS` | Optional |  | `` |  |
@@ -79,7 +83,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `PROJECT_BRANCH_MAPPING` | Optional |  | `` |  |
 | `SECRET_MANAGER` | Optional |  | `your_secret_manager_here` |  |
 | `SECRET_MANAGER_SECRET_NAMES` | Optional |  | `your_secret_manager_secret_names_here` |  |
-| `SERVER_URL` | Optional |  | `` |  |
+| `SERVER_URL` | Optional |  | `https://example.com/server_url` |  |
 | `USE_INTERNAL_BOARD` | Optional |  | `` |  |
 | `VITE_FIREBASE_API_KEY` | Optional |  | `your_vite_firebase_api_key_here` |  |
 | `VITE_FIREBASE_AUTH_DOMAIN` | Optional |  | `` |  |
@@ -141,9 +145,9 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `EVAL_STORAGE_BUCKET` | Optional |  | `` |  |
 | `EVAL_TAVILY_API_KEY` | Optional |  | `your_eval_tavily_api_key_here` |  |
 | `EVAL_VFA_DEFAULT_COMPANY` | Optional |  | `` |  |
-| `EVAL_VFA_DEFAULT_URL` | Optional |  | `` |  |
+| `EVAL_VFA_DEFAULT_URL` | Optional |  | `https://example.com/eval_vfa_default_url` |  |
 | `MODEL_EVAL_BUDGET_USD` | Optional |  | `` |  |
-| `MODEL_EVAL_DISCORD_WEBHOOK_URL` | Optional |  | `` |  |
+| `MODEL_EVAL_DISCORD_WEBHOOK_URL` | Optional |  | `https://example.com/model_eval_discord_webhook_url` |  |
 | `MODEL_EVAL_JUDGE_MODEL` | Optional |  | `` |  |
 | `MODEL_EVAL_JUDGE_MODELS` | Optional |  | `` |  |
 | `TAVILY_API_KEY` | Optional |  | `your_tavily_api_key_here` |  |
@@ -154,7 +158,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | --- | --- | --- | --- | --- |
 | `ACCOUNTED_API_BASE` | Optional |  | `` |  |
 | `ACCOUNTED_COMPANY` | Optional |  | `` |  |
-| `ACCOUNTED_MCP_URL` | Optional |  | `` |  |
+| `ACCOUNTED_MCP_URL` | Optional |  | `https://example.com/accounted_mcp_url` |  |
 | `BIGAS_BILLING_ACCOUNT` | Optional |  | `` |  |
 | `BIGAS_BUDGET_USD_SEK` | Optional |  | `` |  |
 | `BIGAS_GCP_BILLING_DATASET` | Optional |  | `` |  |
@@ -173,7 +177,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 
 | Variable | Kind | Help | Example | Where to get |
 | --- | --- | --- | --- | --- |
-| `BIGAS_AGENT_GATEWAY` | Optional |  | `` |  |
+| `BIGAS_AGENT_GATEWAY` | Optional | Explicit on or off. deploy.sh exits when this is empty. | `off` |  |
 | `DISCORD_WEBHOOK_URL_GATEWAY` | Optional |  | `` |  |
 | `MCP_OAUTH_ALLOWED_HTTPS_REDIRECTS` | Optional |  | `` |  |
 | `MCP_OAUTH_TOKEN_SECRET` | Optional |  | `your_mcp_oauth_token_secret_here` |  |
@@ -188,10 +192,10 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `GA4_MEASUREMENT_ID` | Optional |  | `your_ga4_measurement_id_here` |  |
 | `GOOGLE_APPLICATION_CREDENTIALS_GA4` | Optional |  | `` |  |
 | `KOF_VFA_MCP_TOKEN` | Optional |  | `your_kof_vfa_mcp_token_here` |  |
-| `KOF_VFA_MCP_URL` | Optional |  | `` |  |
+| `KOF_VFA_MCP_URL` | Optional |  | `https://example.com/kof_vfa_mcp_url` |  |
 | `LINKEDIN_ACCESS_TOKEN` | Optional |  | `your_linkedin_access_token_here` |  |
 | `LINKEDIN_VERSION` | Optional |  | `` |  |
-| `PASSORFUND_SITE_URL` | Optional |  | `` |  |
+| `PASSORFUND_SITE_URL` | Optional |  | `https://example.com/passorfund_site_url` |  |
 | `POF_BLOG_POF_TICKET` | Optional |  | `` |  |
 | `POF_BLOG_VFA_TICKET` | Optional |  | `` |  |
 | `POF_GITHUB_REPO` | Optional |  | `` |  |
@@ -236,7 +240,9 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_GOAL_IN_PROGRESS_TASK_STATUSES` | Optional |  | `` |  |
 | `BIGAS_GOAL_LOOP_MAX_TURNS` | Optional |  | `` |  |
 | `BIGAS_OKR_IMPACT_REVIEW_DAYS` | Optional |  | `` |  |
+| `BIGAS_OKR_PLAN_MODEL` | Optional | Optional model for OKR planning. Leave unset to use LLM_MODEL. | `` |  |
 | `BIGAS_OKR_PLAN_THINKING_BUDGET` | Optional |  | `` |  |
+| `BIGAS_OKR_RESEARCH_MODEL` | Optional | Optional model for OKR research. Leave unset to use LLM_MODEL. | `` |  |
 | `BIGAS_OKR_RESEARCH_THINKING_BUDGET` | Optional |  | `` |  |
 | `BIGAS_OKR_STALE_DAYS` | Optional |  | `` |  |
 | `BIGAS_OKR_WEEKLY_CARD_CAP` | Optional |  | `` |  |
@@ -246,9 +252,9 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_RELEASE_NOTES_MODEL` | Optional |  | `` |  |
 | `BIGAS_X_POSTS_MODEL` | Optional |  | `` |  |
 | `GPW_STORE_API_KEY` | Optional |  | `your_gpw_store_api_key_here` |  |
-| `GPW_STORE_API_URL` | Optional |  | `` |  |
+| `GPW_STORE_API_URL` | Optional |  | `https://example.com/gpw_store_api_url` |  |
 | `GPW_STORE_OKR_METRICS_PATH` | Optional |  | `` |  |
-| `GPW_STORE_OKR_METRICS_URL` | Optional |  | `` |  |
+| `GPW_STORE_OKR_METRICS_URL` | Optional |  | `https://example.com/gpw_store_okr_metrics_url` |  |
 | `JIRA_EPIC_JQL_FIELD` | Optional |  | `` |  |
 | `JIRA_EPIC_LINK_FIELD` | Optional |  | `` |  |
 | `OKR_AUTO_LINK_THRESHOLD` | Optional |  | `` |  |

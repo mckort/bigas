@@ -28,12 +28,12 @@ env:
     help: ''
     where_to_get: ''
   - name: BIGAS_ACCESS_KEYS
-    example: ''
-    help: ''
+    example: your_bigas_access_key_here
+    help: Comma-separated API keys. deploy.sh requires a non-empty value.
     where_to_get: ''
   - name: BIGAS_ACCESS_MODE
-    example: ''
-    help: ''
+    example: restricted
+    help: deploy.sh requires restricted.
     where_to_get: ''
   - name: BIGAS_CHAT_MODEL
     example: ''
@@ -239,6 +239,10 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: DOCKER_REPO
+    example: your_docker_repo_name_here
+    help: Artifact Registry repository. Required by deploy.sh to push the image.
+    where_to_get: ''
   - name: ENV_FILE
     example: ''
     help: ''
@@ -274,6 +278,18 @@ env:
   - name: GOOGLE_PROJECT_ID
     example: ''
     help: ''
+    where_to_get: ''
+  - name: GOOGLE_SERVICE_ACCOUNT_EMAIL
+    example: your_service_account_email_here
+    help: Cloud Run runtime service account. Stays in .env for deploy.sh.
+    where_to_get: ''
+  - name: IMAGE_NAME
+    example: your_image_name_here
+    help: Container image name. Required by deploy.sh.
+    where_to_get: ''
+  - name: IMAGE_TAG
+    example: latest
+    help: Image tag. deploy.sh replaces latest with the git SHA.
     where_to_get: ''
   - name: JIRA_CTO_PROJECT_KEY
     example: ''

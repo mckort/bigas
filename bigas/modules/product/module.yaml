@@ -40,9 +40,17 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: BIGAS_OKR_PLAN_MODEL
+    example: ''
+    help: Optional model for OKR planning. Leave unset to use LLM_MODEL.
+    where_to_get: ''
   - name: BIGAS_OKR_PLAN_THINKING_BUDGET
     example: ''
     help: ''
+    where_to_get: ''
+  - name: BIGAS_OKR_RESEARCH_MODEL
+    example: ''
+    help: Optional model for OKR research. Leave unset to use LLM_MODEL.
     where_to_get: ''
   - name: BIGAS_OKR_RESEARCH_THINKING_BUDGET
     example: ''

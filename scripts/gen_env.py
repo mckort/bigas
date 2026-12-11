@@ -6,7 +6,7 @@ import argparse
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -29,9 +29,12 @@ _GENERATED_NOTE = (
 )
 
 # Host/runtime keys that should not be pushed via deploy.sh Cloud Run env-vars-file.
+# Docker image and service-account keys are deploy.sh bootstrap only.
 NOT_CLOUD_RUN = frozenset(
     {
+        "DOCKER_REPO",
         "ENV_FILE",
+        "ENVIRONMENT",
         "FLASK_ENV",
         "GAE_ENV",
         "GAE_SERVICE",
@@ -39,10 +42,12 @@ NOT_CLOUD_RUN = frozenset(
         "GCLOUD_PROJECT",
         "GCP_PROJECT",
         "GOOGLE_CLOUD_PROJECT",
+        "GOOGLE_SERVICE_ACCOUNT_EMAIL",
+        "IMAGE_NAME",
+        "IMAGE_TAG",
         "K_SERVICE",
         "PORT",
         "PYTHONPATH",
-        "ENVIRONMENT",
     }
 )
 
@@ -54,7 +59,13 @@ OMIT_FROM_CLOUD_RUN_WHEN_SECRET_MANAGER = (
 )
 
 # YAML uses single-quoted values (JSON payloads with double quotes).
-CLOUD_RUN_YAML_SINGLE_QUOTED = frozenset({"BIGAS_STAGING_ENV_MAP"})
+CLOUD_RUN_YAML_SINGLE_QUOTED = frozenset(
+    {
+        "BIGAS_STAGING_ENV_MAP",
+        "FIREBASE_SERVICE_ACCOUNT_JSON",
+        "X_CREDENTIALS_JSON",
+    }
+)
 
 # Always written to the Cloud Run env file (defaults apply when unset in .env).
 CLOUD_RUN_ALWAYS_EMIT = (
@@ -111,7 +122,7 @@ def _default_example(name: str, section: str) -> str:
     if section == "secrets":
         return ""
     slug = name.lower()
-    if slug.endswith("_URL") or slug.endswith("_uri"):
+    if slug.endswith("_url") or slug.endswith("_uri"):
         return f"https://example.com/{slug}"
     if "TOKEN" in name or "SECRET" in name or "PASSWORD" in name or name.endswith("_KEY"):
         return f"your_{slug}_here"
@@ -142,13 +153,20 @@ def _env_comment_lines(tag: TaggedEnvVar) -> List[str]:
     return lines
 
 
+def _secret_names(modules: Mapping[str, ModuleManifest]) -> List[str]:
+    """Sorted secret names, once each even if two modules declare the same name."""
+    return sorted(
+        {
+            tag.decl.name
+            for tag in _iter_tagged_vars(modules)
+            if tag.section == "secrets"
+        }
+    )
+
+
 def render_env_example(modules: Mapping[str, ModuleManifest]) -> str:
     parts: List[str] = [ENV_EXAMPLE_PREAMBLE.rstrip(), ""]
-    secret_names = sorted(
-        decl.decl.name
-        for decl in _iter_tagged_vars(modules)
-        if decl.section == "secrets"
-    )
+    secret_names = _secret_names(modules)
     parts.extend(
         [
             "# Secret Manager (standalone)",
@@ -237,11 +255,10 @@ def _cloud_run_var_names(modules: Mapping[str, ModuleManifest]) -> List[str]:
 
 
 def render_deploy_vars(modules: Mapping[str, ModuleManifest]) -> str:
-    secret_names = sorted(
-        tag.decl.name
-        for tag in _iter_tagged_vars(modules)
-        if tag.section == "secrets"
-    )
+    # Bash array name must not be SECRET_MANAGER_SECRET_NAMES: sourcing this
+    # file would replace the comma-separated value loaded from .env, and
+    # ${!key} then expands only the first array element into the Cloud Run YAML.
+    secret_names = _secret_names(modules)
     cloud_run = _cloud_run_var_names(modules)
 
     def bash_array(name: str, values: Sequence[str]) -> str:
@@ -253,7 +270,7 @@ def render_deploy_vars(modules: Mapping[str, ModuleManifest]) -> str:
     lines = [
         "#!/usr/bin/env bash",
         _GENERATED_NOTE.rstrip(),
-        bash_array("SECRET_MANAGER_SECRET_NAMES", secret_names),
+        bash_array("CLOUD_RUN_SECRET_NAMES", secret_names),
         bash_array("CLOUD_RUN_ENV_VAR_NAMES", cloud_run),
         bash_array(
             "CLOUD_RUN_OMIT_WHEN_SECRET_MANAGER",
@@ -280,11 +297,7 @@ def secret_manager_secret_names(
     modules: Optional[Mapping[str, ModuleManifest]] = None,
 ) -> List[str]:
     mods = modules if modules is not None else load_all_manifests()
-    return sorted(
-        tag.decl.name
-        for tag in _iter_tagged_vars(mods)
-        if tag.section == "secrets"
-    )
+    return _secret_names(mods)
 
 
 def all_outputs(
