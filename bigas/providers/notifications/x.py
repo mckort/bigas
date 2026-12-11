@@ -26,6 +26,8 @@ MEDIA_UPLOAD_URL = "https://upload.twitter.com/1.1/media/upload.json"
 MEDIA_METADATA_URL = "https://upload.twitter.com/1.1/media/metadata/create.json"
 CREATE_TWEET_URL = "https://api.x.com/2/tweets"
 MEDIA_CHUNK_BYTES = 4 * 1024 * 1024
+# (connect, read). requests defaults to no timeout and would hang the worker.
+_REQUEST_TIMEOUT = (10, 30)
 
 
 class XProviderError(RuntimeError):
@@ -83,6 +85,12 @@ class XTweetClient:
     def __init__(self, creds: XAccountCredentials) -> None:
         self._session = _oauth_session(creds)
 
+    def close(self) -> None:
+        session = getattr(self, "_session", None)
+        self._session = None
+        if session is not None:
+            session.close()
+
     def create_tweet(self, **kwargs: Any) -> Any:
         body: Dict[str, Any] = {"text": kwargs["text"]}
         reply_to = kwargs.get("in_reply_to_tweet_id")
@@ -91,7 +99,7 @@ class XTweetClient:
         media_ids = kwargs.get("media_ids")
         if media_ids:
             body["media"] = {"media_ids": [str(mid) for mid in media_ids]}
-        resp = self._session.post(CREATE_TWEET_URL, json=body)
+        resp = self._session.post(CREATE_TWEET_URL, json=body, timeout=_REQUEST_TIMEOUT)
         _raise_for_response(resp, context="X API create_tweet failed")
         payload = resp.json()
         data = payload.get("data") if isinstance(payload, dict) else None
@@ -103,6 +111,12 @@ class XMediaClient:
 
     def __init__(self, creds: XAccountCredentials) -> None:
         self._session = _oauth_session(creds)
+
+    def close(self) -> None:
+        session = getattr(self, "_session", None)
+        self._session = None
+        if session is not None:
+            session.close()
 
     def media_upload(self, **kwargs: Any) -> Any:
         filename = (kwargs.get("filename") or "media").strip() or "media"
@@ -122,7 +136,7 @@ class XMediaClient:
 
     def create_media_metadata(self, media_id: str, alt_text: str) -> None:
         body = {"media_id": str(media_id), "alt_text": {"text": str(alt_text)}}
-        resp = self._session.post(MEDIA_METADATA_URL, json=body)
+        resp = self._session.post(MEDIA_METADATA_URL, json=body, timeout=_REQUEST_TIMEOUT)
         _raise_for_response(resp, context="X media metadata failed")
 
     def _guess_media_type(self, filename: str) -> str:
@@ -134,12 +148,20 @@ class XMediaClient:
         form: Dict[str, str] = {}
         if media_category:
             form["media_category"] = media_category
-        resp = self._session.post(MEDIA_UPLOAD_URL, data=form or None, files=files)
+        resp = self._session.post(
+            MEDIA_UPLOAD_URL,
+            data=form or None,
+            files=files,
+            timeout=_REQUEST_TIMEOUT,
+        )
         _raise_for_response(resp, context="X media upload failed")
         return _media_id_from_json(resp.json())
 
     def _chunked_upload(self, data: bytes, filename: str, media_category: str) -> str:
         media_type = self._guess_media_type(filename)
+        # guess_type("image.jpg") is image/jpeg. X rejects that with tweet_gif.
+        if media_category == "tweet_gif":
+            media_type = "image/gif"
         init_data: Dict[str, str] = {
             "command": "INIT",
             "total_bytes": str(len(data)),
@@ -147,7 +169,7 @@ class XMediaClient:
         }
         if media_category:
             init_data["media_category"] = media_category
-        resp = self._session.post(MEDIA_UPLOAD_URL, data=init_data)
+        resp = self._session.post(MEDIA_UPLOAD_URL, data=init_data, timeout=_REQUEST_TIMEOUT)
         _raise_for_response(resp, context="X chunked media INIT failed")
         media_id = _media_id_from_json(resp.json())
         segment_index = 0
@@ -160,12 +182,21 @@ class XMediaClient:
                 "media_id": media_id,
                 "segment_index": str(segment_index),
             }
-            resp = self._session.post(MEDIA_UPLOAD_URL, data=append_data, files=files)
+            resp = self._session.post(
+                MEDIA_UPLOAD_URL,
+                data=append_data,
+                files=files,
+                timeout=_REQUEST_TIMEOUT,
+            )
             _raise_for_response(resp, context="X chunked media APPEND failed")
             segment_index += 1
             offset += len(chunk)
         finalize_data = {"command": "FINALIZE", "media_id": media_id}
-        resp = self._session.post(MEDIA_UPLOAD_URL, data=finalize_data)
+        resp = self._session.post(
+            MEDIA_UPLOAD_URL,
+            data=finalize_data,
+            timeout=_REQUEST_TIMEOUT,
+        )
         _raise_for_response(resp, context="X chunked media FINALIZE failed")
         finalized = resp.json()
         processing = finalized.get("processing_info") if isinstance(finalized, dict) else None
@@ -173,28 +204,42 @@ class XMediaClient:
             self._wait_for_processing(media_id, processing)
         return media_id
 
+    def _raise_if_processing_failed(self, processing: Dict[str, Any]) -> None:
+        state = str(processing.get("state") or "").lower()
+        if state != "failed":
+            return
+        err = processing.get("error") or {}
+        if isinstance(err, dict):
+            detail = err.get("message") or err
+        else:
+            detail = err
+        raise XProviderError(f"X media processing failed: {detail}")
+
     def _wait_for_processing(self, media_id: str, processing: Dict[str, Any]) -> None:
+        self._raise_if_processing_failed(processing)
         state = str(processing.get("state") or "").lower()
         checks = 0
         while state in {"pending", "in_progress"} and checks < 60:
             wait_secs = int(processing.get("check_after_secs") or 1)
             time.sleep(max(wait_secs, 1))
-            resp = self._session.post(
+            # STATUS is a GET; INIT, APPEND, and FINALIZE stay POST.
+            resp = self._session.get(
                 MEDIA_UPLOAD_URL,
-                data={"command": "STATUS", "media_id": media_id},
+                params={"command": "STATUS", "media_id": media_id},
+                timeout=_REQUEST_TIMEOUT,
             )
             _raise_for_response(resp, context="X media processing STATUS failed")
             body = resp.json()
             processing = body.get("processing_info") if isinstance(body, dict) else {}
             if not isinstance(processing, dict):
                 return
+            self._raise_if_processing_failed(processing)
             state = str(processing.get("state") or "").lower()
-            if state == "failed":
-                err = processing.get("error") or {}
-                raise XProviderError(
-                    f"X media processing failed: {err.get('message') or err}"
-                )
             checks += 1
+        if state != "succeeded":
+            raise XProviderError(
+                f"X media processing timed out (state={state or 'unknown'})"
+            )
 
 
 def _media_id_from_json(payload: Any) -> str:
@@ -438,36 +483,40 @@ class XProvider(NotificationChannel):
         if creds is None:
             raise XProviderError(f"No X credentials configured for account '{account_name}'")
         api = self._media_api(creds)
-        name = (filename or "image.jpg").strip() or "image.jpg"
-        mime = (content_type or "").split(";", 1)[0].strip().lower()
-        category = (
-            "tweet_gif"
-            if mime == "image/gif" or name.lower().endswith(".gif")
-            else "tweet_image"
-        )
-        # Animated GIFs must use chunked INIT/APPEND/FINALIZE. media_category
-        # is ignored unless chunked=True, and photos stay on the simple upload.
-        upload_kwargs: Dict[str, Any] = {
-            "filename": name,
-            "file": BytesIO(payload),
-            "media_category": category,
-        }
-        if category == "tweet_gif":
-            upload_kwargs["chunked"] = True
         try:
-            media = api.media_upload(**upload_kwargs)
-        except Exception as e:
-            raise XProviderError(f"X media upload failed: {e}") from e
-        media_id = _media_id_from_response(media)
-        if not media_id:
-            raise XProviderError("X media upload returned no media id")
-        description = (alt_text or "").strip()[:1000]
-        if description:
+            name = (filename or "image.jpg").strip() or "image.jpg"
+            mime = (content_type or "").split(";", 1)[0].strip().lower()
+            category = (
+                "tweet_gif"
+                if mime == "image/gif" or name.lower().endswith(".gif")
+                else "tweet_image"
+            )
+            # Animated GIFs must use chunked INIT/APPEND/FINALIZE. media_category
+            # is ignored unless chunked=True, and photos stay on the simple upload.
+            upload_kwargs: Dict[str, Any] = {
+                "filename": name,
+                "file": BytesIO(payload),
+                "media_category": category,
+            }
+            if category == "tweet_gif":
+                upload_kwargs["chunked"] = True
             try:
-                api.create_media_metadata(media_id, description)
+                media = api.media_upload(**upload_kwargs)
             except Exception as e:
-                raise XProviderError(f"X media alt text failed: {e}") from e
-        return media_id
+                raise XProviderError(f"X media upload failed: {e}") from e
+            media_id = _media_id_from_response(media)
+            if not media_id:
+                raise XProviderError("X media upload returned no media id")
+            description = (alt_text or "").strip()[:1000]
+            if description:
+                try:
+                    api.create_media_metadata(media_id, description)
+                except Exception as e:
+                    raise XProviderError(f"X media alt text failed: {e}") from e
+            return media_id
+        finally:
+            if self._media_api_factory is None:
+                api.close()
 
     def post_thread(
         self,
@@ -483,35 +532,39 @@ class XProvider(NotificationChannel):
         if creds is None:
             raise XProviderError(f"No X credentials configured for account '{account_name}'")
         client = self._client(creds)
-        first_media = [
-            str(mid).strip()
-            for mid in (media_ids or [])
-            if str(mid).strip()
-        ][:MAX_MEDIA_PER_TWEET]
-        posted_ids: List[str] = []
-        reply_to: Optional[str] = None
-        for index, text in enumerate(texts):
-            kwargs: Dict[str, Any] = {"text": text}
-            if reply_to:
-                kwargs["in_reply_to_tweet_id"] = reply_to
-            if index == 0 and first_media:
-                kwargs["media_ids"] = first_media
-            try:
-                response = client.create_tweet(**kwargs)
-                tweet_id = _tweet_id_from_response(response)
-                if not tweet_id:
-                    raise XProviderError("X API create_tweet returned no tweet id")
-            except XProviderError as e:
-                if posted_ids:
-                    raise XProviderPartialPostError(str(e), posted_ids=list(posted_ids)) from e
-                raise
-            except Exception as e:
-                if posted_ids:
-                    raise XProviderPartialPostError(str(e), posted_ids=list(posted_ids)) from e
-                raise XProviderError(str(e)) from e
-            posted_ids.append(tweet_id)
-            reply_to = tweet_id
-        return posted_ids
+        try:
+            first_media = [
+                str(mid).strip()
+                for mid in (media_ids or [])
+                if str(mid).strip()
+            ][:MAX_MEDIA_PER_TWEET]
+            posted_ids: List[str] = []
+            reply_to: Optional[str] = None
+            for index, text in enumerate(texts):
+                kwargs: Dict[str, Any] = {"text": text}
+                if reply_to:
+                    kwargs["in_reply_to_tweet_id"] = reply_to
+                if index == 0 and first_media:
+                    kwargs["media_ids"] = first_media
+                try:
+                    response = client.create_tweet(**kwargs)
+                    tweet_id = _tweet_id_from_response(response)
+                    if not tweet_id:
+                        raise XProviderError("X API create_tweet returned no tweet id")
+                except XProviderError as e:
+                    if posted_ids:
+                        raise XProviderPartialPostError(str(e), posted_ids=list(posted_ids)) from e
+                    raise
+                except Exception as e:
+                    if posted_ids:
+                        raise XProviderPartialPostError(str(e), posted_ids=list(posted_ids)) from e
+                    raise XProviderError(str(e)) from e
+                posted_ids.append(tweet_id)
+                reply_to = tweet_id
+            return posted_ids
+        finally:
+            if self._client_factory is None:
+                client.close()
 
     def _client(self, creds: XAccountCredentials) -> Any:
         if self._client_factory:
