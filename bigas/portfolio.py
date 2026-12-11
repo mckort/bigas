@@ -1,7 +1,6 @@
 """Portfolio of Jira projects, GitHub repos, sites, and GA4 properties."""
 from __future__ import annotations
 
-import os
 import re
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
@@ -169,25 +168,19 @@ def known_project_keys() -> List[str]:
 
 def parse_csv_map(raw: str) -> Dict[str, str]:
     """Parse ``KEY:value,KEY2:value2`` into a dict (keys uppercased when they look like Jira keys)."""
-    out: Dict[str, str] = {}
-    for part in (raw or "").split(","):
-        item = part.strip()
-        if not item or ":" not in item:
-            continue
-        key, value = item.split(":", 1)
-        key = key.strip()
-        value = value.strip()
-        if not key or not value:
-            continue
-        out[key] = value
-    return out
+    from bigas.core.config_utils import parse_mapping_env
+
+    return parse_mapping_env(raw, strict=False)
 
 
 def jira_project_keys() -> List[str]:
+    from bigas.core.settings import get_core_config
+
+    cfg = get_core_config()
     raw = (
-        os.environ.get("JIRA_PROJECT_KEYS")
-        or os.environ.get("JIRA_PROJECT_KEY")
-        or os.environ.get("BIGAS_JIRA_AUTOMATION_ALLOWED_PROJECTS")
+        cfg.jira_project_keys
+        or cfg.jira_project_key
+        or cfg.jira_automation_allowed_projects
         or ""
     )
     keys = []
@@ -200,15 +193,19 @@ def jira_project_keys() -> List[str]:
 
 def repo_map() -> Dict[str, str]:
     """Jira key → owner/repo."""
+    from bigas.core.settings import get_core_config
+
     out = dict(DEFAULT_PROJECT_REPOS)
-    parsed = parse_csv_map(os.environ.get("BIGAS_JIRA_PROJECT_REPO_MAP") or "")
+    parsed = get_core_config().jira_project_repo_map
     out.update({k.strip().upper(): v.strip() for k, v in parsed.items()})
     return out
 
 
 def local_path_map() -> Dict[str, str]:
     """Optional Jira key → local checkout path (for operator docs / future local tooling)."""
-    parsed = parse_csv_map(os.environ.get("BIGAS_PROJECT_LOCAL_PATH_MAP") or "")
+    from bigas.core.settings import get_core_config
+
+    parsed = get_core_config().project_local_path_map
     return {k.upper(): v for k, v in parsed.items()}
 
 
@@ -240,7 +237,9 @@ def board_name_migration_target(
 
 def ga4_property_map() -> Dict[str, str]:
     """Jira key or hostname → GA4 property ID."""
-    parsed = parse_csv_map(os.environ.get("BIGAS_GA4_PROPERTY_MAP") or "")
+    from bigas.core.settings import get_core_config
+
+    parsed = get_core_config().ga4_property_map
     out: Dict[str, str] = {}
     for key, value in parsed.items():
         prop = value.replace("properties/", "").strip()
@@ -248,15 +247,17 @@ def ga4_property_map() -> Dict[str, str]:
             continue
         out[key.upper()] = prop
         out[key.lower()] = prop
-    default = (os.environ.get("GA4_PROPERTY_ID") or "").replace("properties/", "").strip()
+    default = get_core_config().ga4_property_id.replace("properties/", "").strip()
     if default and "GPWW" not in out:
         out["GPWW"] = default
     return out
 
 
 def _site_to_project() -> Dict[str, str]:
+    from bigas.core.settings import get_core_config
+
     mapping = dict(DEFAULT_SITE_TO_PROJECT)
-    for url in (os.environ.get("MONITOR_URLS") or "").split(","):
+    for url in get_core_config().monitor_urls.split(","):
         host = url.strip().lower()
         host = re.sub(r"^https?://", "", host).split("/")[0]
         if not host:
@@ -271,8 +272,10 @@ def _site_to_project() -> Dict[str, str]:
 
 def project_name_map() -> Dict[str, str]:
     """Project key → display name. ``BIGAS_PROJECT_NAME_MAP=ACME:Acme Shop,DOCS:Docs site``."""
+    from bigas.core.settings import get_core_config
+
     out = dict(DEFAULT_BRAND_NAMES)
-    parsed = parse_csv_map(os.environ.get("BIGAS_PROJECT_NAME_MAP") or "")
+    parsed = get_core_config().project_name_map
     out.update({k.strip().upper(): v.strip() for k, v in parsed.items() if v.strip()})
     return out
 
@@ -364,8 +367,10 @@ def ga4_hostname_constraint(project_key: Optional[str]) -> Optional[str]:
 
 
 def ga4_property_for_project(project_key: Optional[str]) -> Optional[str]:
+    from bigas.core.settings import get_core_config
+
     if not project_key:
-        default = (os.environ.get("GA4_PROPERTY_ID") or "").replace("properties/", "").strip()
+        default = get_core_config().ga4_property_id.replace("properties/", "").strip()
         return default or None
     mapping = ga4_property_map()
     key = project_key.strip().upper()

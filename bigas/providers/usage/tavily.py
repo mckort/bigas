@@ -10,6 +10,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from bigas.modules.finance.settings import get_finance_config
 from bigas.providers.usage.base import UsageEvent, UsageProvider, usage_provider_enabled
 
 logger = logging.getLogger(__name__)
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 def _tavily_project() -> str:
     return (
-        (os.environ.get("BIGAS_TAVILY_USAGE_PROJECT") or "").strip()
+        (get_finance_config().bigas_tavily_usage_project or "").strip()
         or "vcfieldassistant"
     )
 

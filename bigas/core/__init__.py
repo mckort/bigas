@@ -1,0 +1,1 @@
+"""Shared core configuration and parsing helpers."""

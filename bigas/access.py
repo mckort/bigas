@@ -34,14 +34,16 @@ def resolve_access_mode() -> str:
 
     Defaults to open only for explicit local dev (BIGAS_ENV=local, not on Cloud Run).
     """
-    explicit = (os.environ.get("BIGAS_ACCESS_MODE") or "").strip().lower()
+    from bigas.core.settings import get_core_config
+
+    explicit = (get_core_config().bigas_access_mode or "").strip().lower()
     if explicit:
         if explicit not in ("open", "restricted"):
             raise ValueError("BIGAS_ACCESS_MODE must be either 'open' or 'restricted'.")
         return explicit
 
     is_cloud_run = bool(os.getenv("K_SERVICE"))
-    bigas_env = (os.getenv("BIGAS_ENV") or "").lower().strip()
+    bigas_env = (get_core_config().bigas_env or "").lower().strip()
     is_explicit_local = not is_cloud_run and bigas_env == "local"
     return "open" if is_explicit_local else "restricted"
 
@@ -134,7 +136,9 @@ def verify_scheduled_task_auth(*, task_name: str = "scheduled task"):
 
     header_name = current_app.config.get("BIGAS_ACCESS_HEADER", "X-Bigas-Access-Key")
     expected_keys = current_app.config.get("BIGAS_ACCESS_KEYS") or set()
-    cron_secret = (os.environ.get("CRON_SECRET") or "").strip()
+    from bigas.core.settings import get_core_config
+
+    cron_secret = (get_core_config().cron_secret or "").strip()
 
     provided_key = request.headers.get(header_name) or _extract_bearer_or_header_token()
     cron_provided = _extract_bearer_or_header_token("X-Cron-Secret") or provided_key

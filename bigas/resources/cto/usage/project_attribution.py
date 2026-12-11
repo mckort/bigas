@@ -41,7 +41,9 @@ _REPO_FROM_AGENT_RE = re.compile(
 def gcp_project_to_board_map() -> Dict[str, str]:
     """``BIGAS_USAGE_GCP_PROJECT_MAP=projectId:KEY,…`` overlays the defaults."""
     out = dict(DEFAULT_GCP_PROJECT_TO_BOARD)
-    parsed = parse_csv_map(os.environ.get("BIGAS_USAGE_GCP_PROJECT_MAP") or "")
+    from bigas.modules.finance.settings import get_finance_config
+
+    parsed = get_finance_config().bigas_usage_gcp_project_map
     for gcp_id, key in parsed.items():
         pid = (gcp_id or "").strip()
         board = (key or "").strip().upper()

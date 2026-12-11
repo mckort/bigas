@@ -82,9 +82,12 @@ def _load_access_control_config(app: Flask) -> None:
 
     mode = resolve_access_mode()
 
-    header_name = os.environ.get("BIGAS_ACCESS_HEADER", "X-Bigas-Access-Key").strip() or "X-Bigas-Access-Key"
+    from bigas.core.settings import get_core_config
 
-    raw_keys = os.environ.get("BIGAS_ACCESS_KEYS", "")
+    core = get_core_config()
+    header_name = (core.bigas_access_header or "X-Bigas-Access-Key").strip() or "X-Bigas-Access-Key"
+
+    raw_keys = core.bigas_access_keys
     keys = {k.strip() for k in raw_keys.split(",") if k.strip()}
 
     if mode == "restricted" and not keys:
@@ -112,36 +115,37 @@ def create_app():
     except Exception as e:
         logger.warning("Secrets loader failed (continuing with existing env): %s", e)
 
+    from bigas.modules.config_validation import validate_module_configs
+
+    validate_module_configs()
+
+    from bigas.core.settings import get_core_config
+
+    core_config = get_core_config()
+
     app = Flask(__name__)
 
-    trust_proxy = os.environ.get("TRUST_PROXY_HEADERS", "true").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    )
+    trust_proxy = core_config.trust_proxy()
     if trust_proxy:
         from werkzeug.middleware.proxy_fix import ProxyFix
 
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
     # Check deployment mode
-    deployment_mode = os.environ.get("DEPLOYMENT_MODE", "standalone")
+    deployment_mode = core_config.deployment_mode
 
     # Ensure environment variables are set based on deployment mode
     if deployment_mode == "saas":
         # In SaaS mode, GA4_PROPERTY_ID comes from the SaaS layer per-company
         logger.info("Running in SaaS mode - GA4_PROPERTY_ID will be provided per-request")
     else:
-        if not os.environ.get("GA4_PROPERTY_ID"):
+        if not core_config.ga4_property_id:
             logger.info(
                 "GA4 analytics disabled (GA4_PROPERTY_ID not set); marketing GA4 tools return "
                 "'GA4 not configured' until you set it."
             )
 
-    has_llm_key = any(
-        os.environ.get(name)
-        for name in ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")
-    )
+    has_llm_key = core_config.has_llm_api_key()
     if not has_llm_key:
         logger.warning(
             "No LLM API key set (GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY). "
@@ -182,7 +186,7 @@ def create_app():
         app.register_blueprint(devops_bp)
 
         get_chat_manifest = None
-        if os.environ.get("CHAT_ENABLED", "true").strip().lower() in ("1", "true", "yes"):
+        if core_config.chat_is_enabled():
             from bigas.resources.chat.endpoints import chat_bp, get_manifest as get_chat_manifest
 
             app.register_blueprint(chat_bp)
@@ -199,7 +203,7 @@ def create_app():
         logger.info("Registered email ingest blueprint.")
 
         get_outbound_email_manifest = None
-        if os.environ.get("ENABLE_OUTBOUND_EMAIL", "").strip().lower() in ("1", "true", "yes"):
+        if core_config.outbound_email_enabled():
             from bigas.resources.email.outbound_endpoints import (
                 get_manifest as get_outbound_email_manifest,
                 outbound_email_bp,
