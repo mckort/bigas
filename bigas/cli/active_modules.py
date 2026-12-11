@@ -53,7 +53,7 @@ def active_module_names(
     *,
     manifests: Dict[str, ModuleManifest] | None = None,
 ) -> List[str]:
-    modules = manifests or load_all_manifests()
+    modules = load_all_manifests() if manifests is None else manifests
     source = os.environ if env is None else env
     key_present = "BIGAS_MODULES" in source
     raw = source.get("BIGAS_MODULES") if key_present else None
@@ -64,7 +64,7 @@ def format_bigas_modules_for_env(
     names: List[str], manifests: Dict[str, ModuleManifest] | None = None
 ) -> str:
     """Serialize a module list for ``.env`` (``none`` / ``all`` / CSV)."""
-    modules = manifests or load_all_manifests()
+    modules = load_all_manifests() if manifests is None else manifests
     all_names = sorted(modules.keys())
     cleaned = sorted({n.strip() for n in names if n.strip() in modules}, key=str.lower)
     if not cleaned:

@@ -5,7 +5,12 @@ from pathlib import Path
 
 import pytest
 
+from bigas.cli.active_modules import (
+    active_module_names,
+    format_bigas_modules_for_env,
+)
 from bigas.cli.env_editor import (
+    _placeholder_block,
     ensure_module_placeholders,
     env_keys_in_text,
     env_values_from_path,
@@ -14,7 +19,7 @@ from bigas.cli.env_editor import (
     set_bigas_modules_in_text,
     write_env_text,
 )
-from bigas.modules.registry import get_module, reset_registry_cache_for_tests
+from bigas.modules.registry import EnvVarDeclaration, get_module, reset_registry_cache_for_tests
 
 
 @pytest.fixture(autouse=True)
@@ -83,6 +88,33 @@ def test_bigas_modules_none_when_last_disabled(tmp_path: Path):
     run_modules_disable(env_path=env, name="core")
     assert active_module_names(env_values_from_path(env)) == []
     assert "BIGAS_MODULES=none" in env.read_text(encoding="utf-8")
+
+
+def test_placeholder_block_comments_multiline_hint_and_example():
+    help_lines = _placeholder_block(
+        EnvVarDeclaration(name="EXAMPLE_KEY", help="first line\nsecond line")
+    )
+    assert help_lines == ["# first line", "# second line", "EXAMPLE_KEY="]
+    where_lines = _placeholder_block(
+        EnvVarDeclaration(name="EXAMPLE_KEY", where_to_get="line a\nline b")
+    )
+    assert where_lines == ["# line a", "# line b", "EXAMPLE_KEY="]
+    example_lines = _placeholder_block(
+        EnvVarDeclaration(name="EXAMPLE_KEY", example="one\ntwo")
+    )
+    assert example_lines == ["# example: one", "# example: two", "EXAMPLE_KEY="]
+    rendered = "\n".join(help_lines + where_lines + example_lines)
+    for line in rendered.splitlines():
+        assert line.startswith("#") or line.endswith("=")
+
+
+def test_explicit_empty_manifests_are_not_reloaded(monkeypatch):
+    def boom():
+        raise AssertionError("load_all_manifests should not run")
+
+    monkeypatch.setattr("bigas.cli.active_modules.load_all_manifests", boom)
+    assert active_module_names({}, manifests={}) == []
+    assert format_bigas_modules_for_env(["core", "gateway"], manifests={}) == "none"
 
 
 def test_disable_preserves_secret_values(tmp_path: Path):

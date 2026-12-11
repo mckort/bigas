@@ -40,7 +40,7 @@ def run_doctor_report(
     offline: bool = False,
     module: Optional[str] = None,
 ) -> Dict[str, Any]:
-    if module:
+    if module is not None:
         module = module.strip()
         if module not in load_all_manifests():
             raise KeyError(module)
@@ -48,7 +48,7 @@ def run_doctor_report(
     report = run_checks(offline=offline)
     checks = report["checks"]
     _attach_modules(checks)
-    if module:
+    if module is not None:
         checks = _filter_module(checks, module)
 
     counts = _summarize(checks)

@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List, Tuple
 
 from bigas.cli.active_modules import active_module_names
 from bigas.cli.env_editor import env_values_from_path
@@ -22,10 +23,52 @@ def _env_configured(name: str, env: Dict[str, str]) -> bool:
     return not any(marker in lower for marker in _PLACEHOLDER_MARKERS)
 
 
-def _auth_backend_label() -> str:
+# Keys those resolvers read from ``os.environ``. Callers of ``build_status``
+# pass an env file; the CLI also loads that file, but direct callers do not.
+_AUTH_ENV_KEYS = (
+    "CHAT_AUTH_MODE",
+    "FIREBASE_PROJECT_ID",
+    "GOOGLE_PROJECT_ID",
+    "FIREBASE_SERVICE_ACCOUNT_JSON",
+    "K_SERVICE",
+    "BIGAS_ENV",
+)
+_STORAGE_ENV_KEYS = (
+    "BIGAS_STORAGE_MODE",
+    "CHAT_STORAGE_MODE",
+    "FIREBASE_PROJECT_ID",
+    "GOOGLE_PROJECT_ID",
+    "GOOGLE_CLOUD_PROJECT",
+    "GCLOUD_PROJECT",
+    "GCP_PROJECT",
+)
+
+
+@contextmanager
+def _overlay_environ(env: Dict[str, str], keys: Tuple[str, ...]) -> Iterator[None]:
+    """Apply ``env`` for ``keys``, then restore the process environment."""
+    saved: Dict[str, str | None] = {}
+    try:
+        for key in keys:
+            saved[key] = os.environ.get(key)
+            if key in env:
+                os.environ[key] = env[key]
+            else:
+                os.environ.pop(key, None)
+        yield
+    finally:
+        for key, old in saved.items():
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+
+
+def _auth_backend_label(env: Dict[str, str]) -> str:
     from bigas.chat.auth import chat_auth_mode
 
-    mode = (chat_auth_mode() or "").strip().lower()
+    with _overlay_environ(env, _AUTH_ENV_KEYS):
+        mode = (chat_auth_mode() or "").strip().lower()
     if mode == "firebase":
         return "firebase"
     if mode == "dev":
@@ -33,10 +76,11 @@ def _auth_backend_label() -> str:
     return mode or "auto"
 
 
-def _storage_backend_label() -> str:
+def _storage_backend_label(env: Dict[str, str]) -> str:
     from bigas.storage_mode import resolved_storage_backend
 
-    return resolved_storage_backend()
+    with _overlay_environ(env, _STORAGE_ENV_KEYS):
+        return resolved_storage_backend()
 
 
 def _public_url(env: Dict[str, str]) -> str:
@@ -101,7 +145,12 @@ def _next_step(payload: Dict[str, Any], env: Dict[str, str]) -> str:
         )
 
     url = payload.get("public_url") or ""
-    if not url or "localhost" in url or "127.0.0.1" in url:
+    if (
+        not url
+        or "localhost" in url
+        or "127.0.0.1" in url
+        or "0.0.0.0" in url
+    ):
         return (
             "Deploy and set BIGAS_PUBLIC_URL, then run python scripts/connect_repo.py "
             "for each product repo"
@@ -131,8 +180,8 @@ def build_status(env_path: Path) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "active_modules": active,
         "modules": modules_payload,
-        "storage_backend": _storage_backend_label(),
-        "auth_backend": _auth_backend_label(),
+        "storage_backend": _storage_backend_label(merged),
+        "auth_backend": _auth_backend_label(merged),
         "public_url": _public_url(merged),
     }
     payload["next_step"] = _next_step(payload, merged)

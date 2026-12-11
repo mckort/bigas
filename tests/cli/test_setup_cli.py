@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from bigas.doctor import run_doctor_report
 from bigas.modules.registry import reset_registry_cache_for_tests
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -65,11 +66,16 @@ def test_modules_list_includes_manifests(tmp_path: Path):
 
 def test_modules_enable_and_disable(tmp_path: Path):
     env = tmp_path / ".env"
-    env.write_text("BIGAS_MODULES=core\n", encoding="utf-8")
+    env.write_text(
+        "BIGAS_MODULES=core\nGEMINI_API_KEY=TOP_SECRET\n",
+        encoding="utf-8",
+    )
     enable = _run_bigas_cli(["modules", "enable", "gateway"], env_file=env)
     assert enable.returncode == 0
     assert "gateway" in enable.stdout.lower()
     assert "TOP_SECRET" not in enable.stdout
+    assert "TOP_SECRET" not in enable.stderr
+    assert "TOP_SECRET" in env.read_text(encoding="utf-8")
     text = env.read_text(encoding="utf-8")
     assert "gateway" in get_bigas_modules_from_text(text)
 
@@ -99,6 +105,13 @@ def test_doctor_module_filter_json(tmp_path: Path):
     for check in data["checks"]:
         assert check.get("module") == "gateway"
         assert "fix" in check
+
+
+def test_doctor_rejects_blank_module_name():
+    with pytest.raises(KeyError):
+        run_doctor_report(offline=True, module="")
+    with pytest.raises(KeyError):
+        run_doctor_report(offline=True, module="   ")
 
 
 def test_doctor_unknown_module_exit_code(tmp_path: Path):

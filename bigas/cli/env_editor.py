@@ -83,13 +83,18 @@ def set_bigas_modules_in_text(text: str, modules: List[str]) -> str:
     return out + ("\n" if out else "")
 
 
+def _commented_lines(prefix: str, text: str) -> List[str]:
+    """Prefix every line so a multiline manifest string stays inside comments."""
+    return [f"{prefix}{line}" for line in text.splitlines()]
+
+
 def _placeholder_block(decl: EnvVarDeclaration) -> List[str]:
     lines: List[str] = []
     hint = decl.help or decl.where_to_get
     if hint:
-        lines.append(f"# {hint}")
+        lines.extend(_commented_lines("# ", hint))
     elif decl.example:
-        lines.append(f"# example: {decl.example}")
+        lines.extend(_commented_lines("# example: ", decl.example))
     lines.append(f"{decl.name}=")
     return lines
 
