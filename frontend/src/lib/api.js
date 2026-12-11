@@ -453,6 +453,11 @@ export async function fetchCockpit(part = '', { refreshGoals = false } = {}) {
   return apiFetch(`/api/cockpit${qs ? `?${qs}` : ''}`)
 }
 
+/** Git compare for Ship → Next deploy (merge into ship; does not wait on the board). */
+export async function fetchCockpitFreshness() {
+  return apiFetch('/api/cockpit?part=freshness')
+}
+
 export async function signOffTickets(ticketIds) {
   return apiFetch('/api/cockpit/sign-off', {
     method: 'POST',

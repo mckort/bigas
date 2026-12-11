@@ -1,5 +1,6 @@
 from typing import Dict, List, Optional, Any
 import logging
+from bigas.providers.analytics.ga4 import GA4_NOT_CONFIGURED, ga4_unconfigured_payload
 from bigas.resources.marketing.ga4_service import GA4Service
 from bigas.resources.marketing.marketing_llm_service import MarketingLLMService
 from bigas.resources.marketing.template_service import TemplateService
@@ -64,7 +65,10 @@ class MarketingAnalyticsService:
     
     def run_template_query(self, template_key: str, date_range: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         """Run a template-based query."""
-        return self.template_service.run_template_query(template_key, os.environ["GA4_PROPERTY_ID"], date_range)
+        property_id = os.environ.get("GA4_PROPERTY_ID")
+        if not property_id:
+            return ga4_unconfigured_payload()
+        return self.template_service.run_template_query(template_key, property_id, date_range)
     
     def get_trend_analysis(self, property_id: str, metrics: List[str], dimensions: List[str], 
                           time_frames: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
@@ -82,5 +86,8 @@ class MarketingAnalyticsService:
     
     def answer_traffic_sources(self, date_range: Optional[Dict[str, str]] = None) -> str:
         """Get traffic sources analysis using template and OpenAI."""
-        data = self.template_service.get_traffic_sources_data(os.environ["GA4_PROPERTY_ID"], date_range)
-        return self.marketing_llm_service.generate_traffic_sources_analysis(data) 
+        property_id = os.environ.get("GA4_PROPERTY_ID")
+        if not property_id:
+            return GA4_NOT_CONFIGURED
+        data = self.template_service.get_traffic_sources_data(property_id, date_range)
+        return self.marketing_llm_service.generate_traffic_sources_analysis(data)

@@ -145,6 +145,21 @@ def instance_checks() -> List[Check]:
     else:
         checks.append(Check("chat_mode", "ok", f"Chat auth {auth} with persistent {storage_backend} storage"))
 
+    from bigas.chat.auth import chat_admin_emails, chat_auth_mode
+
+    if chat_auth_mode() == "firebase" and not chat_admin_emails():
+        checks.append(
+            Check(
+                "chat_admin_emails",
+                "fail",
+                "CHAT_ADMIN_EMAILS is required when using Firebase auth.",
+                "Set CHAT_ADMIN_EMAILS to at least one owner email (comma-separated). "
+                "Dev tokens are not accepted in Firebase mode.",
+            )
+        )
+    elif chat_auth_mode() == "firebase":
+        checks.append(Check("chat_admin_emails", "ok", "CHAT_ADMIN_EMAILS set for Firebase auth"))
+
     if _set("BIGAS_ACCESS_KEYS"):
         checks.append(Check("access_keys", "ok", "BIGAS_ACCESS_KEYS set (GitHub workflows use one as BIGAS_API_KEY)"))
     else:
@@ -170,6 +185,40 @@ def instance_checks() -> List[Check]:
     else:
         checks.append(Check("public_url", "ok", f"Public URL {url}"))
 
+    from bigas.access import resolve_access_mode
+
+    try:
+        access_mode = resolve_access_mode()
+    except ValueError as exc:
+        # An invalid BIGAS_ACCESS_MODE must be a doctor failure, not a crash.
+        checks.append(
+            Check(
+                "access_mode",
+                "fail",
+                str(exc),
+                "Set BIGAS_ACCESS_MODE=open or BIGAS_ACCESS_MODE=restricted.",
+            )
+        )
+        access_mode = None
+
+    if access_mode is not None:
+        if url and "localhost" not in url and "127.0.0.1" not in url:
+            if access_mode == "open":
+                checks.append(
+                    Check(
+                        "access_mode",
+                        "fail",
+                        "BIGAS_PUBLIC_URL points at a public host but BIGAS_ACCESS_MODE resolves to open.",
+                        "Set BIGAS_ACCESS_MODE=restricted and BIGAS_ACCESS_KEYS before exposing Bigas on the internet.",
+                    )
+                )
+            else:
+                checks.append(Check("access_mode", "ok", f"Access mode {access_mode} on public URL"))
+        elif access_mode == "open":
+            checks.append(Check("access_mode", "info", "Access mode open (fine for local BIGAS_ENV=local)."))
+        else:
+            checks.append(Check("access_mode", "ok", f"Access mode {access_mode}"))
+
     for name, why, fix in (
         ("GITHUB_TOKEN", "PR review comments, merges, release branches and deploy dispatch", "Fine-grained PAT on the product repos: Contents, Pull requests, Actions, Workflows read/write; Administration read for checks."),
         ("CURSOR_API_KEY", "In Progress (AI) → PR and review autofix", "Cursor dashboard → Integrations → API key."),
@@ -194,8 +243,7 @@ def instance_checks() -> List[Check]:
     from bigas.gateway.service import gateway_enabled
 
     if gateway_enabled():
-        mode = (os.environ.get("BIGAS_ACCESS_MODE") or "open").strip().lower()
-        if mode != "restricted" or not _set("BIGAS_ACCESS_KEYS"):
+        if access_mode != "restricted" or not _set("BIGAS_ACCESS_KEYS"):
             checks.append(
                 Check(
                     "agent_gateway",

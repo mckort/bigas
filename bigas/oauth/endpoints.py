@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 from flask import Flask, Response, jsonify, request
 
-from bigas.chat.auth import authenticate_request, is_chat_allowed, verify_dev_token, verify_firebase_token
+from bigas.chat.auth import authenticate_request
 from bigas.mcp_urls import mcp_public_base_url, mcp_resource_url
 from bigas.oauth import service
 
@@ -70,10 +70,6 @@ def _identity_from_request(body: dict[str, Any]):
     token = auth_header[7:].strip() if auth_header.startswith("Bearer ") else ""
     if token and token in _access_keys():
         return {"uid": "access-key", "email": "mcp-access-key@bigas.local"}, None
-    if token:
-        user = verify_firebase_token(token) or verify_dev_token(token)
-        if user and is_chat_allowed(user):
-            return user, None
     return None, err or (jsonify({"error": "Sign in with your Bigas account or access key."}), 401)
 
 

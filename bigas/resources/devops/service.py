@@ -1,8 +1,10 @@
 """DevOps deployment services: risk assessment, workflow triggers, health checks."""
 from __future__ import annotations
 
+import json
 import logging
 import os
+import re
 import tempfile
 import time
 import zipfile
@@ -60,6 +62,13 @@ _OTHER_RISKY_TOKENS: tuple[str, ...] = (
     "prod",
 )
 
+# Longer tokens first so "production" wins over a bare "prod" segment when both
+# could apply; optional trailing "s" covers secrets/credentials folders.
+_OTHER_RISKY_TOKEN_RE = [
+    (token, re.compile(rf"(?<![a-z0-9]){re.escape(token)}s?(?![a-z0-9])"))
+    for token in sorted(_OTHER_RISKY_TOKENS, key=len, reverse=True)
+]
+
 _FINDING_CATEGORY_LABELS: Dict[str, str] = {
     "database_migration": "database migration",
     "dependency_change": "dependency / lockfile",
@@ -69,21 +78,247 @@ _FINDING_CATEGORY_LABELS: Dict[str, str] = {
 
 _RISK_RATIONALE_INSTRUCTIONS = (
     "You explain elevated deployment risk to a human who must say yes or no. "
-    "Use the flagged files and match reasons. Say what specifically raised the "
-    "risk, what could go wrong in production if those changes are wrong, and "
-    "when a path heuristic looks like a false positive (for example 'prod' or "
-    "'production' inside a UI or test path) say that clearly. Do not change or "
-    "contradict the stated risk level. No preamble, no bullet list, no "
-    "\"as an AI\". Under 120 words. Speak directly."
+    "Use the flagged files, match reasons, and any second-pass change review "
+    "(what changed and why it is risky). Say what specifically raised the "
+    "risk and what could go wrong in production if those changes are wrong. "
+    "Do not change or contradict the stated risk level. No preamble, no "
+    "bullet list, no \"as an AI\". Under 120 words. Speak directly."
 )
+
+_CHANGE_REVIEW_INSTRUCTIONS = (
+    "You review candidate deploy-risk files. For each file, decide whether "
+    "the actual diff is a real production risk (schema, secrets, credentials, "
+    "deploy/infra config, lockfile/dependency that can break runtime) or a "
+    "false positive (product code, UI, tests, docs, rename-only, comments). "
+    "Reply with ONLY a JSON array. Each item: "
+    '{"path":"...","risky":true|false,"change_summary":"one short sentence '
+    'of what changed","why":"one short sentence why risky or not"}. '
+    "Include every path you were given. No markdown fences."
+)
+
+_PATCH_REVIEW_MAX_CHARS = 6000
+_PATCH_REVIEW_TOTAL_MAX_CHARS = 24000
+# One JSON row is a path plus two short sentences. 900 covered a handful of
+# files; more candidates need a larger completion or the array is cut off and
+# the whole batch fails closed.
+_CHANGE_REVIEW_MAX_TOKENS_FLOOR = 900
+_CHANGE_REVIEW_TOKENS_PER_FILE = 180
+_CHANGE_REVIEW_MAX_TOKENS_CAP = 8192
+# Suffix is "\n…(truncated)". Budgets at or below this cannot hold a prefix
+# plus that suffix; ``text[: max_chars - 20]`` would be a negative slice and
+# would keep almost the entire patch.
+_PATCH_SNIPPET_MIN_BUDGET = 20
+
+
+def _path_for_token_match(path: str) -> str:
+    """Normalize a path so camelCase and separators become token boundaries.
+
+    ``ProductionMetrics.tsx`` → ``…/production/metrics.tsx`` so ``production``
+    matches, while ``product/…`` still does not match the short token ``prod``.
+    ``PRODMetrics.tsx`` → ``…/prod/metrics.tsx`` so an acronym prefix matches too.
+    """
+    raw = (path or "").replace("\\", "/")
+    if not raw:
+        return ""
+    split = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1/\2", raw)
+    split = re.sub(r"([a-z0-9])([A-Z])", r"\1/\2", split)
+    return split.lower()
 
 
 def _other_risky_token(path: str) -> Optional[str]:
-    lower = (path or "").lower()
-    for token in _OTHER_RISKY_TOKENS:
-        if token in lower:
+    """Return a secrets/prod path token when it appears as its own segment.
+
+    ``product/...`` must not match ``prod``; ``secrets/`` and ``prod.env`` must.
+    """
+    haystack = _path_for_token_match(path)
+    if not haystack:
+        return None
+    for token, pattern in _OTHER_RISKY_TOKEN_RE:
+        if pattern.search(haystack):
             return token
     return None
+
+
+def _change_review_max_tokens(candidate_count: int) -> int:
+    """Output budget grows with the number of flagged files."""
+    needed = max(1, candidate_count) * _CHANGE_REVIEW_TOKENS_PER_FILE
+    return min(
+        _CHANGE_REVIEW_MAX_TOKENS_CAP,
+        max(_CHANGE_REVIEW_MAX_TOKENS_FLOOR, needed),
+    )
+
+
+def _truncate_patch(patch: str, *, max_chars: int = _PATCH_REVIEW_MAX_CHARS) -> str:
+    text = (patch or "").strip()
+    if len(text) <= max_chars:
+        return text
+    # A budget this small cannot hold a snippet. A negative slice would return
+    # almost the whole patch and blow the prompt budget.
+    if max_chars <= _PATCH_SNIPPET_MIN_BUDGET:
+        return ""
+    return text[: max_chars - _PATCH_SNIPPET_MIN_BUDGET].rstrip() + "\n…(truncated)"
+
+
+def _parse_change_review_json(raw: str) -> List[Dict[str, Any]]:
+    text = (raw or "").strip()
+    if not text:
+        return []
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("[")
+        end = text.rfind("]")
+        if start < 0 or end <= start:
+            return []
+        try:
+            data = json.loads(text[start : end + 1])
+        except json.JSONDecodeError:
+            return []
+    if not isinstance(data, list):
+        return []
+    return [row for row in data if isinstance(row, dict)]
+
+
+def build_change_review_prompt(
+    candidates: List[Dict[str, Any]],
+) -> Tuple[str, FrozenSet[str]]:
+    """User prompt, plus paths whose diffs were actually included.
+
+    Paths missing from the set (empty patch, binary, or over the char budget)
+    were not inspected. Callers must fail closed on those paths.
+    """
+    lines = [
+        "Review these candidate risk files. Decide if each change is truly "
+        "risky for a production deploy.",
+        "",
+    ]
+    budget = _PATCH_REVIEW_TOTAL_MAX_CHARS
+    inspected: set[str] = set()
+    for item in candidates:
+        path = (item.get("path") or "").strip()
+        if not path:
+            continue
+        category = (item.get("category") or "").strip()
+        label = _FINDING_CATEGORY_LABELS.get(category, category or "risky")
+        reason = (item.get("reason") or "").strip()
+        change = (item.get("change") or "modified").strip() or "modified"
+        lines.append(f"### `{path}`")
+        lines.append(f"Category: {label}")
+        lines.append(f"Status: {change}")
+        if reason:
+            lines.append(f"Path flag: {reason}")
+        patch = _truncate_patch(str(item.get("patch") or ""))
+        use = ""
+        if patch and len(patch) <= budget:
+            use = patch
+        elif patch and budget > _PATCH_SNIPPET_MIN_BUDGET:
+            use = _truncate_patch(patch, max_chars=budget)
+        if use:
+            budget -= len(use)
+            inspected.add(path)
+            lines.append("Diff:")
+            lines.append(use)
+        else:
+            lines.append("Diff: (not available — binary, too large, or omitted)")
+        lines.append("")
+    lines.append("Return the JSON array now.")
+    return "\n".join(lines), frozenset(inspected)
+
+
+def review_flagged_risk_changes(
+    candidates: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Second pass: keep only changes that are actually deploy-risky.
+
+    Each returned row includes ``risky``, ``reviewed``, ``change_summary``, and
+    ``assessment`` (why). Fail closed (``risky=True``, ``reviewed=False``) when
+    the LLM is unavailable or the diff was not included in the prompt. An
+    inspected diff stays risky unless the model returns an explicit boolean
+    ``false`` — a missing or null ``risky`` does not clear the file.
+    """
+    if not candidates:
+        return []
+
+    by_path = {
+        (row.get("path") or "").strip(): row
+        for row in candidates
+        if (row.get("path") or "").strip()
+    }
+    prompt, inspected = build_change_review_prompt(candidates)
+    try:
+        from bigas.llm.factory import get_llm_client
+        from bigas.llm.limits import cap_output_tokens
+
+        llm, model = get_llm_client(feature="chat")
+        max_tokens = cap_output_tokens(
+            model, _change_review_max_tokens(len(by_path))
+        )
+        raw = (
+            llm.complete(
+                [
+                    {"role": "system", "content": _CHANGE_REVIEW_INSTRUCTIONS},
+                    {"role": "user", "content": prompt},
+                ],
+                max_tokens=max_tokens,
+                temperature=0.1,
+            )
+            or ""
+        ).strip()
+        parsed = _parse_change_review_json(raw)
+    except Exception:
+        logger.warning("Deploy risk change review failed", exc_info=True)
+        parsed = []
+
+    assessments: Dict[str, Dict[str, Any]] = {}
+    for row in parsed:
+        path = (row.get("path") or "").strip()
+        if not path or path not in by_path:
+            continue
+        assessments[path] = row
+
+    out: List[Dict[str, Any]] = []
+    for item in candidates:
+        path = (item.get("path") or "").strip()
+        if not path:
+            continue
+        reviewed_row = dict(item)
+        hit = assessments.get(path)
+        # No model row, or the diff never made it into the prompt (binary,
+        # omitted by GitHub, or past the char budget). Do not accept a clear.
+        if hit is None or path not in inspected:
+            reviewed_row["risky"] = True
+            reviewed_row["reviewed"] = False
+            reviewed_row["change_summary"] = (
+                f"{(item.get('change') or 'modified').strip() or 'modified'} `{path}`"
+            )
+            if path not in inspected:
+                fallback = "path flagged; diff was not available to review"
+            else:
+                fallback = "path flagged; change review unavailable"
+            reviewed_row["assessment"] = (item.get("reason") or "").strip() or fallback
+            out.append(reviewed_row)
+            continue
+        # Only an explicit boolean false clears the file. null / omitted stays risky.
+        risky = hit.get("risky") is not False
+        why = str(hit.get("why") or "").strip()
+        summary = str(hit.get("change_summary") or "").strip()
+        reviewed_row["risky"] = risky
+        reviewed_row["reviewed"] = True
+        reviewed_row["change_summary"] = summary or (
+            f"{(item.get('change') or 'modified').strip() or 'modified'} `{path}`"
+        )
+        reviewed_row["assessment"] = why or (
+            "reviewed as risky" if risky else "reviewed as not a deploy risk"
+        )
+        out.append(reviewed_row)
+    return out
 
 
 def _classify_file(path: str) -> Tuple[Optional[str], Optional[str]]:
@@ -119,7 +354,7 @@ def _finding_flag_reason(
     if category == "other_risky":
         token = _other_risky_token(filename)
         if token:
-            return f"path contains '{token}'"
+            return f"path segment matches '{token}'"
         return "heuristic path match"
     if pattern:
         return f"path matches '{pattern}'"
@@ -156,6 +391,8 @@ def build_risk_rationale_prompt(risk: Dict[str, Any]) -> str:
             label = _FINDING_CATEGORY_LABELS.get(category, category or "risky")
             reason = (item.get("reason") or "").strip()
             change = (item.get("change") or "").strip()
+            change_summary = (item.get("change_summary") or "").strip()
+            assessment = (item.get("assessment") or "").strip()
             bit = f"- `{path}` ({label}"
             if change:
                 bit += f", {change}"
@@ -163,6 +400,10 @@ def build_risk_rationale_prompt(risk: Dict[str, Any]) -> str:
                 bit += f"; {reason}"
             bit += ")"
             lines.append(bit)
+            if change_summary:
+                lines.append(f"  Change: {change_summary}")
+            if assessment:
+                lines.append(f"  Why risky: {assessment}")
     else:
         findings = risk.get("findings") or {}
         if isinstance(findings, dict):
@@ -764,13 +1005,7 @@ def check_deployment_risk(
     else:
         base_display = f"(no production version) → {head}"
 
-    findings: Dict[str, List[str]] = {
-        "database_migration": [],
-        "dependency_change": [],
-        "infrastructure_config": [],
-        "other_risky": [],
-    }
-    finding_details: List[Dict[str, str]] = []
+    candidates: List[Dict[str, Any]] = []
     seen_finding_paths: set[str] = set()
     for item in files:
         if not isinstance(item, dict):
@@ -783,21 +1018,41 @@ def check_deployment_risk(
             category = "other_risky"
         if not category:
             continue
-        if category not in findings:
-            findings[category] = []
-        if filename not in findings[category]:
-            findings[category].append(filename)
         if filename in seen_finding_paths:
             continue
         seen_finding_paths.add(filename)
-        finding_details.append(
+        candidates.append(
             {
                 "path": filename,
                 "category": category,
                 "reason": _finding_flag_reason(filename, category, pattern),
                 "change": (item.get("status") or "modified").strip() or "modified",
+                "patch": (item.get("patch") or "").strip(),
             }
         )
+
+    reviewed = review_flagged_risk_changes(candidates) if candidates else []
+    dismissed = [row for row in reviewed if not row.get("risky")]
+    finding_details = [row for row in reviewed if row.get("risky")]
+    # Patches are only for the second-pass review; drop them from the API payload.
+    for row in finding_details:
+        row.pop("patch", None)
+
+    findings: Dict[str, List[str]] = {
+        "database_migration": [],
+        "dependency_change": [],
+        "infrastructure_config": [],
+        "other_risky": [],
+    }
+    for row in finding_details:
+        category = (row.get("category") or "").strip()
+        path = (row.get("path") or "").strip()
+        if not category or not path:
+            continue
+        if category not in findings:
+            findings[category] = []
+        if path not in findings[category]:
+            findings[category].append(path)
 
     migration_count = len(findings["database_migration"])
     warnings: List[str] = []
@@ -809,6 +1064,10 @@ def check_deployment_risk(
         warnings.append(f"{len(findings['infrastructure_config'])} deploy/infrastructure config change(s)")
     if findings["other_risky"]:
         warnings.append(f"{len(findings['other_risky'])} other potentially risky file(s)")
+    if dismissed:
+        warnings.append(
+            f"{len(dismissed)} path-flagged file(s) cleared after change review"
+        )
 
     if compare_errors:
         warnings.extend(compare_errors)
@@ -877,6 +1136,10 @@ def check_deployment_risk(
         summary_parts.append("No migration or critical config changes detected.")
     if risk_level != "low":
         summary_parts.append("Confirm with the user before deploying.")
+    elif dismissed and not compare_failed:
+        summary_parts.append(
+            "Path heuristics matched files that change review cleared as non-risky."
+        )
 
     base_ref_out = (
         explicit_base
@@ -885,6 +1148,12 @@ def check_deployment_risk(
         or prod_app_tag
         or (bases[0][1] if bases else None)
     )
+
+    dismissed_details: List[Dict[str, Any]] = []
+    for row in dismissed:
+        cleaned = dict(row)
+        cleaned.pop("patch", None)
+        dismissed_details.append(cleaned)
 
     result: Dict[str, Any] = {
         "status": "ok",
@@ -904,6 +1173,7 @@ def check_deployment_risk(
         "warnings": warnings,
         "findings": findings,
         "finding_details": finding_details,
+        "dismissed_findings": dismissed_details,
         "no_prod_version": no_prod_version,
         "compare_failed": compare_failed,
         "workflows_configured": target.workflows,

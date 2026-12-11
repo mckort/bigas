@@ -19,6 +19,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV_PATH = os.path.join(REPO_ROOT, ".env")
 
 MVP_DEFAULTS = {
+    "BIGAS_ENV": "local",
     "SECRET_MANAGER": "false",
     "FLASK_ENV": "development",
     "FLASK_DEBUG": "false",
