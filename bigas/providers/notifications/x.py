@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import json
 import logging
+import mimetypes
 import os
 import re
+import time
 from dataclasses import dataclass
 from io import BytesIO
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from bigas.providers.notifications.base import NotificationChannel
@@ -19,6 +22,10 @@ logger = logging.getLogger(__name__)
 
 TWEET_MAX_CHARS = 280
 MAX_MEDIA_PER_TWEET = 4
+MEDIA_UPLOAD_URL = "https://upload.twitter.com/1.1/media/upload.json"
+MEDIA_METADATA_URL = "https://upload.twitter.com/1.1/media/metadata/create.json"
+CREATE_TWEET_URL = "https://api.x.com/2/tweets"
+MEDIA_CHUNK_BYTES = 4 * 1024 * 1024
 
 
 class XProviderError(RuntimeError):
@@ -40,6 +47,163 @@ class XAccountCredentials:
     api_secret: str
     access_token: str
     access_secret: str
+
+
+def _oauth_session(creds: XAccountCredentials):
+    try:
+        from requests_oauthlib import OAuth1Session
+    except ImportError as e:
+        raise XProviderError(
+            "requests-oauthlib is required to post to X. Install it via requirements.txt."
+        ) from e
+    return OAuth1Session(
+        client_key=creds.api_key,
+        client_secret=creds.api_secret,
+        resource_owner_key=creds.access_token,
+        resource_owner_secret=creds.access_secret,
+    )
+
+
+def _raise_for_response(resp: Any, *, context: str) -> None:
+    try:
+        resp.raise_for_status()
+    except Exception as e:
+        detail = ""
+        try:
+            detail = (resp.text or "")[:500]
+        except Exception:
+            pass
+        msg = context if not detail else f"{context}: {detail}"
+        raise XProviderError(msg) from e
+
+
+class XTweetClient:
+    """X API v2 tweet creation via OAuth 1.0a user context."""
+
+    def __init__(self, creds: XAccountCredentials) -> None:
+        self._session = _oauth_session(creds)
+
+    def create_tweet(self, **kwargs: Any) -> Any:
+        body: Dict[str, Any] = {"text": kwargs["text"]}
+        reply_to = kwargs.get("in_reply_to_tweet_id")
+        if reply_to:
+            body["reply"] = {"in_reply_to_tweet_id": str(reply_to)}
+        media_ids = kwargs.get("media_ids")
+        if media_ids:
+            body["media"] = {"media_ids": [str(mid) for mid in media_ids]}
+        resp = self._session.post(CREATE_TWEET_URL, json=body)
+        _raise_for_response(resp, context="X API create_tweet failed")
+        payload = resp.json()
+        data = payload.get("data") if isinstance(payload, dict) else None
+        return SimpleNamespace(data=data if isinstance(data, dict) else payload)
+
+
+class XMediaClient:
+    """X API v1.1 media upload (simple and chunked) plus alt-text metadata."""
+
+    def __init__(self, creds: XAccountCredentials) -> None:
+        self._session = _oauth_session(creds)
+
+    def media_upload(self, **kwargs: Any) -> Any:
+        filename = (kwargs.get("filename") or "media").strip() or "media"
+        file_obj = kwargs.get("file")
+        media_category = (kwargs.get("media_category") or "").strip()
+        chunked = bool(kwargs.get("chunked"))
+        if file_obj is None:
+            raise XProviderError("X media upload requires file bytes")
+        payload = file_obj.read() if hasattr(file_obj, "read") else bytes(file_obj or b"")
+        if not payload:
+            raise XProviderError("X media upload received empty file")
+        if chunked:
+            media_id = self._chunked_upload(payload, filename, media_category)
+        else:
+            media_id = self._simple_upload(payload, filename, media_category)
+        return SimpleNamespace(media_id_string=media_id)
+
+    def create_media_metadata(self, media_id: str, alt_text: str) -> None:
+        body = {"media_id": str(media_id), "alt_text": {"text": str(alt_text)}}
+        resp = self._session.post(MEDIA_METADATA_URL, json=body)
+        _raise_for_response(resp, context="X media metadata failed")
+
+    def _guess_media_type(self, filename: str) -> str:
+        mime, _ = mimetypes.guess_type(filename)
+        return (mime or "application/octet-stream").split(";", 1)[0].strip().lower()
+
+    def _simple_upload(self, data: bytes, filename: str, media_category: str) -> str:
+        files = {"media": (filename, BytesIO(data))}
+        form: Dict[str, str] = {}
+        if media_category:
+            form["media_category"] = media_category
+        resp = self._session.post(MEDIA_UPLOAD_URL, data=form or None, files=files)
+        _raise_for_response(resp, context="X media upload failed")
+        return _media_id_from_json(resp.json())
+
+    def _chunked_upload(self, data: bytes, filename: str, media_category: str) -> str:
+        media_type = self._guess_media_type(filename)
+        init_data: Dict[str, str] = {
+            "command": "INIT",
+            "total_bytes": str(len(data)),
+            "media_type": media_type,
+        }
+        if media_category:
+            init_data["media_category"] = media_category
+        resp = self._session.post(MEDIA_UPLOAD_URL, data=init_data)
+        _raise_for_response(resp, context="X chunked media INIT failed")
+        media_id = _media_id_from_json(resp.json())
+        segment_index = 0
+        offset = 0
+        while offset < len(data):
+            chunk = data[offset : offset + MEDIA_CHUNK_BYTES]
+            files = {"media": (filename, BytesIO(chunk))}
+            append_data = {
+                "command": "APPEND",
+                "media_id": media_id,
+                "segment_index": str(segment_index),
+            }
+            resp = self._session.post(MEDIA_UPLOAD_URL, data=append_data, files=files)
+            _raise_for_response(resp, context="X chunked media APPEND failed")
+            segment_index += 1
+            offset += len(chunk)
+        finalize_data = {"command": "FINALIZE", "media_id": media_id}
+        resp = self._session.post(MEDIA_UPLOAD_URL, data=finalize_data)
+        _raise_for_response(resp, context="X chunked media FINALIZE failed")
+        finalized = resp.json()
+        processing = finalized.get("processing_info") if isinstance(finalized, dict) else None
+        if isinstance(processing, dict):
+            self._wait_for_processing(media_id, processing)
+        return media_id
+
+    def _wait_for_processing(self, media_id: str, processing: Dict[str, Any]) -> None:
+        state = str(processing.get("state") or "").lower()
+        checks = 0
+        while state in {"pending", "in_progress"} and checks < 60:
+            wait_secs = int(processing.get("check_after_secs") or 1)
+            time.sleep(max(wait_secs, 1))
+            resp = self._session.post(
+                MEDIA_UPLOAD_URL,
+                data={"command": "STATUS", "media_id": media_id},
+            )
+            _raise_for_response(resp, context="X media processing STATUS failed")
+            body = resp.json()
+            processing = body.get("processing_info") if isinstance(body, dict) else {}
+            if not isinstance(processing, dict):
+                return
+            state = str(processing.get("state") or "").lower()
+            if state == "failed":
+                err = processing.get("error") or {}
+                raise XProviderError(
+                    f"X media processing failed: {err.get('message') or err}"
+                )
+            checks += 1
+
+
+def _media_id_from_json(payload: Any) -> str:
+    if not isinstance(payload, dict):
+        raise XProviderError("X media upload returned unexpected response")
+    media_id = _media_id_from_response(payload)
+    if not media_id:
+        raise XProviderError("X media upload returned no media id")
+    return media_id
 
 
 def parse_account_names(raw: Optional[str] = None) -> List[str]:
@@ -291,7 +455,6 @@ class XProvider(NotificationChannel):
         if category == "tweet_gif":
             upload_kwargs["chunked"] = True
         try:
-            # tweepy.API.media_upload accepts a file-like object via ``file``.
             media = api.media_upload(**upload_kwargs)
         except Exception as e:
             raise XProviderError(f"X media upload failed: {e}") from e
@@ -353,35 +516,12 @@ class XProvider(NotificationChannel):
     def _client(self, creds: XAccountCredentials) -> Any:
         if self._client_factory:
             return self._client_factory(creds)
-        try:
-            import tweepy
-        except ImportError as e:
-            raise XProviderError(
-                "tweepy is required to post to X. Install it via requirements.txt."
-            ) from e
-        return tweepy.Client(
-            consumer_key=creds.api_key,
-            consumer_secret=creds.api_secret,
-            access_token=creds.access_token,
-            access_token_secret=creds.access_secret,
-        )
+        return XTweetClient(creds)
 
     def _media_api(self, creds: XAccountCredentials) -> Any:
         if self._media_api_factory:
             return self._media_api_factory(creds)
-        try:
-            import tweepy
-        except ImportError as e:
-            raise XProviderError(
-                "tweepy is required to post to X. Install it via requirements.txt."
-            ) from e
-        auth = tweepy.OAuth1UserHandler(
-            creds.api_key,
-            creds.api_secret,
-            creds.access_token,
-            creds.access_secret,
-        )
-        return tweepy.API(auth)
+        return XMediaClient(creds)
 
 
 def _tweet_id_from_response(response: Any) -> str:
