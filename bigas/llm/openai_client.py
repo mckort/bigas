@@ -56,7 +56,7 @@ class OpenAILLMClient(LLMClient):
             create_kwargs["temperature"] = temperature
         if max_tokens is not None:
             if uses_max_completion_tokens(self._model):
-                # openai==1.3.0 rejects max_completion_tokens as a kwarg; extra_body is supported.
+                # Some OpenAI SDK versions reject max_completion_tokens as a kwarg; extra_body works.
                 extra = dict(create_kwargs.get("extra_body") or {})
                 extra["max_completion_tokens"] = max_tokens
                 create_kwargs["extra_body"] = extra
