@@ -146,6 +146,10 @@ def create_app():
     # Load simple access control configuration (open vs restricted)
     _load_access_control_config(app)
 
+    from bigas.chat.auth import validate_chat_auth_config
+
+    validate_chat_auth_config()
+
     from bigas.gateway.service import gateway_enabled, validate_gateway_config
 
     validate_gateway_config(app.config["BIGAS_ACCESS_MODE"])
