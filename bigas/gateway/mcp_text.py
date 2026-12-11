@@ -56,7 +56,7 @@ def _format_comments_block(comments: Any) -> str:
             prefix += f" @ {when}"
         prefix += "]: "
         lines.append(prefix + body.replace("\n", " "))
-    if len(lines) == 1:
+    if len(lines) <= 2:
         return ""
     return "\n".join(lines)
 
@@ -147,7 +147,9 @@ def format_mcp_tool_response_text(tool_name: str, body: Dict[str, Any]) -> Optio
 
     if name == "comment_ticket" and body.get("ok") and body.get("key"):
         key = body["key"]
-        preview = clip_text(body.get("comment_preview") or body.get("comment", {}).get("body"), 200)
+        comment = body.get("comment")
+        comment_body = comment.get("body") if isinstance(comment, dict) else None
+        preview = clip_text(body.get("comment_preview") or comment_body, 200)
         if preview:
             return f"Added comment to {key}: {preview}"
         return f"Added comment to {key}"

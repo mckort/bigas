@@ -163,6 +163,7 @@ _JIRA_RESULT_KEYS = {
     "summary",
     "status",
     "description",
+    "labels",
     "source",
 }
 
@@ -198,6 +199,7 @@ class _FakeJiraClient:
                 "summary": "Existing title",
                 "status": {"name": status_name},
                 "description": "Stored body",
+                "labels": ["kept"],
             },
         }
 
@@ -236,6 +238,8 @@ def test_jira_update_description_returns_current_status(monkeypatch):
     assert result["status"] == "To Do"
     assert result["description"] == "## New brief\n\nDo the thing."
     assert result["summary"] == "Existing title"
+    assert result["title"] == "Existing title"
+    assert result["labels"] == ["kept"]
     assert result["url"] == "https://example.atlassian.net/browse/VFA-48"
     client = created["client"]
     assert client.transitions == []
@@ -268,7 +272,52 @@ def test_jira_update_keeps_written_fields_when_reread_fails(monkeypatch):
     assert result["description"] == "Replacement body"
     assert result["status"] is None
     assert result["summary"] == "VFA-48"
+    assert result["title"] == "VFA-48"
+    assert result["labels"] == []
     assert result["url"] == "https://example.atlassian.net/browse/VFA-48"
+
+
+def test_jira_label_update_reads_labels_in_snapshot(monkeypatch):
+    calls = []
+    written = {}
+
+    class Client(_FakeJiraClient):
+        def get_issue(self, issue_key, *, fields=None, expand=None):
+            calls.append(list(fields or []))
+            labels = ["old"] if len(calls) == 1 else ["fas-1"]
+            return {
+                "key": issue_key,
+                "fields": {
+                    "summary": "Existing title",
+                    "status": {"name": "To Do"},
+                    "description": "Stored body",
+                    "labels": labels,
+                },
+            }
+
+        def update_labels(self, issue_key, labels):
+            written["labels"] = list(labels)
+
+    monkeypatch.setattr("bigas.tickets.config.use_internal_board", lambda: False)
+    monkeypatch.setattr(
+        "bigas.resources.product.update_ticket.JiraClient",
+        Client,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.product.update_ticket.JiraConfig",
+        _FakeJiraConfig,
+    )
+    result = UpdateTicketService().update(
+        issue_key="VFA-48",
+        labels=["fas-1"],
+        labels_set=True,
+    )
+    assert result["labels"] == ["fas-1"]
+    assert result["summary"] == "Existing title"
+    assert written["labels"] == ["fas-1"]
+    assert len(calls) == 2
+    assert calls[0] == ["labels"]
+    assert "labels" in calls[1]
 
 
 def test_update_rejects_missing_status_and_description():

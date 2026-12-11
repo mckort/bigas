@@ -792,6 +792,19 @@ def publish_external_channel_tool():
         return jsonify({"error": sanitize_error_message(str(e))}), 500
 
 
+def _optional_label_list(data, field):
+    """Return ``(labels, error)``. Absent or null is ``(None, None)``.
+
+    A non-list value is an error so a string is not silently ignored.
+    """
+    if not isinstance(data, dict) or field not in data or data.get(field) is None:
+        return None, None
+    raw = data.get(field)
+    if isinstance(raw, (list, tuple)):
+        return list(raw), None
+    return None, f"{field} must be a list"
+
+
 @product_bp.route('/create_ticket', methods=['POST'])
 @product_bp.route('/create_jira_issue', methods=['POST'])
 @require_bigas_access_key
@@ -825,8 +838,9 @@ def create_ticket():
 
     issue_type = normalize_issue_type(data.get("issue_type"))
     marketing = request_flag(data, "marketing", False)
-    raw_labels = data.get("labels")
-    labels = list(raw_labels) if isinstance(raw_labels, (list, tuple)) else None
+    labels, label_error = _optional_label_list(data, "labels")
+    if label_error:
+        return jsonify({"ok": False, "error": label_error}), 400
     parent_epic_key = str(data.get("parent_epic_key") or "").strip() or None
     user_id = str(data.get("user_id") or "").strip() or None
     status = str(data.get("status") or "").strip() or None
@@ -873,19 +887,24 @@ def create_ticket():
 @require_bigas_access_key
 def update_ticket():
     """
-    Update an existing ticket's board column, description, and/or Up next flag.
+    Update an existing ticket's board column, description, assignee, Up next flag, and/or labels.
 
     Request JSON:
       {
         "issue_key": "VFA-48",
         "status": "Final Review",
         "description": "Updated markdown body",
-        "up_next": true
+        "up_next": true,
+        "labels": ["fas-1"],
+        "add_labels": ["backend"],
+        "remove_labels": ["wontfix"]
       }
 
-    At least one of status, description, assignee, or up_next is required.
-    The response includes the current status and description for both
-    the internal board and Jira, including fields this call left unchanged.
+    At least one of status, description, assignee, up_next, labels, add_labels,
+    or remove_labels is required. ``labels`` replaces the full list.
+    ``add_labels`` and ``remove_labels`` change it. Non-list label values
+    are rejected. The response includes the current status and description
+    for both the internal board and Jira, including fields this call left unchanged.
     """
     data = request.json or {}
     is_valid, error_msg = validate_request_data(
@@ -905,10 +924,12 @@ def update_ticket():
     up_next_set = "up_next" in data
     up_next = request_flag(data, "up_next", False) if up_next_set else None
     labels_set = any(k in data for k in ("labels", "add_labels", "remove_labels"))
-
-    def _label_list(field: str):
-        raw = data.get(field)
-        return list(raw) if isinstance(raw, (list, tuple)) else None
+    labels, labels_error = _optional_label_list(data, "labels")
+    add_labels, add_error = _optional_label_list(data, "add_labels")
+    remove_labels, remove_error = _optional_label_list(data, "remove_labels")
+    label_error = labels_error or add_error or remove_error
+    if label_error:
+        return jsonify({"ok": False, "error": label_error}), 400
 
     try:
         result = UpdateTicketService().update(
@@ -919,9 +940,9 @@ def update_ticket():
             assignee_set=assignee_set,
             up_next=up_next,
             up_next_set=up_next_set,
-            labels=_label_list("labels"),
-            add_labels=_label_list("add_labels"),
-            remove_labels=_label_list("remove_labels"),
+            labels=labels,
+            add_labels=add_labels,
+            remove_labels=remove_labels,
             labels_set=labels_set,
             user_id=str(data.get("user_id") or "").strip() or None,
         )
@@ -948,6 +969,12 @@ def update_ticket():
 def comment_ticket():
     """Add a comment on an internal-board or Jira ticket."""
     data = request.json if isinstance(request.json, dict) else {}
+    is_valid, error_msg = validate_request_data(
+        data,
+        max_chars=100_000,
+    )
+    if not is_valid:
+        return jsonify({"ok": False, "error": error_msg}), 400
     issue_key = str(data.get("issue_key") or data.get("key") or "").strip()
     comment = str(data.get("comment") or data.get("body") or "").strip()
     if not issue_key:
@@ -1000,7 +1027,16 @@ def lookup_ticket():
     project_key = str(data.get("project_key") or "").strip() or None
     include_description = data.get("include_description")
     include_comments = data.get("include_comments")
-    max_comments = data.get("max_comments", 5)
+    raw_max_comments = data.get("max_comments", 5)
+    if raw_max_comments is None or raw_max_comments == "":
+        max_comments = 5
+    elif isinstance(raw_max_comments, bool):
+        return jsonify({"ok": False, "error": "max_comments must be an integer"}), 400
+    else:
+        try:
+            max_comments = int(raw_max_comments)
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "max_comments must be an integer"}), 400
     try:
         result = LookupJiraService().lookup(
             issue_key=issue_key,
@@ -1922,8 +1958,9 @@ def get_manifest():
                 "description": (
                     "Update an existing internal-board (or Jira) ticket. "
                     "Move it to a column (Final Review / Final approval (manual) and aliases), "
-                    "replace the description text (markdown), and/or set up_next. "
-                    "Pass at least one of status, description, assignee, or up_next. "
+                    "replace the description text (markdown), set up_next, and/or change labels. "
+                    "Pass at least one of status, description, assignee, up_next, "
+                    "labels, add_labels, or remove_labels. "
                     "Returns the ticket's current status and description, "
                     "including fields this call left unchanged. "
                     "Outside agents at Description/Design approval: resolve open questions you can "

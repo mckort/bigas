@@ -44,6 +44,33 @@ def test_create_ticket_mcp_text_includes_key():
     assert "Created ticket" in text
 
 
+def test_comments_block_omits_header_when_items_are_empty():
+    from bigas.gateway.mcp_text import format_ticket_issue
+
+    text = format_ticket_issue(
+        {
+            "key": "BIG-1",
+            "title": "Phase work",
+            "comments": [None, "skip", {"body": ""}],
+        }
+    )
+    assert text
+    assert "Comments:" not in text
+
+
+def test_comment_ticket_text_tolerates_null_comment():
+    text = format_mcp_tool_response_text(
+        "comment_ticket",
+        {"ok": True, "key": "BIG-1", "comment": None},
+    )
+    assert text == "Added comment to BIG-1"
+    preview = format_mcp_tool_response_text(
+        "comment_ticket",
+        {"ok": True, "key": "BIG-1", "comment": {"body": "Ship it"}},
+    )
+    assert preview == "Added comment to BIG-1: Ship it"
+
+
 def test_lookup_ticket_mcp_text_includes_description_and_comments():
     body = {
         "ok": True,
@@ -97,6 +124,7 @@ def test_create_and_update_labels_on_internal_board():
     )
     assert created["ok"] is True
     key = created["key"]
+    assert created["summary"] == created["title"]
     assert "fas-1" in (created.get("labels") or [])
 
     updated = UpdateTicketService().update(
@@ -106,6 +134,7 @@ def test_create_and_update_labels_on_internal_board():
         labels_set=True,
     )
     assert updated["ok"] is True
+    assert updated["summary"] == updated["title"]
     assert "fas-2" in updated["labels"]
     assert "backend" not in updated["labels"]
 

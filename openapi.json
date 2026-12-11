@@ -1246,11 +1246,30 @@
                   "project_key": {"type": "string"},
                   "summary": {"type": "string"},
                   "description": {"type": "string"},
+                  "issue_type": {"type": "string"},
+                  "status": {"type": "string"},
+                  "assignee": {"type": "string"},
                   "marketing": {"type": "boolean"},
                   "labels": {"type": "array", "items": {"type": "string"}}
                 }
               }
             }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created ticket.",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input."
+          },
+          "500": {
+            "description": "Server error."
           }
         }
       }
@@ -1266,12 +1285,32 @@
                 "required": ["issue_key"],
                 "properties": {
                   "issue_key": {"type": "string"},
+                  "status": {"type": "string"},
+                  "description": {"type": "string"},
+                  "assignee": {"type": "string"},
+                  "up_next": {"type": "boolean"},
                   "labels": {"type": "array", "items": {"type": "string"}},
                   "add_labels": {"type": "array", "items": {"type": "string"}},
                   "remove_labels": {"type": "array", "items": {"type": "string"}}
                 }
               }
             }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated ticket.",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input."
+          },
+          "500": {
+            "description": "Server error."
           }
         }
       }
@@ -1286,12 +1325,30 @@
                 "type": "object",
                 "properties": {
                   "issue_key": {"type": "string"},
+                  "issue_keys": {"type": "array", "items": {"type": "string"}},
+                  "project_key": {"type": "string"},
                   "include_description": {"type": "boolean"},
                   "include_comments": {"type": "boolean"},
                   "max_comments": {"type": "integer"}
                 }
               }
             }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ticket lookup result.",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input."
+          },
+          "500": {
+            "description": "Server error."
           }
         }
       }
@@ -1311,6 +1368,22 @@
                 }
               }
             }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Comment posted.",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input."
+          },
+          "500": {
+            "description": "Server error."
           }
         }
       }

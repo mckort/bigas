@@ -220,10 +220,10 @@ class LookupJiraService:
             return [], []
 
         fields = list(issue_lookup_fields())
-        if include_description:
-            for extra in ("description", "labels"):
-                if extra not in fields:
-                    fields.append(extra)
+        if "labels" not in fields:
+            fields.append("labels")
+        if include_description and "description" not in fields:
+            fields.append("description")
         raw_issues = client.search_issues_by_keys(key_list, fields=fields)
         by_key: Dict[str, Dict[str, Any]] = {}
         for raw in raw_issues:
@@ -248,20 +248,29 @@ class LookupJiraService:
                     ),
                     None,
                 )
-                if raw_issue and include_description:
-                    issue_fields = raw_issue.get("fields") if isinstance(raw_issue, dict) else {}
-                    if isinstance(issue_fields, dict):
-                        compact["description"] = clip_text(
-                            adf_to_plain_text(issue_fields.get("description")),
-                            DESCRIPTION_MAX,
-                        )
-                        labels = issue_fields.get("labels")
-                        if isinstance(labels, list):
-                            compact["labels"] = [
-                                str(item).strip().lower()
-                                for item in labels
-                                if str(item).strip()
-                            ]
+                issue_fields: Dict[str, Any] = {}
+                if isinstance(raw_issue, dict):
+                    raw_fields = raw_issue.get("fields")
+                    if isinstance(raw_fields, dict):
+                        issue_fields = raw_fields
+                labels = issue_fields.get("labels")
+                if isinstance(labels, list):
+                    compact["labels"] = [
+                        str(item).strip().lower()
+                        for item in labels
+                        if str(item).strip()
+                    ]
+                else:
+                    compact["labels"] = []
+                if (
+                    include_description
+                    and isinstance(raw_issue, dict)
+                    and isinstance(raw_issue.get("fields"), dict)
+                ):
+                    compact["description"] = clip_text(
+                        adf_to_plain_text(issue_fields.get("description")),
+                        DESCRIPTION_MAX,
+                    )
                 compact["title"] = compact.get("summary") or compact.get("key")
                 if include_comments:
                     list_comments = getattr(client, "list_comments", None)

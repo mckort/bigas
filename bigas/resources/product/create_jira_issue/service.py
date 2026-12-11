@@ -103,6 +103,7 @@ class CreateJiraIssueService:
                 "key": ticket.get("key"),
                 "url": ticket.get("url"),
                 "title": ticket.get("title") or title,
+                "summary": ticket.get("title") or title,
                 "issue_type": itype,
                 "status": ticket.get("status"),
                 "project_key": proj,
@@ -139,6 +140,7 @@ class CreateJiraIssueService:
                 "key": issue_key,
                 "url": result.get("url"),
                 "title": title,
+                "summary": title,
                 "issue_type": itype,
                 "project_key": proj,
             }

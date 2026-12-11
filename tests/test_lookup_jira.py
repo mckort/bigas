@@ -250,4 +250,66 @@ def test_lookup_jira_range_returns_statuses_without_epics(monkeypatch):
     result = LookupJiraService().lookup(issue_key="BIG-15 to BIG-18")
     assert [issue["key"] for issue in result["issues"]] == ["BIG-15", "BIG-16", "BIG-17", "BIG-18"]
     assert result["issues"][1]["status"] == "Done"
+    assert result["issues"][0]["labels"] == []
     assert "epics" not in result
+
+
+def test_lookup_jira_batch_includes_labels_without_description(monkeypatch):
+    seen = {}
+
+    class FakeClient:
+        def __init__(self, config):
+            self._config = config
+
+        def search_issues_by_keys(self, issue_keys, *, fields=None, max_results_per_page=50, max_pages=10):
+            seen["fields"] = list(fields or [])
+            return [
+                {
+                    "key": "BIG-1",
+                    "fields": {
+                        "summary": "One",
+                        "issuetype": {"name": "Task"},
+                        "status": {"name": "To Do"},
+                        "project": {"key": "BIG"},
+                        "labels": ["FAS-1", "backend"],
+                        "description": "should stay out",
+                    },
+                },
+                {
+                    "key": "BIG-2",
+                    "fields": {
+                        "summary": "Two",
+                        "issuetype": {"name": "Task"},
+                        "status": {"name": "Done"},
+                        "project": {"key": "BIG"},
+                        "labels": [],
+                    },
+                },
+            ]
+
+        def list_open_epics(self, project_keys=None, *, max_results=20):
+            raise AssertionError("batch lookup should not list open Epics")
+
+    monkeypatch.setattr(
+        "bigas.resources.product.create_jira_issue.lookup.JiraClient",
+        FakeClient,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.product.create_jira_issue.lookup.JiraConfig",
+        type(
+            "C",
+            (),
+            {
+                "from_env": staticmethod(
+                    lambda: type("Cfg", (), {"base_url": "https://example.atlassian.net"})()
+                )
+            },
+        )(),
+    )
+
+    result = LookupJiraService().lookup(issue_key="BIG-1, BIG-2")
+    assert "labels" in seen["fields"]
+    assert "description" not in seen["fields"]
+    assert result["issues"][0]["labels"] == ["fas-1", "backend"]
+    assert "description" not in result["issues"][0]
+    assert result["issues"][1]["labels"] == []
