@@ -30,6 +30,55 @@ def test_project_denied_message():
     assert d.code == "project_denied"
 
 
+def test_extract_project_keys_hyphenated_issue_range():
+    keys, _ = services.extract_project_keys(
+        "lookup_ticket",
+        {"issue_key": "GPW-PROD-134 to GPW-PROD-136"},
+    )
+    assert keys == ["GPW-PROD"]
+    keys, _ = services.extract_project_keys(
+        "lookup_ticket",
+        {"issue_key": "GPW-PROD-134, GPW-PROD-135"},
+    )
+    assert keys == ["GPW-PROD"]
+    keys, _ = services.extract_project_keys(
+        "lookup_ticket",
+        {"issue_key": "BIG-15 to BIG-18"},
+    )
+    assert keys == ["BIG"]
+
+
+def test_lookup_ticket_range_allows_hyphenated_project():
+    agent = {
+        "id": "g",
+        "name": "grok",
+        "kind": "agent",
+        "level": "propose",
+        "projects": {"GPW-PROD": "propose", "GPWW": "propose"},
+        "services": services.preset_services_for_level("propose"),
+    }
+    allowed = policy.decide(
+        agent,
+        "lookup_ticket",
+        arguments={"issue_key": "GPW-PROD-134 to GPW-PROD-136"},
+    )
+    assert allowed.outcome == policy.ALLOW
+    # Without GPW-PROD access, deny for GPW-PROD — never invent project "GPW".
+    agent_no_gpw = {
+        **agent,
+        "projects": {"GPWW": "propose"},
+    }
+    denied = policy.decide(
+        agent_no_gpw,
+        "lookup_ticket",
+        arguments={"issue_key": "GPW-PROD-134 to GPW-PROD-136"},
+    )
+    assert denied.outcome == policy.DENY
+    assert denied.code == "project_denied"
+    assert "GPW-PROD" in denied.reason
+    assert "project 'GPW'" not in denied.reason.lower()
+
+
 def test_comment_ticket_visible_only_when_board_tickets_is_write():
     base = {
         "id": "g",
