@@ -32,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from bigas.portfolio import ISSUE_KEY_SEARCH_RE, normalize_project_key
+from bigas.storage_mode import resolved_storage_backend
 from bigas.tickets.constants import (
     AI_TRIGGER_STATUSES,
     is_in_release_cut,
@@ -1093,6 +1094,7 @@ def build_cockpit(
         needs_count = len(needs)
         signoff_count = len(signoff)
     return {
+        "storage_backend": resolved_storage_backend(),
         "partial": not tickets_loaded,
         "needs": needs_out,
         "working": working,

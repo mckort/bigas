@@ -299,17 +299,13 @@ def get_social_post_store():
     with _store_lock:
         if _store is not None:
             return _store
-        storage_mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip().lower()
-        project_id = (
-            os.environ.get("FIREBASE_PROJECT_ID") or os.environ.get("GOOGLE_PROJECT_ID") or ""
-        ).strip()
-        if storage_mode == "memory" or (storage_mode != "firestore" and not project_id):
+        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_memory_store
+
+        if use_memory_store():
             _store = MemorySocialPostStore()
         else:
-            try:
-                _store = FirestoreSocialPostStore(project_id)
-            except Exception:
-                _store = MemorySocialPostStore()
+            project_id = firestore_project_id()
+            _store = open_firestore_store("social_posts", project_id, FirestoreSocialPostStore)
         return _store
 
 

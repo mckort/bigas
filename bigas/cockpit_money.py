@@ -769,23 +769,13 @@ def get_money_cache_store():
     with _store_lock:
         if _store is not None:
             return _store
-        mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip().lower()
-        # Cloud Run injects GOOGLE_CLOUD_PROJECT (legacy name: GCP_PROJECT).
-        project_id = (
-            os.environ.get("FIREBASE_PROJECT_ID")
-            or os.environ.get("GOOGLE_PROJECT_ID")
-            or os.environ.get("GOOGLE_CLOUD_PROJECT")
-            or os.environ.get("GCP_PROJECT")
-            or ""
-        ).strip()
-        if mode == "memory" or (mode != "firestore" and not project_id):
+        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_memory_store
+
+        if use_memory_store():
             _store = MemoryMoneyCacheStore()
         else:
-            try:
-                _store = FirestoreMoneyCacheStore(project_id)
-            except Exception:
-                logger.warning("Cockpit money Firestore store unavailable; using memory", exc_info=True)
-                _store = MemoryMoneyCacheStore()
+            project_id = firestore_project_id()
+            _store = open_firestore_store("cockpit_money", project_id, FirestoreMoneyCacheStore)
         return _store
 
 

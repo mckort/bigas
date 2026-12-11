@@ -154,24 +154,11 @@ def get_oauth_store():
         if _store is not None:
             return _store
 
-        storage_mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip().lower()
-        project_id = (
-            os.environ.get("FIREBASE_PROJECT_ID")
-            or os.environ.get("GOOGLE_PROJECT_ID")
-            or os.environ.get("GOOGLE_CLOUD_PROJECT")
-            or os.environ.get("GCLOUD_PROJECT")
-            or ""
-        ).strip()
+        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_memory_store
 
-        if storage_mode == "memory" or (storage_mode != "firestore" and not project_id):
+        if use_memory_store():
             _store = MemoryOAuthStore()
         else:
-            try:
-                _store = FirestoreOAuthStore(project_id)
-            except Exception:
-                logger.exception(
-                    "Failed to initialize Firestore OAuth store (project_id=%r); falling back to memory",
-                    project_id or None,
-                )
-                _store = MemoryOAuthStore()
+            project_id = firestore_project_id()
+            _store = open_firestore_store("oauth", project_id, FirestoreOAuthStore)
         return _store

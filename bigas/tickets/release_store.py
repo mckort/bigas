@@ -296,17 +296,13 @@ def get_release_store():
     with _store_lock:
         if _store is not None:
             return _store
-        storage_mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip().lower()
-        project_id = (
-            os.environ.get("FIREBASE_PROJECT_ID") or os.environ.get("GOOGLE_PROJECT_ID") or ""
-        ).strip()
-        if storage_mode == "memory" or (storage_mode != "firestore" and not project_id):
+        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_memory_store
+
+        if use_memory_store():
             _store = MemoryReleaseStore()
         else:
-            try:
-                _store = FirestoreReleaseStore(project_id)
-            except Exception:
-                _store = MemoryReleaseStore()
+            project_id = firestore_project_id()
+            _store = open_firestore_store("releases", project_id, FirestoreReleaseStore)
         return _store
 
 

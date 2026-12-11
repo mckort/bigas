@@ -425,25 +425,13 @@ def _get_store():
         if not persist_enabled():
             _store = NullMcpAnalyticsStore()
             return _store
-        storage_mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip().lower()
-        project_id = (
-            os.environ.get("FIREBASE_PROJECT_ID")
-            or os.environ.get("GOOGLE_PROJECT_ID")
-            or os.environ.get("GOOGLE_CLOUD_PROJECT")
-            or os.environ.get("GCLOUD_PROJECT")
-            or ""
-        ).strip()
-        if storage_mode == "memory" or (storage_mode != "firestore" and not project_id):
+        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_memory_store
+
+        if use_memory_store():
             _store = MemoryMcpAnalyticsStore()
         else:
-            try:
-                _store = FirestoreMcpAnalyticsStore(project_id)
-            except Exception:
-                logger.exception(
-                    "MCP analytics Firestore store failed (project_id=%r); in-memory ring",
-                    project_id or None,
-                )
-                _store = MemoryMcpAnalyticsStore()
+            project_id = firestore_project_id()
+            _store = open_firestore_store("mcp_analytics", project_id, FirestoreMcpAnalyticsStore)
         return _store
 
 

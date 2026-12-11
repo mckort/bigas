@@ -779,6 +779,7 @@ def test_cockpit_api_lists_cards_waiting_for_approval(client):
     titles = [i["ticket"]["title"] for i in body["needs"] if i["type"] == "ticket"]
     assert "Share link" in titles
     assert set(body) >= {"needs", "working", "ship", "counts"}
+    assert body.get("storage_backend") == "memory"
 
 
 def test_cockpit_shell_skips_the_board_scan(client, monkeypatch):

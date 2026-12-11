@@ -73,15 +73,13 @@ def get_store():
     with _store_lock:
         if _store is not None:
             return _store
-        mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip().lower()
-        project_id = (os.environ.get("FIREBASE_PROJECT_ID") or os.environ.get("GOOGLE_PROJECT_ID") or "").strip()
-        if mode == "memory" or (mode != "firestore" and not project_id):
+        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_memory_store
+
+        if use_memory_store():
             _store = MemoryProjectSettingsStore()
         else:
-            try:
-                _store = FirestoreProjectSettingsStore(project_id)
-            except Exception:
-                _store = MemoryProjectSettingsStore()
+            project_id = firestore_project_id()
+            _store = open_firestore_store("project_settings", project_id, FirestoreProjectSettingsStore)
         return _store
 
 

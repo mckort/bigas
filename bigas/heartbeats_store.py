@@ -103,24 +103,13 @@ def get_heartbeats_store():
     with _store_lock:
         if _store is not None:
             return _store
-        storage_mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip().lower()
-        project_id = (
-            os.environ.get("FIREBASE_PROJECT_ID")
-            or os.environ.get("GOOGLE_PROJECT_ID")
-            or os.environ.get("GOOGLE_CLOUD_PROJECT")
-            or os.environ.get("GCLOUD_PROJECT")
-            or ""
-        ).strip()
-        if storage_mode == "memory" or (storage_mode != "firestore" and not project_id):
+        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_memory_store
+
+        if use_memory_store():
             _store = MemoryHeartbeatsStore()
         else:
-            try:
-                _store = FirestoreHeartbeatsStore(project_id)
-            except Exception:
-                logger.exception(
-                    "Heartbeats Firestore store failed (project_id=%r); using memory", project_id
-                )
-                _store = MemoryHeartbeatsStore()
+            project_id = firestore_project_id()
+            _store = open_firestore_store("heartbeats", project_id, FirestoreHeartbeatsStore)
         return _store
 
 

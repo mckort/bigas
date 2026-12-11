@@ -152,8 +152,8 @@ Humans decide. Agents execute the work you put in front of them. Cards do not au
 
 Two design decisions shape everything else in this document:
 
-1. **It's opinionated, out of the box.** Bigas assumes Google Cloud (Cloud Run, GA4, GCS, Cloud Scheduler, Firebase Auth, Firestore), Discord, and GitHub, so a new deployment has almost nothing to decide — just fill in `.env` and run `./deploy.sh`. Nothing here is required to use *those specific* products elsewhere: the Flask app is a normal container that runs anywhere Docker runs, and the [provider architecture](#modular-architecture-providers) lets you swap or add data sources without touching existing code.
-2. **It's modular.** Marketing, Product, CTO, and DevOps are independent resource packages. CFO is a chat specialist on top of the usage/cost providers (`BIGAS_USAGE_PROVIDERS`). Ads/finance/analytics/notification integrations are *providers* discovered at startup — enable one by setting its env vars, add a new one (e.g. TikTok Ads, QuickBooks, Slack) by dropping in a file, no core changes required. See [Modular architecture: providers](#modular-architecture-providers).
+1. **It's opinionated, out of the box.** Bigas assumes Google Cloud (Cloud Run, GA4, GCS, Cloud Scheduler, Firebase Auth, Firestore), Discord, and GitHub, so a new deployment has almost nothing to decide — just fill in `.env` and run `./deploy.sh`. Nothing here is required to use *those specific* products elsewhere: the Flask app is a normal container that runs anywhere Docker runs, and the [provider architecture](#architecture) lets you swap or add data sources without touching existing code.
+2. **It's modular.** Marketing, Product, CTO, and DevOps are independent resource packages. CFO is a chat specialist on top of the usage/cost providers (`BIGAS_USAGE_PROVIDERS`). Ads/finance/analytics/notification integrations are *providers* discovered at startup — enable one by setting its env vars, add a new one (e.g. TikTok Ads, QuickBooks, Slack) by dropping in a file, no core changes required. See [Architecture](#architecture) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 The same specialists and tools are also reachable over HTTP, from any MCP client (Claude, Cursor, etc.), or on a schedule via Cloud Scheduler. Results can land in Discord as well as the matching chat thread. MCP is supported; it is not the product. Chat needs only an LLM key. The board and Objectives are built in.
 
@@ -1327,7 +1327,7 @@ flowchart TB
 
 The weekly CFO report (`fetch_ai_usage` / `weekly_cto_ai_report`) is optional. It only includes sources named in `BIGAS_USAGE_PROVIDERS` (comma-separated). Unset that variable and the job still runs, with no cost lines. When `ACCOUNTED_CFO_COMPANIES` is set, the same message appends Accounted books from `ACCOUNTED_API_BASE` (default `https://app.gnubok.se/api/v1`). CFO chat MCP stays on `ACCOUNTED_MCP_URL`. On the 1st, the books block covers the completed prior month.
 
-Built-in names: `cursor` (needs `CURSOR_API_KEY`), `llm_logs` (Cloud Logging `event: llm_usage`), `gcp_billing` (BigQuery billing export), `tavily` (VCFA Firestore). Credentials for a source are still required; listing a name without them skips it. For `gcp_billing`, one `BIGAS_BILLING_ACCOUNT` filters the home project's export only and still reads Shared VM. A CSV of two or more accounts filters every export project (include `015106-B9A502-8317B4` to keep Shared VM).
+Built-in names: `cursor` (needs `CURSOR_API_KEY`), `llm_logs` (Cloud Logging `event: llm_usage`), `gcp_billing` (BigQuery billing export), `tavily` (VCFA Firestore). Credentials for a source are still required; listing a name without them skips it. For `gcp_billing`, one `BIGAS_BILLING_ACCOUNT` filters the home project's export only and still reads Shared VM. A CSV of two or more accounts filters every export project (include each billing account id you need, e.g. `000000-000000-000000` for a second export host).
 
 To add another system (Stripe, OpenAI invoices, …):
 
@@ -1383,17 +1383,20 @@ Working on Bigas with an AI agent? [AGENTS.md](AGENTS.md) has the layout, comman
 
 - Never commit `.env` or service account JSON files — both are in `.gitignore`
 - **Access control:** Bigas defaults to `BIGAS_ACCESS_MODE=restricted` on Cloud Run and whenever `BIGAS_ENV` is not `local`. Only local setup (`python scripts/setup.py`, which writes `BIGAS_ENV=local`) defaults to open mode without an explicit override. `deploy.sh` refuses to deploy unless `BIGAS_ACCESS_MODE=restricted` and `BIGAS_ACCESS_KEYS` are set. Pass keys in `X-Bigas-Access-Key` or `Authorization: Bearer` headers only — query-string keys are rejected.
-- Service accounts use minimal required permissions
+- Service accounts should use minimal required IAM roles (see the role table under [Tutorial: deploy your first Bigas server](#tutorial-deploy-your-first-bigas-server))
 - All external communication is HTTPS
-- API keys and webhook URLs are automatically redacted from error messages
-- Rate limiting: 100 requests/hour per endpoint (HTTP 429 when exceeded)
+- **`BIGAS_ACCESS_MODE`**: `open` (only when `BIGAS_ENV=local`) or `restricted`. In `restricted` mode, browser routes need Firebase sign-in and server/scheduler calls need `BIGAS_ACCESS_KEYS` (or an agent gateway token). Turn the [outside agent gateway](docs/agent-gateway.md) on only with `restricted` access.
+- **Outside agent gateway**: per-agent **Look**, **Propose**, and **Operate** presets, per-project service toggles (Read vs Write), hourly call caps, and a daily approval budget. **Operate**-tier and safety-tagged tools wait in **Needs you** until you approve; gateway audit rows store argument keys only, not values. Agent API tokens are stored hashed (SHA-256); plain tokens are shown once at creation.
+- **Webhooks**: GitHub workflow, Jira automation, and similar callbacks should use shared secrets (`X-Bigas-Webhook-Secret`, GitHub HMAC signatures, etc.) — see env vars in `env.example`.
+- **Persistence**: boards, chat, gateway state, and OAuth tokens use Firestore when `CHAT_STORAGE_MODE=firestore` (or when a GCP project id is set). If Firestore is configured but unreachable, or `CHAT_STORAGE_MODE` / `BIGAS_STORAGE_MODE` is set to something other than `memory` or `firestore`, Bigas **fails startup** instead of silently using in-memory storage. Use `CHAT_STORAGE_MODE=memory` only for local dev and tests; `/api/cockpit` and `python scripts/bigas_doctor.py` report the resolved backend.
+- **API errors**: HTTP responses use short generic messages; details are logged server-side. Put production behind Cloud Armor or your reverse proxy if you need request rate limits — Bigas does not ship an in-app per-route rate limiter.
 
 ---
 
 ## Contributing
 
 1. Fork the repo and create a feature branch
-2. Follow the existing service pattern for new integrations (see [Modular architecture: providers](#modular-architecture-providers))
+2. Follow the existing service pattern for new integrations (see [Architecture](#architecture) and [CONTRIBUTING.md](CONTRIBUTING.md))
 3. Run tests before opening a PR
 4. See [CONTRIBUTING.md](CONTRIBUTING.md) for details
 
