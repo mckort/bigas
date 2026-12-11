@@ -20,9 +20,7 @@ fi
 
 # Check required environment variables
 if [ -z "$GA4_PROPERTY_ID" ]; then
-    echo "❌ Error: GA4_PROPERTY_ID environment variable is not set"
-    echo "Please set it in your .env file or export it in your shell"
-    exit 1
+    echo "Notice: GA4_PROPERTY_ID is not set. Deploying without default GA4 analytics."
 fi
 
 if [ -z "$OPENAI_API_KEY" ] && [ -z "$GEMINI_API_KEY" ] && [ -z "$ANTHROPIC_API_KEY" ]; then
@@ -216,7 +214,11 @@ if [ ! -z "$SECRET_MANAGER" ] && [ "$SECRET_MANAGER" = "true" ]; then
 fi
 
 echo "✅ All required environment variables are set"
-echo "📊 GA4 Property ID: $GA4_PROPERTY_ID"
+if [ -n "$GA4_PROPERTY_ID" ]; then
+    echo "📊 GA4 Property ID: $GA4_PROPERTY_ID"
+else
+    echo "📊 GA4 Property ID: (not set)"
+fi
 echo "🤖 OpenAI API Key: ${OPENAI_API_KEY:0:20}..."
 echo "☁️  Google Project ID: $GOOGLE_PROJECT_ID"
 echo "🔐 Service Account: $GOOGLE_SERVICE_ACCOUNT_EMAIL"
@@ -254,7 +256,9 @@ trap "rm -f $ENV_VARS_FILE" EXIT
 # YAML format: KEY: "value"
 {
   echo "DEPLOYMENT_MODE: \"$DEPLOYMENT_MODE\""
-  echo "GA4_PROPERTY_ID: \"$GA4_PROPERTY_ID\""
+  if [ -n "$GA4_PROPERTY_ID" ]; then
+    echo "GA4_PROPERTY_ID: \"$GA4_PROPERTY_ID\""
+  fi
   echo "OPENAI_API_KEY: \"$OPENAI_API_KEY\""
   [ -n "$GEMINI_API_KEY" ] && echo "GEMINI_API_KEY: \"$GEMINI_API_KEY\""
   [ -n "$LLM_MODEL" ] && echo "LLM_MODEL: \"$LLM_MODEL\""

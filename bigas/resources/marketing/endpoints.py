@@ -13,6 +13,7 @@ from google.analytics.data_v1beta.types import (
 import os
 from bigas.llm.factory import get_llm_client, resolve_marketing_model
 from bigas.portfolio import ga4_hostname_constraint, resolve_ga4_property, scrub_analytics_question
+from bigas.providers.analytics.ga4 import ga4_unconfigured_payload
 from datetime import date, datetime, timedelta
 import time
 import logging
@@ -1210,8 +1211,11 @@ def fetch_analytics_report():
     if not is_valid:
         return jsonify({"error": error_msg}), 400
     
+    current_ga4_property_id = os.environ.get("GA4_PROPERTY_ID")
+    if not current_ga4_property_id:
+        return jsonify(ga4_unconfigured_payload()), 400
+
     try:
-        current_ga4_property_id = os.environ.get("GA4_PROPERTY_ID")
         ga_response = get_ga_report_with_cache(current_ga4_property_id, start_date, end_date, metrics, dimensions)
         processed_data = process_ga_response(ga_response)
         return jsonify({"status": "success", "data": processed_data})
@@ -1249,9 +1253,12 @@ def fetch_custom_report():
             if not is_valid:
                 return jsonify({"error": f"Invalid date range: {error_msg}"}), 400
         
+        current_ga4_property_id = os.environ.get("GA4_PROPERTY_ID")
+        if not current_ga4_property_id:
+            return jsonify(ga4_unconfigured_payload()), 400
+
         all_processed_data = {}
         for dr in date_ranges:
-            current_ga4_property_id = os.environ.get("GA4_PROPERTY_ID")
             ga_response = get_ga_report_with_cache(current_ga4_property_id, dr['start_date'], dr['end_date'], metrics, dimensions)
             processed_data = process_ga_response(ga_response)
             all_processed_data[dr.get('name', f"{dr['start_date']}_to_{dr['end_date']}")] = processed_data
@@ -1294,7 +1301,7 @@ def ask_analytics_question():
     if ga4_error:
         return jsonify({"error": ga4_error}), 400
     if not property_id:
-        return jsonify({"error": "GA4_PROPERTY_ID is not set and no project mapping matched."}), 500
+        return jsonify(ga4_unconfigured_payload()), 400
 
     analytics_question = scrub_analytics_question(question, project_key)
     

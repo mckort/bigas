@@ -1,8 +1,17 @@
-from datetime import date
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from bigas.providers.analytics.base import AnalyticsProvider, PageMetrics
 from bigas.resources.marketing.ga4_service import GA4Service
+
+GA4_NOT_CONFIGURED = "GA4 not configured"
+
+
+def ga4_unconfigured_payload() -> Dict[str, Any]:
+    return {"error": GA4_NOT_CONFIGURED, "status": "unconfigured"}
+
+
+class GA4NotConfiguredError(ValueError):
+    """Raised when GA4_PROPERTY_ID is missing."""
 
 
 class GA4AnalyticsProvider(AnalyticsProvider):
@@ -11,28 +20,31 @@ class GA4AnalyticsProvider(AnalyticsProvider):
 
     @classmethod
     def is_configured(cls, *, property_id: Optional[str] = None) -> bool:
-        # GA4 requires a property ID; in standalone mode GA4_PROPERTY_ID is mandatory,
-        # while in SaaS mode it is provided per-request. For discovery we only check
-        # the global env; SaaS flows can construct providers differently later.
+        # GA4 requires a property ID (global env or explicit per-request / per-project).
         from os import getenv
 
-        return bool((property_id or "").strip() or getenv("GA4_PROPERTY_ID"))
+        return bool((property_id or "").strip() or (getenv("GA4_PROPERTY_ID") or "").strip())
 
     def __init__(self, *, property_id: Optional[str] = None) -> None:
         self._property_id = (property_id or "").strip() or None
-        self._service = GA4Service()
+        self._service: Optional[GA4Service] = None
+
+    def _service_client(self) -> GA4Service:
+        if self._service is None:
+            self._service = GA4Service()
+        return self._service
 
     def _ensure_property_id(self) -> str:
         from os import getenv
 
-        prop = self._property_id or getenv("GA4_PROPERTY_ID")
+        prop = self._property_id or (getenv("GA4_PROPERTY_ID") or "").strip()
         if not prop:
-            raise ValueError("GA4_PROPERTY_ID must be set to use GA4AnalyticsProvider.")
+            raise GA4NotConfiguredError(GA4_NOT_CONFIGURED)
         return prop
 
     def get_overview(self, start_date: str, end_date: str) -> dict:
         prop = self._ensure_property_id()
-        ga4 = self._service
+        ga4 = self._service_client()
 
         template = {
             "metrics": ["sessions", "totalUsers", "screenPageViews"],
@@ -57,7 +69,7 @@ class GA4AnalyticsProvider(AnalyticsProvider):
 
     def get_top_pages(self, start_date: str, end_date: str, limit: int = 10) -> List[PageMetrics]:
         prop = self._ensure_property_id()
-        ga4 = self._service
+        ga4 = self._service_client()
 
         template = {
             "metrics": ["screenPageViews"],
