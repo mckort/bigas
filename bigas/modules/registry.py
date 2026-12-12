@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import sys
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -317,6 +320,104 @@ def get_tool_module_map() -> Dict[str, str]:
                 )
             out[tool] = mod_name
     return out
+
+
+def _plain_json(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            str(key): _plain_json(item)
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_plain_json(item) for item in value]
+    return value
+
+
+def _schedule_material(cron: str, body: Optional[Mapping[str, Any]]) -> str:
+    cron_s = " ".join((cron or "").split())
+    body_s = ""
+    if body:
+        body_s = json.dumps(
+            _plain_json(body),
+            separators=(",", ":"),
+            default=str,
+        )
+        if body_s == "{}":
+            body_s = ""
+    if not cron_s and not body_s:
+        return ""
+    return f"{cron_s}\n{body_s}"
+
+
+def _base_schedule_job_id(module_name: str, path: str) -> str:
+    from bigas.heartbeats import job_for_path
+
+    known = job_for_path(path)
+    if known is not None:
+        return known.id
+    safe = path.strip("/").replace("/", "-") or "root"
+    return f"{module_name}-{safe}"
+
+
+def schedule_job_id(
+    module_name: str,
+    path: str,
+    cron: str = "",
+    body: Optional[Mapping[str, Any]] = None,
+) -> str:
+    """Stable id for one manifest row.
+
+    With no cron or body, this is the heartbeat id (or ``module-path``).
+    Passing cron or body folds them into the id so two rows on the same path
+    do not share ``next_runs`` or the single-run lock.
+    """
+    base = _base_schedule_job_id(module_name, path)
+    material = _schedule_material(cron, body)
+    if not material:
+        return base
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:8]
+    return f"{base}-{digest}"
+
+
+def assign_schedule_job_ids(
+    entries: Iterable[Tuple[str, ScheduleDeclaration]],
+) -> Tuple[str, ...]:
+    """One id per row. A path declared once keeps its historical bare id."""
+    rows = list(entries)
+    bases = [
+        _base_schedule_job_id(module_name, decl.path) for module_name, decl in rows
+    ]
+    counts = Counter(bases)
+    seen: Dict[str, int] = {}
+    out: List[str] = []
+    for (module_name, decl), base in zip(rows, bases):
+        if counts[base] == 1:
+            job_id = base
+        else:
+            job_id = schedule_job_id(module_name, decl.path, decl.cron, decl.body)
+        if job_id in seen:
+            seen[job_id] += 1
+            job_id = f"{job_id}-{seen[job_id]}"
+        else:
+            seen[job_id] = 1
+        out.append(job_id)
+    return tuple(out)
+
+
+def get_schedule_declarations(
+    active_modules: Iterable[str],
+) -> Tuple[Tuple[str, ScheduleDeclaration], ...]:
+    """Schedules from enabled module manifests as ``(module_name, declaration)``."""
+    manifests = _cached_modules()
+    active = {m.strip() for m in active_modules if (m or "").strip()}
+    out: List[Tuple[str, ScheduleDeclaration]] = []
+    for name in sorted(active):
+        manifest = manifests.get(name)
+        if manifest is None:
+            continue
+        for decl in manifest.schedules:
+            out.append((name, decl))
+    return tuple(out)
 
 
 def get_all_env_declarations() -> Dict[str, EnvVarDeclaration]:

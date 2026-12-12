@@ -24,6 +24,7 @@ services:
       BIGAS_STORAGE: sqlite
       BIGAS_DATA_DIR: /app/data
       CHAT_AUTH_MODE: dev
+      # BIGAS_SCHEDULER: internal  # default without K_SERVICE — manifest cron runs in-process
     volumes:
       - ./data:/app/data
     restart: unless-stopped
