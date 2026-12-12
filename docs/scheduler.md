@@ -6,7 +6,7 @@ Bigas recurring jobs are declared in each module’s `module.yaml` under `schedu
 
 | Mode | When to use | Behavior |
 | --- | --- | --- |
-| `internal` | Local dev, Docker Compose, self-hosted VM | Background thread POSTs to `http://127.0.0.1:$PORT…` with the same auth and handlers as external cron. Single-run file locks under `${BIGAS_DATA_DIR:-.bigas}/locks/`. |
+| `internal` | Local dev, Docker Compose, self-hosted VM | Background thread POSTs to `http://127.0.0.1:$PORT…` with the same auth and handlers as external cron. Single-run file locks under `${BIGAS_DATA_DIR:-./data}/locks/`. |
 | `external` | Cloud Run (scale to zero) | No in-process scheduler. Use Cloud Scheduler, GitHub Actions, systemd, or crontab to POST job URLs. |
 | `off` | Debugging | No automatic runs. |
 

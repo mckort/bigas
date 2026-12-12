@@ -213,9 +213,10 @@ def test_stale_nudge_idempotent(monkeypatch):
     board = store.create_board("dev-user", name="wip-test", project_key="WIP")
     ticket = store.create_ticket(board["board_id"], title="Ancient card", status="To Do")
     ticket_id = ticket["ticket_id"]
-    store._tickets[ticket_id]["updated_at"] = (
-        datetime.now(timezone.utc) - timedelta(days=30)
-    ).isoformat()
+    store.update_ticket(
+        ticket_id,
+        updated_at=(datetime.now(timezone.utc) - timedelta(days=30)).isoformat(),
+    )
     item = {
         "ticket_id": ticket_id,
         "key": ticket["key"],

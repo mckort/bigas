@@ -42,7 +42,7 @@ def loopback_port(env: Mapping[str, str] | None = None) -> str:
 
 def scheduler_data_dir(env: Mapping[str, str] | None = None) -> str:
     source = env if env is not None else os.environ
-    return (source.get("BIGAS_DATA_DIR") or ".bigas").strip() or ".bigas"
+    return (source.get("BIGAS_DATA_DIR") or "./data").strip() or "./data"
 
 
 def scheduler_tick_seconds(env: Mapping[str, str] | None = None) -> int:

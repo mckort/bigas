@@ -259,7 +259,7 @@ def test_delete_old_activity_keeps_recent_events():
 
     store = MemoryChatStore()
     now = datetime.now(timezone.utc)
-    store._activity = [
+    for event in [
         {
             "id": "old",
             "type": "test",
@@ -274,7 +274,8 @@ def test_delete_old_activity_keeps_recent_events():
             "source": "system",
             "created_at": (now - timedelta(days=1)).isoformat(),
         },
-    ]
+    ]:
+        store._s.activity_put(event["id"], event)
 
     deleted = store.delete_old_activity(keep_days=7)
     remaining = {e["id"] for e in store.list_activity()}
@@ -289,19 +290,20 @@ def test_delete_old_activity_respects_max_to_delete():
 
     store = MemoryChatStore()
     now = datetime.now(timezone.utc)
-    store._activity = [
-        {
-            "id": f"old-{i}",
-            "type": "test",
-            "content": f"stale {i}",
-            "source": "system",
-            "created_at": (now - timedelta(days=10 - i)).isoformat(),
-        }
-        for i in range(3)
-    ]
+    for i in range(3):
+        store._s.activity_put(
+            f"old-{i}",
+            {
+                "id": f"old-{i}",
+                "type": "test",
+                "content": f"stale {i}",
+                "source": "system",
+                "created_at": (now - timedelta(days=10 - i)).isoformat(),
+            },
+        )
 
     deleted = store.delete_old_activity(keep_days=7, max_to_delete=2)
-    remaining = {e["id"] for e in store._activity}
+    remaining = {e["id"] for e in store._s.activity_values()}
     assert deleted == 2
     assert remaining == {"old-2"}
 
@@ -316,14 +318,15 @@ def test_cleanup_old_activity_endpoint():
 
     store = get_chat_store()
     now = datetime.now(timezone.utc)
-    store._activity.append(
+    store._s.activity_put(
+        "endpoint-old",
         {
             "id": "endpoint-old",
             "type": "test",
             "content": "stale endpoint event",
             "source": "system",
             "created_at": (now - timedelta(days=8)).isoformat(),
-        }
+        },
     )
     store.add_activity(type_="test", content="fresh endpoint event", source="cto")
 
@@ -373,16 +376,17 @@ def test_cleanup_old_activity_deletes_all_eligible_batches(monkeypatch):
 
     store = MemoryChatStore()
     now = datetime.now(timezone.utc)
-    store._activity = [
-        {
-            "id": f"old-{i}",
-            "type": "test",
-            "content": f"stale {i}",
-            "source": "system",
-            "created_at": (now - timedelta(days=10)).isoformat(),
-        }
-        for i in range(3)
-    ]
+    for i in range(3):
+        store._s.activity_put(
+            f"old-{i}",
+            {
+                "id": f"old-{i}",
+                "type": "test",
+                "content": f"stale {i}",
+                "source": "system",
+                "created_at": (now - timedelta(days=10)).isoformat(),
+            },
+        )
 
     monkeypatch.setattr(
         "bigas.resources.chat.endpoints.get_chat_store",

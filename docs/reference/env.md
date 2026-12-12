@@ -25,7 +25,6 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_ENV` | Optional |  | `` |  |
 | `BIGAS_SCHEDULER` | Optional | internal (in-process cron), external (Cloud Scheduler/cron only), or off | `internal` |  |
 | `BIGAS_SCHEDULER_TIMEZONE` | Optional | IANA timezone for manifest cron schedules when BIGAS_SCHEDULER=internal | `Europe/Stockholm` |  |
-| `BIGAS_DATA_DIR` | Optional | Local data dir (scheduler single-run locks under locks/) | `.bigas` |  |
 | `BIGAS_FEATURES` | Optional |  | `` |  |
 | `BIGAS_MODULES` | Optional |  | `` |  |
 | `BIGAS_FOUNDER_NAME` | Optional |  | `` |  |
@@ -51,7 +50,9 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_PROJECT_LOCAL_PATH_MAP` | Optional |  | `` |  |
 | `BIGAS_PROJECT_NAME_MAP` | Optional |  | `` |  |
 | `BIGAS_PUBLIC_URL` | Optional |  | `https://example.com/bigas_public_url` |  |
-| `BIGAS_STORAGE_MODE` | Optional |  | `` |  |
+| `BIGAS_STORAGE` | Optional | Persistence backend — sqlite (default), firestore (Cloud Run), or memory (ephemeral tests). | `sqlite` |  |
+| `BIGAS_DATA_DIR` | Optional | Local data directory: SQLite and files when BIGAS_STORAGE=sqlite, and scheduler single-run locks under locks/. | `./data` |  |
+| `BIGAS_STORAGE_MODE` | Optional | Legacy alias for BIGAS_STORAGE (memory or firestore). Prefer BIGAS_STORAGE. | `` |  |
 | `BIGAS_TICKET_CLAIM_TTL_SECONDS` | Optional |  | `` |  |
 | `BIGAS_WORKFLOW_SOURCE` | Optional |  | `` |  |
 | `CHAT_ADMIN_EMAILS` | Optional |  | `` |  |

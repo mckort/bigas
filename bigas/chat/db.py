@@ -183,42 +183,53 @@ def _apply_message_window(
 class MemoryChatStore:
     """Thread-safe in-memory store for tests and local development."""
 
-    def __init__(self) -> None:
+    def __init__(self, documents: Optional[Any] = None) -> None:
+        from bigas.chat.doc_persistence import DictChatStorage, DocumentChatStorage
+
         self._lock = threading.RLock()
-        self._users: Dict[str, Dict[str, Any]] = {}
-        self._agents: Dict[str, Dict[str, Any]] = {}
-        self._threads: Dict[str, Dict[str, Any]] = {}
-        self._messages: Dict[str, List[Dict[str, Any]]] = {}
-        self._activity: List[Dict[str, Any]] = []
+        if documents is None:
+            self._s: Any = DictChatStorage()
+        else:
+            self._s = DocumentChatStorage(documents)
+
+    def _agent_index_id(self, user_id: str, agent_id: str) -> str:
+        return f"{user_id}__{agent_id}"
 
     def seed_agents(self) -> None:
         with self._lock:
             for agent in DEFAULT_AGENTS:
                 aid = agent["agent_id"]
-                if aid not in self._agents:
-                    self._agents[aid] = {**agent, "updated_at": _utcnow_iso()}
-                else:
-                    self._agents[aid]["icon"] = agent["icon"]
+                existing = self._s.agent_get(aid)
+                if not existing:
+                    payload = {**agent, "updated_at": _utcnow_iso()}
+                    self._s.agent_put(aid, payload)
+                elif existing.get("icon") != agent["icon"]:
+                    existing["icon"] = agent["icon"]
+                    self._s.agent_put(aid, existing)
 
     def upsert_user(self, uid: str, email: str) -> Dict[str, Any]:
         with self._lock:
-            user = self._users.get(uid) or {"uid": uid, "email": email, "created_at": _utcnow_iso()}
+            user = self._s.user_get(uid) or {
+                "uid": uid,
+                "email": email,
+                "created_at": _utcnow_iso(),
+            }
             user["email"] = email
-            self._users[uid] = user
+            self._s.user_put(uid, user)
             return dict(user)
 
     def list_agents(self) -> List[Dict[str, Any]]:
         with self._lock:
-            return [dict(a) for a in self._agents.values()]
+            return [dict(a) for a in self._s.agent_values()]
 
     def get_agent(self, agent_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
-            agent = self._agents.get(agent_id)
+            agent = self._s.agent_get(agent_id)
             return dict(agent) if agent else None
 
     def update_agent(self, agent_id: str, *, name: str, system_prompt_goals: str) -> Dict[str, Any]:
         with self._lock:
-            existing = self._agents.get(agent_id) or {"agent_id": agent_id, "icon": "🤖"}
+            existing = self._s.agent_get(agent_id) or {"agent_id": agent_id, "icon": "🤖"}
             existing.update(
                 {
                     "name": name,
@@ -226,7 +237,7 @@ class MemoryChatStore:
                     "updated_at": _utcnow_iso(),
                 }
             )
-            self._agents[agent_id] = existing
+            self._s.agent_put(agent_id, existing)
             return dict(existing)
 
     def create_thread(self, user_id: str, agent_id: str) -> Dict[str, Any]:
@@ -241,58 +252,59 @@ class MemoryChatStore:
             "message_count": 0,
         }
         with self._lock:
-            self._threads[thread_id] = thread
-            self._messages[thread_id] = []
+            self._s.thread_put(thread_id, thread)
         return dict(thread)
 
     def list_threads(self, user_id: str) -> List[Dict[str, Any]]:
         with self._lock:
-            threads = [t for t in self._threads.values() if t.get("user_id") == user_id]
+            threads = [t for t in self._s.thread_values() if t.get("user_id") == user_id]
             return sorted(threads, key=lambda t: t.get("updated_at", ""), reverse=True)
 
     def list_pending_deploy_threads(self) -> List[Dict[str, Any]]:
         with self._lock:
             return [
                 dict(thread)
-                for thread in self._threads.values()
+                for thread in self._s.thread_values()
                 if isinstance(thread.get("pending_deploy_poll"), dict)
             ]
 
     def get_thread(self, thread_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
-            thread = self._threads.get(thread_id)
+            thread = self._s.thread_get(thread_id)
             return dict(thread) if thread else None
 
     def touch_thread(self, thread_id: str) -> None:
         with self._lock:
-            if thread_id in self._threads:
-                self._threads[thread_id]["updated_at"] = _utcnow_iso()
+            thread = self._s.thread_get(thread_id)
+            if thread:
+                thread["updated_at"] = _utcnow_iso()
+                self._s.thread_put(thread_id, thread)
 
     def patch_thread(self, thread_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
         with self._lock:
-            thread = self._threads.get(thread_id)
+            thread = self._s.thread_get(thread_id)
             if not thread:
                 return None
             thread.update(fields)
             thread["updated_at"] = _utcnow_iso()
+            self._s.thread_put(thread_id, thread)
             return dict(thread)
 
     def patch_message(self, message_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
         with self._lock:
-            for messages in self._messages.values():
-                for message in messages:
-                    if message.get("message_id") != message_id:
-                        continue
-                    patch = dict(fields)
-                    if "metadata" in patch and isinstance(patch["metadata"], dict):
-                        message["metadata"] = {
-                            **(message.get("metadata") or {}),
-                            **patch["metadata"],
-                        }
-                        patch = {k: v for k, v in patch.items() if k != "metadata"}
-                    message.update(patch)
-                    return dict(message)
-        return None
+            message = self._s.message_get(message_id)
+            if not message:
+                return None
+            patch = dict(fields)
+            if "metadata" in patch and isinstance(patch["metadata"], dict):
+                message["metadata"] = {
+                    **(message.get("metadata") or {}),
+                    **patch["metadata"],
+                }
+                patch = {k: v for k, v in patch.items() if k != "metadata"}
+            message.update(patch)
+            self._s.message_put(message_id, message)
+            return dict(message)
 
     def add_message(
         self,
@@ -311,14 +323,15 @@ class MemoryChatStore:
             "metadata": metadata or {},
         }
         with self._lock:
-            self._messages.setdefault(thread_id, []).append(message)
-            if thread_id in self._threads:
-                thread = self._threads[thread_id]
+            self._s.message_put(message["message_id"], message)
+            thread = self._s.thread_get(thread_id)
+            if thread is not None:
                 thread["updated_at"] = message["created_at"]
                 thread["message_count"] = int(thread.get("message_count") or 0) + 1
                 thread["last_message_role"] = role
                 if role != "user":
                     thread["last_incoming_at"] = message["created_at"]
+                self._s.thread_put(thread_id, thread)
         return dict(message)
 
     def list_messages(
@@ -329,7 +342,7 @@ class MemoryChatStore:
         limit: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         with self._lock:
-            messages = list(self._messages.get(thread_id, []))
+            messages = self._s.messages_for_thread(thread_id)
         return _apply_message_window(messages, since=since, limit=limit)
 
     def has_messages_before(self, thread_id: str, before: str) -> bool:
@@ -338,34 +351,31 @@ class MemoryChatStore:
         with self._lock:
             return any(
                 (m.get("created_at") or "") < before
-                for m in self._messages.get(thread_id, [])
+                for m in self._s.messages_for_thread(thread_id)
             )
 
     def get_message(self, message_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
-            for msgs in self._messages.values():
-                for m in msgs:
-                    if m.get("message_id") == message_id:
-                        return dict(m)
-        return None
+            message = self._s.message_get(message_id)
+            return dict(message) if message else None
 
     def update_message_metadata(self, message_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         with self._lock:
-            for msgs in self._messages.values():
-                for m in msgs:
-                    if m.get("message_id") == message_id:
-                        meta = dict(m.get("metadata") or {})
-                        meta.update(updates)
-                        m["metadata"] = meta
-                        return dict(m)
-        return None
+            message = self._s.message_get(message_id)
+            if not message:
+                return None
+            meta = dict(message.get("metadata") or {})
+            meta.update(updates)
+            message["metadata"] = meta
+            self._s.message_put(message_id, message)
+            return dict(message)
 
     def find_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
         target = (email or "").strip().lower()
         if not target:
             return None
         with self._lock:
-            for user in self._users.values():
+            for user in self._s.user_values():
                 if (user.get("email") or "").strip().lower() == target:
                     return dict(user)
         return None
@@ -378,7 +388,7 @@ class MemoryChatStore:
         user_id: str,
     ) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
         with self._lock:
-            message = self.get_message(message_id)
+            message = self._s.message_get(message_id)
             if not message:
                 return None, "not_found"
             meta = message.get("metadata") or {}
@@ -388,30 +398,52 @@ class MemoryChatStore:
                 return None, "mismatch"
             if meta.get("status") != "pending":
                 return None, "not_pending"
-            thread = self.get_thread(message.get("thread_id") or "")
+            thread = self._s.thread_get(message.get("thread_id") or "")
             if not thread or thread.get("user_id") != user_id:
                 return None, "forbidden"
-            for msgs in self._messages.values():
-                for m in msgs:
-                    if m.get("message_id") == message_id:
-                        m_meta = dict(m.get("metadata") or {})
-                        m_meta["status"] = "processing"
-                        m["metadata"] = m_meta
-                        message = dict(m)
-                        break
-            return message, None
+            m_meta = dict(message.get("metadata") or {})
+            m_meta["status"] = "processing"
+            message["metadata"] = m_meta
+            self._s.message_put(message_id, message)
+            return dict(message), None
 
     def get_or_create_agent_thread(self, user_id: str, agent_id: str) -> Dict[str, Any]:
+        index_id = self._agent_index_id(user_id, agent_id)
         with self._lock:
+            idx = self._s.agent_index_get(index_id)
+            if idx:
+                thread_id = idx.get("thread_id")
+                if thread_id:
+                    thread = self._s.thread_get(str(thread_id))
+                    if thread:
+                        return dict(thread)
             matches = [
                 t
-                for t in self._threads.values()
+                for t in self._s.thread_values()
                 if t.get("user_id") == user_id and t.get("agent_id") == agent_id
             ]
             if matches:
                 matches.sort(key=lambda t: t.get("updated_at", ""), reverse=True)
-                return dict(matches[0])
-            return self.create_thread(user_id, agent_id)
+                best = dict(matches[0])
+                self._s.agent_index_put(
+                    index_id,
+                    {
+                        "thread_id": best["thread_id"],
+                        "user_id": user_id,
+                        "agent_id": agent_id,
+                    },
+                )
+                return best
+            thread = self.create_thread(user_id, agent_id)
+            self._s.agent_index_put(
+                index_id,
+                {
+                    "thread_id": thread["thread_id"],
+                    "user_id": user_id,
+                    "agent_id": agent_id,
+                },
+            )
+            return thread
 
     def get_or_create_chief_thread(self, user_id: str) -> Dict[str, Any]:
         return self.get_or_create_agent_thread(user_id, "chief")
@@ -425,17 +457,26 @@ class MemoryChatStore:
             "created_at": _utcnow_iso(),
         }
         with self._lock:
-            self._activity.append(event)
-            if len(self._activity) > 500:
-                self._activity = self._activity[-500:]
+            self._s.activity_put(event["id"], event)
+            events = self._s.activity_values()
+            if len(events) > 500:
+                ordered = sorted(events, key=lambda e: e.get("created_at") or "")
+                for stale in ordered[: len(events) - 500]:
+                    eid = stale.get("id")
+                    if eid:
+                        self._s.activity_delete(str(eid))
         return dict(event)
 
     def list_activity(self, *, since: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+        cap = max(0, int(limit))
         with self._lock:
-            events = list(self._activity)
+            events = list(self._s.activity_values())
         if since:
             events = [e for e in events if e.get("created_at", "") > since]
-        return list(reversed(events[-limit:]))
+        events.sort(key=lambda e: e.get("created_at") or "")
+        if cap == 0:
+            return []
+        return list(reversed(events[-cap:]))
 
     def delete_old_activity(
         self,
@@ -445,13 +486,12 @@ class MemoryChatStore:
     ) -> int:
         cutoff = _activity_cutoff_iso(keep_days)
         with self._lock:
-            stale = [e for e in self._activity if e.get("created_at", "") < cutoff]
+            stale = [e for e in self._s.activity_values() if e.get("created_at", "") < cutoff]
             stale.sort(key=lambda e: e.get("created_at", ""))
-            to_delete_ids = {e.get("id") for e in stale[:max_to_delete]}
-            if not to_delete_ids:
-                return 0
-            self._activity = [e for e in self._activity if e.get("id") not in to_delete_ids]
-            return len(to_delete_ids)
+            to_delete = [e for e in stale[:max_to_delete] if e.get("id")]
+            for event in to_delete:
+                self._s.activity_delete(str(event["id"]))
+            return len(to_delete)
 
     def delete_old_messages(
         self,
@@ -463,25 +503,25 @@ class MemoryChatStore:
         cutoff = _activity_cutoff_iso(keep_days)
         removed: List[Dict[str, Any]] = []
         with self._lock:
-            for thread_id, messages in list(self._messages.items()):
-                room = max_to_delete - len(removed)
-                if room <= 0:
-                    break
-                stale = [m for m in messages if (m.get("created_at") or "") < cutoff]
-                stale.sort(key=lambda m: m.get("created_at") or "")
-                chosen = [m for m in stale[:room] if m.get("message_id")]
-                if not chosen:
-                    continue
-                ids = {m.get("message_id") for m in chosen}
-                self._messages[thread_id] = [
-                    m for m in messages if m.get("message_id") not in ids
-                ]
-                thread = self._threads.get(thread_id)
+            all_messages = self._s.message_values()
+            stale = [m for m in all_messages if (m.get("created_at") or "") < cutoff]
+            stale.sort(key=lambda m: m.get("created_at") or "")
+            chosen = [m for m in stale[:max_to_delete] if m.get("message_id")]
+            counts: Dict[str, int] = {}
+            for message in chosen:
+                mid = str(message["message_id"])
+                self._s.message_delete(mid)
+                thread_id = message.get("thread_id") or ""
+                if thread_id:
+                    counts[thread_id] = counts.get(thread_id, 0) + 1
+                removed.append(message)
+            for thread_id, count in counts.items():
+                thread = self._s.thread_get(thread_id)
                 if thread is not None:
                     thread["message_count"] = max(
-                        0, int(thread.get("message_count") or 0) - len(ids)
+                        0, int(thread.get("message_count") or 0) - count
                     )
-                removed.extend(chosen)
+                    self._s.thread_put(thread_id, thread)
         _delete_message_blobs(removed)
         return len(removed)
 
@@ -957,13 +997,14 @@ def get_chat_store():
         if _store is not None:
             return _store
 
-        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_memory_store
+        from bigas.storage import get_storage
+        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_firestore_store
 
-        if use_memory_store():
-            _store = MemoryChatStore()
-        else:
+        if use_firestore_store():
             project_id = firestore_project_id()
             _store = open_firestore_store("chat", project_id, FirestoreChatStore)
+        else:
+            _store = MemoryChatStore(get_storage().documents)
 
         _store.seed_agents()
         return _store

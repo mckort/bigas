@@ -197,7 +197,7 @@ def test_internal_board_search_uses_done_at_and_labels():
     store.update_ticket(recent["ticket_id"], status="Done")
     stale = store.create_ticket(board["board_id"], title="Ancient work")
     store.update_ticket(stale["ticket_id"], status="Done")
-    store._tickets[stale["ticket_id"]]["done_at"] = "2020-01-01T00:00:00+00:00"
+    store.update_ticket(stale["ticket_id"], done_at="2020-01-01T00:00:00+00:00")
 
     adapter = TicketJiraAdapter()
     adapter._store = store

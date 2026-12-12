@@ -20,3 +20,5 @@ load_env.sh
 bigas-core-archive/
 # Local portfolio drafted by scripts/discover_portfolio.py (repo names, edited keys)
 bigas.portfolio.yaml
+# Local SQLite + file storage (BIGAS_DATA_DIR)
+/data/
