@@ -75,7 +75,7 @@ Bigas supports a **provider-based architecture** so you can add new finance, ads
 - **Ads providers**: implement `AdsProvider` in `bigas/providers/ads/base.py`
 - **Analytics providers**: implement `AnalyticsProvider` in `bigas/providers/analytics/base.py`
 - **Notification channels**: implement `NotificationChannel` in `bigas/providers/notifications/base.py` (Discord, X, …)
-- **Usage / cost sources**: implement `UsageProvider` in `bigas/providers/usage/base.py`, then list the `name` in `BIGAS_USAGE_PROVIDERS` (see [docs/extending.md](docs/extending.md) and [architecture.md](docs/architecture.md))
+- **Usage / cost sources**: implement `UsageProvider` in `bigas/providers/usage/base.py`, then list the `name` in `BIGAS_USAGE_PROVIDERS` (see [docs/extending.md](docs/extending.md) and [docs/architecture.md](docs/architecture.md))
 
 Each concrete provider:
 

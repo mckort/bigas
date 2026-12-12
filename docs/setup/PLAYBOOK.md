@@ -155,7 +155,7 @@ Pass `--branch` as the repo default. `DEFAULT:main` does not substitute `master`
 
 **Production (versioned)** — **Go to production** on Ship card (preferred), or `connect_repo.py --versioned staging`.
 
-**Staging rehearsal** — `BIGAS_STAGING_ENV_MAP` JSON with five workflow keys. See archived operator notes in git history; doctor links here when misconfigured.
+**Staging rehearsal** — `BIGAS_STAGING_ENV_MAP` JSON with five workflow keys. Schema: [From chat to production deploy](../walkthroughs/chat-to-production-deploy.md) (Staging environment). Doctor links here when misconfigured.
 
 ## Add a project (checklist)
 
