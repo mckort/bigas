@@ -133,6 +133,10 @@ For the web UI with Firebase Auth, also set `CHAT_AUTH_MODE=firebase`, `CHAT_STO
 
 Full variable reference: [Environment variables](../../README.md#environment-variables), [`docs/reference/env.md`](../reference/env.md).
 
+### Portfolio on Cloud Run
+
+Multi-project settings (repos, sites, deploy maps, usage caps, staging) live in `bigas.portfolio.yaml` locally. That file is gitignored and is **not** baked into the Docker image. When you run `./deploy.sh`, if `bigas.portfolio.yaml` (or `BIGAS_PORTFOLIO_FILE`) exists on your machine, the script uploads it to Google Secret Manager as `BIGAS_PORTFOLIO_CONFIG` (new versions only when the YAML changes) and mounts that secret on the Cloud Run revision. GitHub Actions deploys have no local portfolio file; they reuse the secret already in Secret Manager when `gcloud secrets versions access` succeeds. `python scripts/sync_env_to_secret_manager.py` performs the same portfolio upload when the file is present.
+
 ### 4. Deploy
 
 ```bash

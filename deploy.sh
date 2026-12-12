@@ -238,9 +238,20 @@ trap 'rm -f "$ENV_VARS_FILE"' EXIT
 
 SET_SECRETS_ARG="$(python3 -c "
 import os, sys
+from pathlib import Path
 sys.path.insert(0, '$(dirname "$0")')
-from bigas.cloud_run_secrets import build_set_secrets_pairs
-pairs = build_set_secrets_pairs(os.environ)
+from bigas.cloud_run_secrets import resolve_set_secrets_pairs_for_deploy
+pairs, warnings = resolve_set_secrets_pairs_for_deploy(
+    os.environ,
+    repo_root=Path('$(dirname "$0")'),
+)
+sync_failed = False
+for message in warnings:
+    print(message, file=sys.stderr)
+    if message.startswith('ERROR:'):
+        sync_failed = True
+if sync_failed:
+    sys.exit(1)
 print(','.join(pairs))
 ")"
 

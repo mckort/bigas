@@ -82,3 +82,79 @@ def test_sync_exits_nonzero_when_service_account_email_is_missing(tmp_path):
     assert proc.returncode != 0
     assert "GOOGLE_SERVICE_ACCOUNT_EMAIL not set" in proc.stderr
     assert "Done." not in proc.stdout
+
+
+def test_sync_portfolio_only_missing_service_account_exits_nonzero(tmp_path):
+    portfolio = tmp_path / "bigas.portfolio.yaml"
+    portfolio.write_bytes(b"projects: []\n")
+    proc = _run(
+        tmp_path,
+        "import sys\nsys.exit(0)\n",
+        env_text=f"GOOGLE_PROJECT_ID=acme\nBIGAS_PORTFOLIO_FILE={portfolio}\n",
+    )
+    assert proc.returncode != 0
+    assert "skipped portfolio secret IAM binding" in proc.stderr
+    assert "Done." not in proc.stdout
+
+
+def test_sync_portfolio_iam_failure_exits_nonzero(tmp_path):
+    portfolio = tmp_path / "bigas.portfolio.yaml"
+    portfolio.write_bytes(b"projects: []\n")
+    gcloud_body = """\
+import sys
+args = sys.argv[1:]
+if "versions" in args and "access" in args:
+    sys.exit(1)
+if "get-iam-policy" in args:
+    sys.stdout.write('{"bindings":[]}')
+    sys.exit(0)
+if "add-iam-policy-binding" in args:
+    sys.exit(1)
+sys.exit(0)
+"""
+    proc = _run(
+        tmp_path,
+        gcloud_body,
+        env_text=(
+            "GOOGLE_PROJECT_ID=acme\n"
+            "GOOGLE_SERVICE_ACCOUNT_EMAIL=run@acme.iam.gserviceaccount.com\n"
+            f"BIGAS_PORTFOLIO_FILE={portfolio}\n"
+        ),
+    )
+    assert proc.returncode != 0, proc.stderr
+    assert "FAIL" in proc.stdout
+    assert "OK (created)" not in proc.stdout
+    assert "Done." not in proc.stdout
+
+
+def test_sync_portfolio_existing_secret_still_grants_iam(tmp_path):
+    portfolio = tmp_path / "bigas.portfolio.yaml"
+    portfolio.write_bytes(b"projects: []\n")
+    marker = tmp_path / "iam-grant"
+    gcloud_body = f"""\
+import sys
+from pathlib import Path
+args = sys.argv[1:]
+if "versions" in args and "access" in args:
+    sys.stdout.buffer.write(b"projects: []\\n")
+    sys.exit(0)
+if "get-iam-policy" in args:
+    sys.stdout.write('{{"bindings":[]}}')
+    sys.exit(0)
+if "add-iam-policy-binding" in args:
+    Path({str(marker)!r}).write_text("1", encoding="utf-8")
+    sys.exit(0)
+sys.exit(0)
+"""
+    proc = _run(
+        tmp_path,
+        gcloud_body,
+        env_text=(
+            "GOOGLE_PROJECT_ID=acme\n"
+            "GOOGLE_SERVICE_ACCOUNT_EMAIL=run@acme.iam.gserviceaccount.com\n"
+            f"BIGAS_PORTFOLIO_FILE={portfolio}\n"
+        ),
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "OK (unchanged)" in proc.stdout
+    assert marker.is_file()

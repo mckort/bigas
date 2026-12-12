@@ -99,7 +99,7 @@ Set these in `.env` (the human supplies the values). `BIGAS_PUBLIC_URL` is the U
 | `CURSOR_API_KEY` | Cards → pull requests, and review autofix. Cursor dashboard → Integrations. |
 | `GITHUB_WEBHOOK_SECRET` | Random string. Signs the `workflow_run` webhook (self-healing CI, deploy post-checks). |
 
-Then deploy. `./deploy.sh` needs one of `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` (`GA4_PROPERTY_ID` is optional until you use marketing analytics). Sync credentials to Secret Manager first (`python scripts/sync_env_to_secret_manager.py`); `deploy.sh` mounts them with `--set-secrets`, not plain Cloud Run env vars. `python scripts/setup_cloud.py --apply --deploy` runs the sync step before `./deploy.sh`.
+Then deploy. `./deploy.sh` needs one of `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` (`GA4_PROPERTY_ID` is optional until you use marketing analytics). Sync credentials to Secret Manager first (`python scripts/sync_env_to_secret_manager.py`); `deploy.sh` mounts them with `--set-secrets`, not plain Cloud Run env vars. `python scripts/setup_cloud.py --apply --deploy` runs the sync step before `./deploy.sh`. On Cloud Run, `bigas.portfolio.yaml` is not in the container: `./deploy.sh` (and the sync script) upload it to Secret Manager as `BIGAS_PORTFOLIO_CONFIG` when the file is present locally; CI deploys mount the existing secret without a checkout copy of the file.
 
 ```bash
 python scripts/setup_cloud.py --project acme-bigas --apply --deploy
