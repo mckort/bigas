@@ -19,6 +19,23 @@ def _sanitize_segment(value: str) -> str:
     return cleaned[:200] or "job"
 
 
+def _write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        if written <= 0:
+            raise OSError("short write on scheduler lock")
+        view = view[written:]
+
+
+def _unlock_close(fd: int) -> None:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    os.close(fd)
+
+
 class SchedulerLock(ABC):
     @abstractmethod
     def acquire(self, job_id: str, bucket: str, *, ttl_seconds: int = 1800) -> bool:
@@ -26,6 +43,10 @@ class SchedulerLock(ABC):
 
     def release(self, job_id: str, bucket: str) -> None:
         """Optional early release; default no-op (TTL expires the lease)."""
+
+    def prune(self) -> int:
+        """Delete expired leases. Default no-op."""
+        return 0
 
 
 class FileSchedulerLock(SchedulerLock):
@@ -38,16 +59,40 @@ class FileSchedulerLock(SchedulerLock):
         name = f"{_sanitize_segment(job_id)}_{_sanitize_segment(bucket)}.lock"
         return self._root / name
 
-    def _read_meta(self, path: Path) -> Optional[Dict[str, Any]]:
-        try:
-            raw = path.read_text(encoding="utf-8")
-            data = json.loads(raw)
-            return data if isinstance(data, dict) else None
-        except (OSError, json.JSONDecodeError):
-            return None
+    def _payload(
+        self,
+        job_id: str,
+        bucket: str,
+        now: datetime,
+        ttl_seconds: int,
+    ) -> Dict[str, Any]:
+        expires = now + timedelta(seconds=ttl_seconds)
+        return {
+            "job_id": job_id,
+            "bucket": bucket,
+            "locked_at": now.isoformat().replace("+00:00", "Z"),
+            "expires_at": expires.isoformat().replace("+00:00", "Z"),
+            "pid": os.getpid(),
+        }
 
-    def _is_expired(self, path: Path, now: datetime) -> bool:
-        meta = self._read_meta(path)
+    def _read_fd(self, fd: int) -> Optional[Dict[str, Any]]:
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            chunks: list[bytes] = []
+            while True:
+                piece = os.read(fd, 65536)
+                if not piece:
+                    break
+                chunks.append(piece)
+            raw = b"".join(chunks)
+            if not raw.strip():
+                return None
+            data = json.loads(raw.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _meta_expired(self, meta: Optional[Dict[str, Any]], now: datetime) -> bool:
         if not meta:
             return True
         exp_raw = meta.get("expires_at")
@@ -61,51 +106,166 @@ class FileSchedulerLock(SchedulerLock):
             expires = expires.replace(tzinfo=timezone.utc)
         return now >= expires.astimezone(timezone.utc)
 
-    def _try_create(self, path: Path, payload: Dict[str, Any]) -> bool:
+    def _fd_expired(self, fd: int, now: datetime) -> bool:
+        return self._meta_expired(self._read_fd(fd), now)
+
+    def _write_exclusive(self, tmp: Path, data: bytes) -> bool:
         flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
         try:
-            fd = os.open(path, flags, 0o600)
+            fd = os.open(tmp, flags, 0o600)
         except FileExistsError:
-            return False
+            try:
+                tmp.unlink()
+            except OSError:
+                return False
+            try:
+                fd = os.open(tmp, flags, 0o600)
+            except OSError:
+                return False
         try:
-            os.write(fd, json.dumps(payload).encode("utf-8"))
+            _write_all(fd, data)
+            os.fsync(fd)
+        except OSError:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            return False
         finally:
             os.close(fd)
-        try:
-            with path.open("r+") as handle:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return True
         return True
+
+    def _try_create(self, path: Path, payload: Dict[str, Any]) -> bool:
+        """Publish a complete lock file. The name appears only after the write."""
+        data = json.dumps(payload).encode("utf-8")
+        tmp = path.with_name(
+            f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+        if not self._write_exclusive(tmp, data):
+            return False
+        linked = False
+        try:
+            os.link(tmp, path)
+            linked = True
+        except OSError:
+            linked = False
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        return linked
+
+    def _rewrite(self, fd: int, payload: Dict[str, Any]) -> None:
+        data = json.dumps(payload).encode("utf-8")
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.ftruncate(fd, 0)
+        _write_all(fd, data)
+        os.fsync(fd)
+
+    def _reclaim_expired(
+        self,
+        path: Path,
+        payload: Dict[str, Any],
+        now: datetime,
+    ) -> bool:
+        """Take an expired lease without unlinking a live inode.
+
+        The flock is held across the read-and-rewrite decision. Losing
+        LOCK_NB means another process is deciding; that is not ownership.
+        """
+        try:
+            fd = os.open(path, os.O_RDWR)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return False
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return False
+            if os.fstat(fd).st_nlink == 0:
+                return False
+            if not self._fd_expired(fd, now):
+                return False
+            self._rewrite(fd, payload)
+            if os.fstat(fd).st_nlink == 0:
+                return False
+            return True
+        finally:
+            _unlock_close(fd)
 
     def acquire(self, job_id: str, bucket: str, *, ttl_seconds: int = 1800) -> bool:
         path = self._path(job_id, bucket)
         now = datetime.now(timezone.utc)
-        expires = now + timedelta(seconds=ttl_seconds)
-        payload = {
-            "job_id": job_id,
-            "bucket": bucket,
-            "locked_at": now.isoformat().replace("+00:00", "Z"),
-            "expires_at": expires.isoformat().replace("+00:00", "Z"),
-            "pid": os.getpid(),
-        }
+        payload = self._payload(job_id, bucket, now, ttl_seconds)
         with self._thread_guard:
             if self._try_create(path, payload):
                 return True
-            if self._is_expired(path, now):
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError:
-                    return False
+            if self._reclaim_expired(path, payload, now):
+                return True
+            if not path.exists():
                 return self._try_create(path, payload)
             return False
 
     def release(self, job_id: str, bucket: str) -> None:
         path = self._path(job_id, bucket)
+        with self._thread_guard:
+            self._unlink_locked(path)
+
+    def _unlink_locked(self, path: Path) -> bool:
         try:
-            path.unlink(missing_ok=True)
+            fd = os.open(path, os.O_RDWR)
+        except FileNotFoundError:
+            return False
         except OSError:
-            pass
+            return False
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            except OSError:
+                return False
+            try:
+                path.unlink()
+            except OSError:
+                return False
+            return True
+        finally:
+            _unlock_close(fd)
+
+    def prune(self, *, now: Optional[datetime] = None) -> int:
+        current = now or datetime.now(timezone.utc)
+        removed = 0
+        with self._thread_guard:
+            for path in list(self._root.glob("*.lock")):
+                if self._unlink_if_expired(path, current):
+                    removed += 1
+        return removed
+
+    def _unlink_if_expired(self, path: Path, now: datetime) -> bool:
+        try:
+            fd = os.open(path, os.O_RDWR)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return False
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return False
+            if os.fstat(fd).st_nlink == 0:
+                return False
+            if not self._fd_expired(fd, now):
+                return False
+            try:
+                path.unlink()
+            except OSError:
+                return False
+            return True
+        finally:
+            _unlock_close(fd)
 
 
 def default_scheduler_lock() -> SchedulerLock:

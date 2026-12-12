@@ -22,11 +22,13 @@ List manifest schedules and next run times:
 python -m bigas.scheduler list
 ```
 
-Manual one-shot (loopback, needs a running server):
+Manual one-shot (loopback, needs a running server). Exits non-zero when the POST fails:
 
 ```bash
 python -m bigas.scheduler run bigas-monday-okr-pulse
 ```
+
+The in-process loop waits until `127.0.0.1:$PORT` accepts a connection before the first tick. A late tick still evaluates missed minutes from the last hour.
 
 ## External cron examples
 

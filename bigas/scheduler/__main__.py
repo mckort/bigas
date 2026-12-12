@@ -78,8 +78,8 @@ def _cli(argv: list[str] | None = None) -> int:
             print(f"Unknown job_id {args.job_id!r}", file=sys.stderr)
             return 1
         runner = SchedulerRunner(active_modules=active)
-        runner._dispatch(item)  # noqa: SLF001 — intentional debug helper
-        return 0
+        ok = runner._dispatch(item)  # noqa: SLF001 — intentional debug helper
+        return 0 if ok else 1
     return 1
 
 

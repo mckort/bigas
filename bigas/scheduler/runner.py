@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import logging
+import socket
 import threading
-from datetime import datetime, timezone
-from typing import AbstractSet, Callable, Optional, Set, Tuple
+from datetime import datetime, timedelta, timezone
+from typing import AbstractSet, Callable, Dict, Optional, Set, Tuple
 
 import requests
 
@@ -18,6 +19,11 @@ from bigas.scheduler.lock import SchedulerLock, default_scheduler_lock
 from bigas.scheduler.schedules import RunnableSchedule, runnable_schedules_for_modules
 
 logger = logging.getLogger(__name__)
+
+# Replay at most this many missed minutes. The lease outlives the window so a
+# peer that already fired one of those minutes still owns the lock.
+_CATCHUP_MINUTES = 60
+_LOCK_TTL_SECONDS = _CATCHUP_MINUTES * 60 + 1800
 
 
 def _loopback_url(path: str, port: str) -> str:
@@ -60,6 +66,7 @@ class SchedulerRunner:
         self._thread: Optional[threading.Thread] = None
         self._fired: Set[Tuple[str, str]] = set()
         self._fired_guard = threading.Lock()
+        self._last_minute: Optional[datetime] = None
         self._schedules: Tuple[RunnableSchedule, ...] = ()
 
     @staticmethod
@@ -139,6 +146,7 @@ class SchedulerRunner:
             return True
 
     def _loop(self) -> None:
+        self._wait_until_listening()
         while not self._stop.is_set():
             try:
                 self._tick()
@@ -146,12 +154,63 @@ class SchedulerRunner:
                 logger.exception("Internal scheduler tick failed")
             self._stop.wait(self._tick_seconds)
 
+    def _wait_until_listening(self) -> None:
+        """Do not POST until something accepts connections on the loopback port."""
+        logged = False
+        while not self._stop.is_set():
+            try:
+                port = int(str(self._port).strip())
+            except ValueError:
+                if not logged:
+                    logger.warning(
+                        "Internal scheduler: invalid port %r; not dispatching",
+                        self._port,
+                    )
+                    logged = True
+                self._stop.wait(self._tick_seconds)
+                continue
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=1):
+                    return
+            except OSError:
+                if not logged:
+                    logger.info(
+                        "Internal scheduler waiting until 127.0.0.1:%s accepts connections",
+                        port,
+                    )
+                    logged = True
+                self._stop.wait(0.25)
+
+    def _minutes_to_eval(self, now_local: datetime) -> Tuple[datetime, ...]:
+        if self._last_minute is None:
+            return (now_local,)
+        if now_local <= self._last_minute:
+            return ()
+        start = self._last_minute + timedelta(minutes=1)
+        earliest = now_local - timedelta(minutes=_CATCHUP_MINUTES - 1)
+        if start < earliest:
+            start = earliest
+        minutes = []
+        cursor = start
+        while cursor <= now_local:
+            minutes.append(cursor)
+            cursor += timedelta(minutes=1)
+        return tuple(minutes)
+
     def _tick(self) -> None:
         now_local = datetime.now(self._tz).replace(second=0, microsecond=0)
-        bucket = now_local.strftime("%Y%m%d%H%M")
+        for minute in self._minutes_to_eval(now_local):
+            self._fire_minute(minute)
+        if self._last_minute is None or now_local > self._last_minute:
+            self._last_minute = now_local
+        self._prune_fired(now_local)
+        self._lock.prune()
+
+    def _fire_minute(self, minute: datetime) -> None:
+        bucket = minute.strftime("%Y%m%d%H%M")
         for item in self.schedules():
             try:
-                if not _cron_matches(item.cron, now_local):
+                if not _cron_matches(item.cron, minute):
                     continue
             except Exception:
                 logger.warning(
@@ -164,7 +223,11 @@ class SchedulerRunner:
                 continue
             if not self._mark_fired(item.job_id, bucket):
                 continue
-            if not self._lock.acquire(item.job_id, bucket):
+            if not self._lock.acquire(
+                item.job_id,
+                bucket,
+                ttl_seconds=_LOCK_TTL_SECONDS,
+            ):
                 continue
             threading.Thread(
                 target=self._dispatch,
@@ -173,7 +236,16 @@ class SchedulerRunner:
                 daemon=True,
             ).start()
 
-    def _dispatch(self, item: RunnableSchedule) -> None:
+    def _prune_fired(self, now_local: datetime) -> None:
+        cutoff = (now_local - timedelta(minutes=_CATCHUP_MINUTES)).strftime(
+            "%Y%m%d%H%M"
+        )
+        with self._fired_guard:
+            stale = [key for key in self._fired if key[1] < cutoff]
+            for key in stale:
+                self._fired.discard(key)
+
+    def _dispatch(self, item: RunnableSchedule) -> bool:
         header_name, secret = _dispatch_auth_header()
         headers = {
             "Content-Type": "application/json",
@@ -193,13 +265,14 @@ class SchedulerRunner:
                     resp.status_code,
                     resp.text[:500],
                 )
-            else:
-                logger.info(
-                    "Scheduled job %s POST %s completed: HTTP %s",
-                    item.job_id,
-                    item.path,
-                    resp.status_code,
-                )
+                return False
+            logger.info(
+                "Scheduled job %s POST %s completed: HTTP %s",
+                item.job_id,
+                item.path,
+                resp.status_code,
+            )
+            return True
         except requests.RequestException as exc:
             logger.warning(
                 "Scheduled job %s POST %s error: %s",
@@ -207,3 +280,4 @@ class SchedulerRunner:
                 item.path,
                 exc,
             )
+            return False
