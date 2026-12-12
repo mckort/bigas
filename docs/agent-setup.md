@@ -79,7 +79,7 @@ python scripts/apply_portfolio.py --apply --skip-github
 
 ## 2. Deploy to Cloud Run (needed for the GitHub loop)
 
-Plan, then create the project plumbing. The long form of the same steps is the [README deploy tutorial](../README.md#tutorial-deploy-your-first-bigas-server).
+Plan, then create the project plumbing. The long form of the same steps is [docs/deploy/cloud-run.md](deploy/cloud-run.md).
 
 ```bash
 python scripts/setup_cloud.py --project acme-bigas            # plan

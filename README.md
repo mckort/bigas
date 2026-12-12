@@ -95,8 +95,7 @@ See [docs/agent-gateway.md](docs/agent-gateway.md#verify-an-external-agent-autom
 - [Keep it focused: optional areas](#keep-it-focused-optional-areas)
 - [Tutorial: set up a virtual AI team in 5 minutes](docs/tutorial-set-up-a-virtual-ai-team.md)
 - [Add capabilities based on your needs](#add-capabilities-based-on-your-needs)
-- [Why Google Cloud Run?](#why-google-cloud-run)
-- [Tutorial: deploy your first Bigas server](#tutorial-deploy-your-first-bigas-server)
+- [Deploy to production](#deploy-to-production)
 - [Environment variables](#environment-variables)
 - [GA4 setup](#ga4-setup)
 - [Walkthrough: from quarterly Objective to shipped work](#walkthrough-from-quarterly-objective-to-shipped-work)
@@ -210,7 +209,7 @@ A third mode exists for apps that need a full rehearsal: a **staging environment
 | Step | You do | You need |
 |---|---|---|
 | 1. Run locally | [MVP Quickstart](#mvp-quickstart-under-5-minutes): open `/board` and `/chat` | One LLM key |
-| 2. Deploy | [Deploy to Cloud Run](#tutorial-deploy-your-first-bigas-server). GitHub has to reach Bigas for reviews and deploys | Google Cloud project, Firebase for sign-in |
+| 2. Deploy | [Deploy to production](#deploy-to-production). GitHub has to reach Bigas for reviews and deploys | VPS, Fly.io, or Google Cloud (Firebase for Cloud Run sign-in) |
 | 3. Connect a repo | [`scripts/connect_repo.py`](#connect-a-github-repo), or ask a coding agent: [Set up with an AI agent](#set-up-with-an-ai-agent) | `GITHUB_TOKEN`, `CURSOR_API_KEY`, `BIGAS_ACCESS_KEYS`; a deploy workflow in the repo for the Ship card |
 | 4. Work in development | Cards → PRs → merged to `main`; **Deploy** on the Ship card | |
 | 5. Go to production | **Go to production** on the Ship card; merge the PR it opens | The same GitHub token as development |
@@ -250,7 +249,7 @@ Optional integrations are offered during setup; skip them to explore the cockpit
 
 **Without Docker:** after `python scripts/setup.py`, build the frontend once (`cd frontend && npm install && npm run build && cd ..`), then `python run_core.py`.
 
-For production on Google Cloud Run, see [Tutorial: deploy your first Bigas server](#tutorial-deploy-your-first-bigas-server).
+For production, see [Deploy to production](#deploy-to-production).
 
 ---
 
@@ -302,7 +301,7 @@ New projects start in [development](#development-and-production). Switch to prod
 
 Every new project needs its own `PROJECT_BRANCH_MAPPING` entry when its GitHub default branch is not `main`. Look the branch up (`gh repo view owner/repo --json defaultBranchRef`) and pass it as `--branch`. `connect_repo.py` then writes `KEY:master` (or whatever that branch is). `DEFAULT:main` only covers projects that are not named in the map. Leaving a `master` repo unnamed sends implement at `main`, which that repo does not have, so dragging a card to **In Progress (AI)** never starts an agent. AuraLearn is `AURA:master`. Fulfil Your Dream Adventure is `FYDA:master`.
 
-Merge the setup pull request, restart Bigas (or `./deploy.sh`), and run the doctor. The repo needs a public Bigas URL (`BIGAS_PUBLIC_URL`), so connect repos after [deploying to Cloud Run](#tutorial-deploy-your-first-bigas-server). Release models, the staging-rehearsal setup and troubleshooting: [docs/agent-setup.md](docs/agent-setup.md).
+Merge the setup pull request, restart Bigas (or `./deploy.sh`), and run the doctor. The repo needs a public Bigas URL (`BIGAS_PUBLIC_URL`), so connect repos after [deploying to production](#deploy-to-production). Release models, the staging-rehearsal setup and troubleshooting: [docs/agent-setup.md](docs/agent-setup.md).
 
 ---
 
@@ -412,121 +411,19 @@ Details: [eval/README.md](eval/README.md), [AI Model Evaluation Engine](#ai-mode
 
 ---
 
-## Why Google Cloud Run?
+## Deploy to production
 
-Bigas is built to sit mostly idle and burst occasionally: a weekly analytics report, a Jira card being dragged across a board a few times a day, an occasional PR review. That usage pattern is exactly what **Cloud Run** is priced for:
+Bigas ships as one Docker image. Pick where to run it:
 
-- **Scale to zero.** `deploy.sh` doesn't set `--min-instances`, so Cloud Run defaults to zero — you pay nothing while no request is in flight. There's no server running 24/7 waiting for the next Jira webhook.
-- **Pay only for actual request time**, billed per-request in fractions of a second of CPU/memory, not per hour of a reserved VM. A founder running weekly reports and a handful of Jira/PR events a day typically stays inside Cloud Run's free tier or a few dollars a month.
-- **One container image, one `gcloud run deploy`.** No cluster, no VM patching, no load balancer to configure — `deploy.sh` builds the image, pushes it to Artifact Registry, and deploys it in one shot.
-- **Fits natively with the rest of the stack**: Cloud Scheduler triggers HTTP endpoints on a cron, Secret Manager can feed env vars at startup (`SECRET_MANAGER=true`), and GCS stores reports — all billed the same pay-per-use way.
+| Target | Guide | Storage | Scheduler |
+|---|---|---|---|
+| **Docker / VPS** | [docs/deploy/docker-server.md](docs/deploy/docker-server.md) | SQLite on a volume (`BIGAS_DATA_DIR=/app/data`) | `BIGAS_SCHEDULER=internal` |
+| **Fly.io** | [docs/deploy/fly.md](docs/deploy/fly.md) | SQLite on a Fly volume (single machine) | `internal` |
+| **Google Cloud Run** | [docs/deploy/cloud-run.md](docs/deploy/cloud-run.md) | `BIGAS_STORAGE=firestore` + GCS — **not SQLite** | `BIGAS_SCHEDULER=external` + [Cloud Scheduler](docs/scheduler.md) |
 
-None of this is required — the Flask app runs equally well on Fly.io, Render, a VPS, or your laptop via `python run_core.py`. Persistent chat history needs Firestore; locally you can use in-memory storage, or disable chat with `CHAT_ENABLED=false`. Everything else can stay stateless. Cloud Run is simply the path this project is opinionated and tested toward, because for the "one founder, spiky traffic" use case it tends to be the cheapest place to run it.
+**Self-hosted (VPS or Fly):** use `CHAT_AUTH_MODE=local`, set `BIGAS_SESSION_SECRET`, and run `python -m bigas auth set-password` for the owner account. Production Compose: [`docker-compose.prod.yml`](docker-compose.prod.yml) with Caddy for HTTPS.
 
----
-
-## Tutorial: deploy your first Bigas server
-
-An agent (or you) can run the same steps with `python scripts/setup_cloud.py --project acme-bigas` (add `--apply` to create them, `--apply --deploy` to run `./deploy.sh`). Billing, `gcloud auth login`, and the Firebase web app stay manual. The rest of this section is the long form.
-
-This walks through a real first deploy, end to end, using `acme-bigas` as a stand-in for your Google Cloud project ID — swap it for your own throughout.
-
-### 1. Prerequisites
-
-- [`gcloud` CLI](https://cloud.google.com/sdk/docs/install) installed and authenticated (`gcloud auth login`)
-- Docker installed and running locally (`deploy.sh` builds the image on your machine and pushes it)
-- A Google Cloud project (`gcloud projects create acme-bigas` if you don't have one yet)
-
-### 2. Enable the APIs and create the plumbing
-
-```bash
-gcloud config set project acme-bigas
-
-# APIs Bigas needs
-gcloud services enable run.googleapis.com \
-  analyticsdata.googleapis.com \
-  artifactregistry.googleapis.com \
-  storage.googleapis.com \
-  secretmanager.googleapis.com \
-  firestore.googleapis.com \
-  identitytoolkit.googleapis.com
-
-# Artifact Registry repo that deploy.sh pushes images to (region must match deploy.sh: europe-north1)
-gcloud artifacts repositories create bigas-repo \
-  --repository-format=docker --location=europe-north1
-gcloud auth configure-docker europe-north1-docker.pkg.dev
-
-# Runtime service account
-gcloud iam service-accounts create bigas-runner \
-  --display-name="Bigas Cloud Run runtime"
-
-# Minimal roles — see the table below for why each is needed
-gcloud projects add-iam-policy-binding acme-bigas \
-  --member="serviceAccount:bigas-runner@acme-bigas.iam.gserviceaccount.com" \
-  --role="roles/analyticsdata.reader"
-gcloud projects add-iam-policy-binding acme-bigas \
-  --member="serviceAccount:bigas-runner@acme-bigas.iam.gserviceaccount.com" \
-  --role="roles/storage.objectAdmin"
-gcloud projects add-iam-policy-binding acme-bigas \
-  --member="serviceAccount:bigas-runner@acme-bigas.iam.gserviceaccount.com" \
-  --role="roles/datastore.user"
-```
-
-| Role | Why the runtime service account needs it |
-|---|---|
-| `roles/analyticsdata.reader` | Read from the GA4 Data API |
-| `roles/storage.objectAdmin` | Read/write/delete reports in the GCS bucket |
-| `roles/datastore.user` | Read/write chat history in Firestore (needed when `CHAT_STORAGE_MODE=firestore`) |
-| `roles/secretmanager.secretAccessor` | On each Secret Manager secret the Cloud Run service mounts (`deploy.sh` uses `--set-secrets NAME=NAME:latest`). `python scripts/sync_env_to_secret_manager.py` grants this to `bigas-runner` per secret. Optional `SECRET_MANAGER=true` at app startup is for non–Cloud Run hosts only. |
-
-You (or your CI account) also need permission to *deploy* — typically `roles/run.admin` and `roles/iam.serviceAccountUser` on `bigas-runner`, granted to your own user or CI service account.
-
-### 3. Configure environment variables
-
-```bash
-git clone https://github.com/mckort/bigas.git
-cd bigas
-cp env.example .env.acme-bigas
-ln -sfn .env.acme-bigas .env
-```
-
-Edit `.env` and fill in, at minimum:
-
-```bash
-GOOGLE_PROJECT_ID=acme-bigas
-GOOGLE_SERVICE_ACCOUNT_EMAIL=bigas-runner@acme-bigas.iam.gserviceaccount.com
-GA4_PROPERTY_ID=123456789
-GEMINI_API_KEY=your_gemini_api_key           # or OPENAI_API_KEY
-DOCKER_REPO=bigas-repo
-IMAGE_NAME=bigas
-IMAGE_TAG=latest
-```
-
-See [Environment variables](#environment-variables) for the full list — Discord, Jira, GitHub, and ads platforms are all optional and only needed for the specialists you want to use.
-
-### 4. Deploy
-
-```bash
-./deploy.sh
-```
-
-This builds the Docker image, pushes it to Artifact Registry, and runs `gcloud run deploy`. On success it prints your service URL.
-
-### 5. Run your first report
-
-```bash
-curl -X POST https://your-service-url.a.run.app/mcp/tools/weekly_analytics_report
-```
-
-If `DISCORD_WEBHOOK_URL_MARKETING` is set, the report is posted to your Discord marketing channel. Try a second one to see the LLM answer an ad-hoc question against your live GA4 data:
-
-```bash
-curl -X POST https://your-service-url.a.run.app/mcp/tools/ask_analytics_question \
-  -H "Content-Type: application/json" \
-  -d '{"question": "Which country had the most active users last week?", "project_key": "GPWW"}'
-```
-
-From here: wire up [Jira automation](#walkthrough-from-jira-card-to-merged-pr) for the Product/CTO specialists, or [Cloud Scheduler](#automating-reports-with-cloud-scheduler) to run reports on a cadence instead of by hand.
+**Cloud Run:** `python scripts/setup_cloud.py --project PROJECT_ID` can plan GCP plumbing (`--apply`, `--apply --deploy` to run `./deploy.sh`). Override the service without editing the script: `CLOUD_RUN_SERVICE` (default `mcp-marketing`) and `CLOUD_RUN_REGION` (default `europe-north1`). Billing, `gcloud auth login`, and the Firebase web app stay manual — see the [Cloud Run guide](docs/deploy/cloud-run.md).
 
 ---
 
@@ -1420,7 +1317,7 @@ Working on Bigas with an AI agent? [AGENTS.md](AGENTS.md) has the layout, comman
 
 - Never commit `.env` or service account JSON files — both are in `.gitignore`
 - **Access control:** Bigas defaults to `BIGAS_ACCESS_MODE=restricted` on Cloud Run and whenever `BIGAS_ENV` is not `local`. Only local setup (`python scripts/setup.py`, which writes `BIGAS_ENV=local`) defaults to open mode without an explicit override. `deploy.sh` refuses to deploy unless `BIGAS_ACCESS_MODE=restricted` and `BIGAS_ACCESS_KEYS` are set. Pass keys in `X-Bigas-Access-Key` or `Authorization: Bearer` headers only — query-string keys are rejected.
-- Service accounts should use minimal required IAM roles (see the role table under [Tutorial: deploy your first Bigas server](#tutorial-deploy-your-first-bigas-server))
+- Service accounts should use minimal required IAM roles (see the role table in [docs/deploy/cloud-run.md](docs/deploy/cloud-run.md))
 - All external communication is HTTPS
 - **`BIGAS_ACCESS_MODE`**: `open` (only when `BIGAS_ENV=local`) or `restricted`. In `restricted` mode, browser routes need Firebase sign-in and server/scheduler calls need `BIGAS_ACCESS_KEYS` (or an agent gateway token). Turn the [outside agent gateway](docs/agent-gateway.md) on only with `restricted` access.
 - **Outside agent gateway**: per-agent **Look**, **Propose**, and **Operate** presets, per-project service toggles (Read vs Write), hourly call caps, and a daily approval budget. **Operate**-tier and safety-tagged tools wait in **Needs you** until you approve; gateway audit rows store argument keys only, not values. Agent API tokens are stored hashed (SHA-256); plain tokens are shown once at creation.

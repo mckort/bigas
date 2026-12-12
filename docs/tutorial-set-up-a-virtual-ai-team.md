@@ -152,7 +152,7 @@ Or paste keys into `.env` by hand. Suggested order after the MVP:
 1. **CTO** — `GITHUB_TOKEN` for PR summaries and review ([details](../README.md#1-development-workflow))
 2. **Product** — board + Objectives already work; add Jira only if you already use it
 3. **Marketing** — GA4 property + Google service account
-4. **Production** — deploy to Google Cloud Run ([deploy tutorial](../README.md#tutorial-deploy-your-first-bigas-server))
+4. **Production** — deploy ([guides](deploy/cloud-run.md): Cloud Run, [Docker VPS](deploy/docker-server.md), or [Fly.io](deploy/fly.md))
 
 To add another product board (for example **AURA Board** / project `AURA`), extend `JIRA_PROJECT_KEY` and follow [auralearn-board.md](auralearn-board.md).
 
@@ -177,6 +177,6 @@ For production Firebase auth, Firestore persistence, and Cloud Run deploy, see t
 
 - **Star and watch** your fork on GitHub to track releases
 - **Open an issue** or PR if you extend agents or add providers — see [CONTRIBUTING.md](../CONTRIBUTING.md)
-- **Deploy** when you're ready for persistent chat and webhooks: [Tutorial: deploy your first Bigas server](../README.md#tutorial-deploy-your-first-bigas-server)
+- **Deploy** when you're ready for persistent chat and webhooks: [Deploy guides](deploy/cloud-run.md)
 
 Bigas is Latin for *team*. Fork it, run it locally in five minutes, and put the virtual staff to work on your next quarter.

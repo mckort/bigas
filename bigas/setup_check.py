@@ -243,7 +243,7 @@ def instance_checks() -> List[Check]:
                 "public_url",
                 "warn",
                 "No public Bigas URL. GitHub Actions cannot reach a laptop, so PR review and deploy callbacks need a deployed server.",
-                "Deploy (README: Tutorial: deploy your first Bigas server), then set BIGAS_PUBLIC_URL=https://<your-service>.run.app.",
+                "Deploy (docs/deploy/cloud-run.md or docs/deploy/docker-server.md), then set BIGAS_PUBLIC_URL=https://<your-public-host>.",
             )
         )
     else:
