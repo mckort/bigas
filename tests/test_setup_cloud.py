@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -155,6 +156,82 @@ def test_deploy_reads_shell_environment_and_lets_the_file_win(tmp_path, monkeypa
     calls, run = _runner(_gcloud_ready())
     assert setup_cloud(project="acme-bigas", apply=True, deploy=True, env_file=env, runner=run, repo_root=tmp_path) == 0
     assert any(str(args[0]).endswith("deploy.sh") for args in calls)
+
+
+def _deploy_env(tmp_path: Path) -> Path:
+    env = tmp_path / ".env.bigas-acme"
+    env.write_text(
+        "\n".join(
+            [
+                "GEMINI_API_KEY=gem",
+                "GA4_PROPERTY_ID=123",
+                "GOOGLE_PROJECT_ID=acme-bigas",
+                "GOOGLE_SERVICE_ACCOUNT_EMAIL=bigas-runner@acme-bigas.iam.gserviceaccount.com",
+                "DOCKER_REPO=bigas-repo",
+                "IMAGE_NAME=bigas",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return env
+
+
+def _observing_runner(calls, seen, responses):
+    def run(args):
+        args = list(args)
+        calls.append(args)
+        if any(str(part).endswith("sync_env_to_secret_manager.py") for part in args):
+            seen["sync"] = os.environ.get("ENV_FILE")
+        if str(args[0]).endswith("deploy.sh"):
+            seen["deploy"] = os.environ.get("ENV_FILE")
+        for predicate, result in responses:
+            try:
+                if predicate(args):
+                    return result
+            except IndexError:
+                continue
+        return CommandResult(0, "", "")
+
+    return run
+
+
+def test_deploy_sets_env_file_before_secret_sync(tmp_path, monkeypatch):
+    env = _deploy_env(tmp_path)
+    monkeypatch.setenv("ENV_FILE", "/tmp/other.env")
+    calls = []
+    seen = {}
+    run = _observing_runner(calls, seen, _gcloud_ready())
+    assert setup_cloud(project="acme-bigas", apply=True, deploy=True, env_file=env, runner=run, repo_root=tmp_path) == 0
+    assert seen["sync"] == str(env)
+    assert seen["deploy"] == str(env)
+    assert os.environ["ENV_FILE"] == "/tmp/other.env"
+    sync_at = next(i for i, args in enumerate(calls) if any(str(part).endswith("sync_env_to_secret_manager.py") for part in args))
+    deploy_at = next(i for i, args in enumerate(calls) if str(args[0]).endswith("deploy.sh"))
+    assert sync_at < deploy_at
+
+
+def test_secret_sync_failure_skips_deploy_and_restores_env_file(tmp_path, monkeypatch, capsys):
+    env = _deploy_env(tmp_path)
+    monkeypatch.delenv("ENV_FILE", raising=False)
+    calls = []
+    seen = {}
+    run = _observing_runner(
+        calls,
+        seen,
+        _gcloud_ready()
+        + [
+            (
+                lambda args: any(str(part).endswith("sync_env_to_secret_manager.py") for part in args),
+                CommandResult(1, "", "secret upload failed"),
+            )
+        ],
+    )
+    assert setup_cloud(project="acme-bigas", apply=True, deploy=True, env_file=env, runner=run, repo_root=tmp_path) == 1
+    assert seen["sync"] == str(env)
+    assert "deploy" not in seen
+    assert "ENV_FILE" not in os.environ
+    assert "secret upload failed" in capsys.readouterr().out
 
 
 def test_deploy_syncs_secrets_with_this_interpreter(tmp_path):

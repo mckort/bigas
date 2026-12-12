@@ -279,14 +279,15 @@ def setup_cloud(
         print("✗ ./deploy.sh needs: " + ", ".join(missing))
         return 2
     root = repo_root or Path(__file__).resolve().parents[1]
-    sync = runner([sys.executable, str(root / "scripts" / "sync_env_to_secret_manager.py")])
-    if not _ok(sync):
-        print(f"✗ Secret Manager sync failed.\n{(sync.stderr or sync.stdout).strip()}")
-        return 1
-    print("✓ Synced secrets to Secret Manager (values + per-secret IAM)")
     previous = os.environ.get("ENV_FILE")
-    os.environ["ENV_FILE"] = str(env_file)
     try:
+        # sync_env_to_secret_manager.py reads ENV_FILE at startup (default ./.env).
+        os.environ["ENV_FILE"] = str(env_file)
+        sync = runner([sys.executable, str(root / "scripts" / "sync_env_to_secret_manager.py")])
+        if not _ok(sync):
+            print(f"✗ Secret Manager sync failed.\n{(sync.stderr or sync.stdout).strip()}")
+            return 1
+        print("✓ Synced secrets to Secret Manager (values + per-secret IAM)")
         deployed = runner([str(root / "deploy.sh")])
     finally:
         if previous is None:
