@@ -36,6 +36,8 @@ Goal?
 | Scheduler | `internal`, `external`, `off` | `internal` on Docker; `external` on Cloud Run |
 | Board | Built-in `/board` or external Jira | Built-in — [jira-automation.md](../jira-automation.md) |
 | Portfolio | `bigas.portfolio.yaml` / `BIGAS_PORTFOLIO_CONFIG` | Draft with `discover_portfolio.py` |
+| Instance plugins | None, local `./plugins`, or private repo at deploy | **None** — Bigas starts normally without a plugins directory |
+| Reusable workflow pin | `BIGAS_WORKFLOW_SOURCE` (`fork@full-sha`) | Set by `connect_repo.py` / `setup.py` from your clone; never `@main` |
 
 ## Owner-only vs agent
 
@@ -95,6 +97,8 @@ Expect `setup status` to show `active_modules` including `finance`, storage `sql
 | `python scripts/connect_repo.py` | Single-repo plan / `--apply` |
 | `python scripts/setup_cloud.py` | Cloud Run plumbing plan / `--apply` / `--deploy` |
 | `python scripts/bigas_doctor.py --json` | Full instance + repo checks |
+| `python scripts/bump_workflows.py --check` | Compare product-repo pins to `BIGAS_WORKFLOW_SOURCE` |
+| `python scripts/bump_workflows.py --apply` | Open PRs that bump stale `pr-review.yml` pins |
 
 CLI:
 
@@ -167,11 +171,35 @@ When the owner says "add repo X":
 | Bigas env | `GITHUB_TOKEN`, `CURSOR_API_KEY`, `BIGAS_ACCESS_KEYS`, `BIGAS_PUBLIC_URL`, maps | Same; mode stored in app |
 | Repo | `pr-review.yml`, optional deploy workflow | `cherry_pick.yml`, `rebase_release.yml` |
 
-## Plugins and portfolio
+## Portfolio
 
-- `BIGAS_PLUGINS_PATH` — optional instance packages ([extending.md](../extending.md)).
-- `BIGAS_PORTFOLIO_CONFIG` — Cloud Run secret for portfolio JSON/YAML.
-- `BIGAS_FEATURES` — deprecated UI toggles when `BIGAS_MODULES` unset; prefer `BIGAS_MODULES`.
+- `bigas.portfolio.yaml` (local, gitignored) or `BIGAS_PORTFOLIO_CONFIG` on Cloud Run (uploaded by `deploy.sh` / sync when the file exists locally).
+- `BIGAS_FEATURES` — deprecated UI toggles when `BIGAS_MODULES` is unset; prefer `BIGAS_MODULES`.
+
+## Instance plugins (optional)
+
+Private or instance-specific modules live outside AGPL core. **A fresh fork with no `plugins/` directory starts normally** — the loader skips a missing path with no error.
+
+| Variable | When | Purpose |
+|---|---|---|
+| `BIGAS_PLUGINS_PATH` | Local / runtime | Directory on disk (default `./plugins` when present). Copy from `plugins.example/` or symlink for dev. |
+| `BIGAS_PLUGINS_REPO` | `./deploy.sh` | `owner/repo` to clone before `docker build` |
+| `BIGAS_PLUGINS_REF` | `./deploy.sh` | Git ref (default `main`) |
+| `BIGAS_PLUGINS_TOKEN` | GitHub Actions deploy | Repo secret: fine-grained PAT with **Contents: read** on the private plugins repo. `deploy.sh` uses it to clone when set; local deploys can use `gh` auth instead. |
+
+List loaded plugin manifests: `python -m bigas.plugins`. Layout and scaffolding: **[extending.md](../extending.md)**.
+
+## Pinned reusable workflows
+
+Product repos call **your** Bigas fork’s reusable `pr-review.yml`, pinned to a **full commit SHA** — not `@main`.
+
+| Variable / tool | Purpose |
+|---|---|
+| `BIGAS_WORKFLOW_SOURCE` | `owner/bigas@<40-char-sha>`. Written when you run `connect_repo.py` or `setup.py` from a clone (origin + `HEAD`). Cloud Run images without `.git` must set this in `.env` / Secret Manager. |
+| `python scripts/bump_workflows.py --check` | Report connected repos whose pin is behind the target |
+| `python scripts/bump_workflows.py --apply` | Open bump PRs in product repos (needs `GITHUB_TOKEN` + `gh`) |
+
+After upgrading your Bigas fork, run `--check`, show the owner the plan, then `--apply`. Reconnecting a repo with `connect_repo.py` also refreshes the pin. The doctor warns when pins are missing or stale.
 
 ## Security before public URL
 
