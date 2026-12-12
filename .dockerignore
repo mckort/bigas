@@ -12,6 +12,9 @@
 
 !plugins/
 !plugins/**
+# Clone tokens are written to plugins/.git/config. Do not send that tree.
+plugins/.git
+plugins/.git/**
 
 # Strip caches and local artifacts even inside allowed trees
 frontend/node_modules/
