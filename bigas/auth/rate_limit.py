@@ -81,3 +81,24 @@ def reset_failures(*, ip: str, email: str) -> None:
     store = get_storage().documents
     for doc_id in (_key_ip(ip), _key_email(email)):
         store.delete(COLLECTION, doc_id)
+
+
+def prune_expired_rate_limits(*, now: Optional[datetime] = None) -> int:
+    """Delete rate-limit rows that are no longer inside a window or lock."""
+    now = now or _now()
+    store = get_storage().documents
+    stale: list[str] = []
+    for doc_id, doc in store.iter_collection(COLLECTION):
+        data = doc or {}
+        locked_until = _parse_iso(str(data.get("locked_until") or ""))
+        if locked_until and locked_until > now:
+            continue
+        window_start = _parse_iso(str(data.get("window_start") or ""))
+        if window_start and now - window_start <= WINDOW:
+            continue
+        stale.append(doc_id)
+    deleted = 0
+    for doc_id in stale:
+        if store.delete(COLLECTION, doc_id):
+            deleted += 1
+    return deleted

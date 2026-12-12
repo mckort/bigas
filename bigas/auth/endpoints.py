@@ -13,12 +13,12 @@ from bigas.auth.session import (
     clear_session_cookie,
     create_session,
     delete_session,
+    prune_expired_sessions,
     resolve_session_from_request,
-    resolve_session_token,
     set_session_cookie,
     unsign_session_token,
 )
-from bigas.chat.auth import chat_admin_emails, chat_auth_mode
+from bigas.chat.auth import chat_admin_emails, chat_auth_mode, is_chat_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,10 @@ def auth_session():
         response = err[0]
         clear_session_cookie(response)
         return response, err[1]
+    if not user or not is_chat_allowed(user):
+        response = jsonify({"error": "This account is not allowed to use Bigas chat."})
+        clear_session_cookie(response)
+        return response, 403
     return jsonify(
         {
             "authenticated": True,
@@ -69,10 +73,17 @@ def auth_session():
 def auth_login():
     if chat_auth_mode() != "local":
         return jsonify({"error": "Not available"}), 404
-    body = request.get_json(silent=True) or {}
-    email = credentials.normalize_email(body.get("email") or "")
-    password = body.get("password") or ""
-    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip()
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        body = {}
+    email_raw = body.get("email")
+    password = body.get("password")
+    # ProxyFix rewrites remote_addr from the trusted hop when
+    # TRUST_PROXY_HEADERS is on. A client-supplied X-Forwarded-For is not
+    # read here: the leftmost entry is attacker-controlled, and an empty
+    # header must not replace the peer address.
+    ip = (request.remote_addr or "").strip() or "unknown"
+    email = credentials.normalize_email(email_raw) if isinstance(email_raw, str) else ""
 
     allowed, retry_after = rate_limit.check_allowed(ip=ip, email=email)
     if not allowed:
@@ -82,6 +93,9 @@ def auth_login():
         return response, 429
 
     generic_error = jsonify({"error": "Invalid email or password"})
+
+    if not isinstance(email_raw, str) or not isinstance(password, str):
+        return generic_error, 400
 
     if not email or email not in chat_admin_emails():
         rate_limit.record_failure(ip=ip, email=email)
@@ -113,17 +127,39 @@ def auth_login():
 def auth_logout():
     if chat_auth_mode() != "local":
         return jsonify({"error": "Not available"}), 404
-    token = (
-        (request.cookies.get(SESSION_COOKIE) or "").strip()
-        or (
-            request.headers.get("Authorization", "").replace("Bearer ", "", 1).strip()
-            if request.headers.get("Authorization", "").startswith("Bearer ")
-            else ""
-        )
-    )
-    session_id = unsign_session_token(token)
-    if session_id:
-        delete_session(session_id)
+    # Bearer first, matching session resolution, then the cookie. Revoke both
+    # when they name different server sessions.
+    tokens: list[str] = []
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        bearer = auth_header[7:].strip()
+        if bearer:
+            tokens.append(bearer)
+    cookie = (request.cookies.get(SESSION_COOKIE) or "").strip()
+    if cookie and cookie not in tokens:
+        tokens.append(cookie)
+    for token in tokens:
+        session_id = unsign_session_token(token)
+        if session_id:
+            delete_session(session_id)
     response = jsonify({"ok": True})
     clear_session_cookie(response)
     return response
+
+
+@local_auth_bp.route("/tasks/auth/prune-expired", methods=["POST"])
+def auth_prune_expired():
+    """Delete expired owner sessions and stale login rate-limit rows.
+
+    Scheduled daily. ``app.py`` requires the scheduler access key before
+    this handler runs.
+    """
+    sessions_deleted = prune_expired_sessions()
+    rate_limits_deleted = rate_limit.prune_expired_rate_limits()
+    return jsonify(
+        {
+            "ok": True,
+            "sessions_deleted": sessions_deleted,
+            "rate_limits_deleted": rate_limits_deleted,
+        }
+    )

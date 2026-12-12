@@ -35,15 +35,3 @@ def run_set_password(email: str) -> int:
     record = credentials.set_password_hash(normalized, hash_password(first))
     print(f"Password set for {record['email']} (version {record['password_version']}).")
     return 0
-
-
-def run_auth(argv: list[str]) -> int:
-    parser = __import__("argparse").ArgumentParser(prog="python -m bigas auth")
-    sub = parser.add_subparsers(dest="auth_cmd", required=True)
-    set_pw = sub.add_parser("set-password", help="Set or reset an owner password")
-    set_pw.add_argument("email")
-    args = parser.parse_args(argv)
-    if args.auth_cmd == "set-password":
-        return run_set_password(args.email)
-    parser.error("unknown auth subcommand")
-    return 1

@@ -206,6 +206,8 @@ def create_app():
             return False
         if path.startswith("/tasks/eval/"):
             return False
+        if path.rstrip("/") == "/tasks/auth/prune-expired":
+            return False
         return (
             path in public_paths
             or path == "/"
@@ -295,6 +297,14 @@ def create_app():
             from bigas.access import verify_scheduled_task_auth
 
             err = verify_scheduled_task_auth(task_name="Model eval")
+            if err is not None:
+                return err
+            return
+
+        if request.path.rstrip("/") == "/tasks/auth/prune-expired":
+            from bigas.access import verify_scheduled_task_auth
+
+            err = verify_scheduled_task_auth(task_name="Auth session prune")
             if err is not None:
                 return err
             return

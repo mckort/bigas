@@ -13,11 +13,6 @@ logger = logging.getLogger(__name__)
 
 _firebase_initialized = False
 
-_LOCAL_CSRF_EXEMPT = {
-    "/api/auth/login",
-    "/api/auth/logout",
-}
-
 
 def _init_firebase() -> bool:
     global _firebase_initialized
@@ -73,7 +68,6 @@ def chat_auth_mode() -> str:
 
 def _warn_if_local_passwords_missing() -> None:
     from bigas.auth.credentials import any_admin_has_password
-    from bigas.auth.session import session_secret
 
     admins = chat_admin_emails()
     if not admins:
@@ -155,7 +149,6 @@ def _authenticate_local() -> Tuple[Optional[Dict[str, Any]], Optional[Any]]:
         cookie_present
         and not has_bearer
         and request.method not in ("GET", "HEAD", "OPTIONS")
-        and request.path.rstrip("/") not in _LOCAL_CSRF_EXEMPT
         and not verify_csrf(session, request.headers.get("X-CSRF-Token", ""))
     ):
         return None, (jsonify({"error": "CSRF token missing or invalid"}), 403)

@@ -57,7 +57,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_WORKFLOW_SOURCE` | Optional |  | `` |  |
 | `CHAT_ADMIN_EMAILS` | Optional |  | `` |  |
 | `CHAT_ALLOWED_EMAILS` | Optional |  | `` |  |
-| `CHAT_AUTH_MODE` | Optional | Owner sign-in: local (password on VPS), firebase, or dev (local machine only). | `local` |  |
+| `CHAT_AUTH_MODE` | Optional | Owner sign-in: local (password on VPS), firebase, or dev (local machine only). Leave empty to auto-detect. | `` |  |
 | `CHAT_CALLBACK_SECRET` | Optional |  | `your_chat_callback_secret_here` |  |
 | `CHAT_DEV_TOKEN` | Optional |  | `your_chat_dev_token_here` |  |
 | `CHAT_ENABLED` | Optional |  | `` |  |

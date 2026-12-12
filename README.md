@@ -944,7 +944,7 @@ For a standalone server without Firebase/GCP auth:
    ```
 4. Build the UI and start the app (`python run_core.py` or your process manager). Sign in at `/login` with that email and password.
 
-Sessions are server-side (`auth_sessions` in storage), with an HttpOnly cookie and CSRF protection on cookie-authenticated writes. Magic-link email sign-in can be added later when SMTP is configured.
+Sessions are server-side (`auth_sessions` in storage), with an HttpOnly cookie and CSRF protection on cookie-authenticated writes. The cookie is marked `Secure` on Cloud Run, when `BIGAS_ENV` is not `local` or `test`, and whenever the request is HTTPS (`X-Forwarded-Proto: https` behind a reverse proxy). The browser keeps that cookie and does not store the session token in `localStorage`. Expired sessions and stale login rate-limit rows are deleted daily (`POST /tasks/auth/prune-expired`, scheduler access key). Magic-link email sign-in can be added later when SMTP is configured.
 
 **Recommended production security**
 
@@ -1133,6 +1133,7 @@ Locally and in Docker Compose, `BIGAS_SCHEDULER=internal` (default) runs recurri
 | Website monitoring | `0 8 * * *` | `.../website_monitor` |
 | Bigas AI usage | `0 16 * * 0` | `.../weekly_cto_ai_report` (CFO chat) |
 | Email ingest (COS inbox) | `0 5 * * *` | `.../api/v1/providers/email/sync` |
+| Prune expired owner sessions | `30 3 * * *` | `.../tasks/auth/prune-expired` |
 | Proactive goal evaluation | `0 23 * * 0` | `.../api/agents/evaluate-goals` |
 | AI model evaluation (VFA pack) | `0 16 1 * *` (1st of month, Europe/Stockholm) | `.../tasks/eval/vfa-living-analysis` |
 | AI model evaluation (OKR loop) | `0 16 1 * *` (monthly, Europe/Stockholm) | `.../tasks/eval/okr-goal-loop` |

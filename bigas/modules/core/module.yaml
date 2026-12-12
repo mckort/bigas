@@ -220,8 +220,8 @@ env:
     help: ''
     where_to_get: ''
   - name: CHAT_AUTH_MODE
-    example: local
-    help: 'Owner sign-in: local (password on VPS), firebase, or dev (local machine only).'
+    example: ''
+    help: 'Owner sign-in: local (password on VPS), firebase, or dev (local machine only). Leave empty to auto-detect.'
     where_to_get: ''
   - name: CHAT_CALLBACK_SECRET
     example: ''
@@ -436,5 +436,8 @@ schedules:
   body: {}
 - path: /api/v1/providers/email/sync
   cron: 0 5 * * *
+  body: {}
+- path: /tasks/auth/prune-expired
+  cron: 30 3 * * *
   body: {}
 try: 'Open the cockpit and ask in chat: "What needs me this week?"'

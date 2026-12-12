@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
-from flask import Request, jsonify, request
+from flask import Request, has_request_context, jsonify, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from bigas.auth.credentials import get_credential, normalize_email
@@ -16,6 +16,7 @@ from bigas.storage import get_storage
 COLLECTION = "auth_sessions"
 SESSION_COOKIE = "bigas_session"
 SESSION_MAX_AGE = timedelta(days=14)
+LAST_ACTIVE_MIN_INTERVAL = timedelta(minutes=5)
 SIGNER_SALT = "bigas-session"
 
 
@@ -47,11 +48,29 @@ def _parse_iso(text: str) -> Optional[datetime]:
         return None
 
 
+def _request_is_https() -> bool:
+    if not has_request_context():
+        return False
+    if request.is_secure:
+        return True
+    forwarded = request.headers.get("X-Forwarded-Proto") or ""
+    proto = forwarded.split(",")[0].strip().lower()
+    return proto == "https"
+
+
 def cookie_secure() -> bool:
+    """Secure flag for the session cookie.
+
+    Cloud Run and any non-local ``BIGAS_ENV`` always set it. A VPS behind
+    HTTPS often leaves ``BIGAS_ENV`` empty, so an HTTPS request (or
+    ``X-Forwarded-Proto: https``) sets it too.
+    """
     if os.environ.get("K_SERVICE"):
         return True
     env = (os.environ.get("BIGAS_ENV") or "").strip().lower()
-    return env not in ("", "local", "test")
+    if env not in ("", "local", "test"):
+        return True
+    return _request_is_https()
 
 
 def sign_session_id(session_id: str) -> str:
@@ -109,6 +128,22 @@ def delete_session(session_id: str) -> None:
         get_storage().documents.delete(COLLECTION, session_id)
 
 
+def prune_expired_sessions(*, now: Optional[datetime] = None) -> int:
+    """Delete session rows whose ``expires_at`` is missing or in the past."""
+    now = now or _now()
+    store = get_storage().documents
+    stale: list[str] = []
+    for doc_id, doc in store.iter_collection(COLLECTION):
+        expires = _parse_iso(str((doc or {}).get("expires_at") or ""))
+        if expires is None or expires <= now:
+            stale.append(doc_id)
+    deleted = 0
+    for doc_id in stale:
+        if store.delete(COLLECTION, doc_id):
+            deleted += 1
+    return deleted
+
+
 def session_user(record: Dict[str, Any]) -> Dict[str, Any]:
     email = normalize_email(record.get("email") or "")
     return {"uid": email, "email": email}
@@ -136,9 +171,12 @@ def resolve_session_token(token: str) -> Tuple[Optional[Dict[str, Any]], Optiona
         if session_id:
             delete_session(session_id)
         return None, None
+    last_active = _parse_iso(str(record.get("last_active_at") or ""))
     now = _now()
-    record["last_active_at"] = _iso(now)
-    get_storage().documents.put(COLLECTION, session_id, record)
+    if last_active is None or now - last_active > LAST_ACTIVE_MIN_INTERVAL:
+        record = dict(record)
+        record["last_active_at"] = _iso(now)
+        get_storage().documents.put(COLLECTION, session_id, record)
     return session_user(record), record
 
 
