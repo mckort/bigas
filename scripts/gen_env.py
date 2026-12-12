@@ -13,6 +13,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from bigas.modules.registry import (
+    MODULES_DIR,
     EnvVarDeclaration,
     ModuleManifest,
     load_all_manifests,
@@ -296,7 +297,7 @@ def render_deploy_vars(modules: Mapping[str, ModuleManifest]) -> str:
 def secret_manager_secret_names(
     modules: Optional[Mapping[str, ModuleManifest]] = None,
 ) -> List[str]:
-    mods = modules if modules is not None else load_all_manifests()
+    mods = modules if modules is not None else load_all_manifests(MODULES_DIR)
     return _secret_names(mods)
 
 
@@ -338,7 +339,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         help="Exit 1 if generated files differ from manifests",
     )
     args = parser.parse_args(list(argv) if argv is not None else None)
-    modules = load_all_manifests()
+    modules = load_all_manifests(MODULES_DIR)
     outputs = all_outputs(modules)
     if args.check:
         return check_outputs(outputs)

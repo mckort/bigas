@@ -12,8 +12,8 @@ from bigas.modules.registry import (
     MODULES_DIR,
     ManifestValidationError,
     _cli,
-    get_all_env_declarations,
     get_module,
+    iter_manifest_env_names,
     load_all_manifests,
     manifest_from_dict,
     reset_registry_cache_for_tests,
@@ -141,7 +141,8 @@ def _env_names_from_ast() -> set[str]:
 
 
 def test_env_declarations_cover_codebase():
-    declared = set(get_all_env_declarations().keys()) | PLATFORM_ENV_VARS
+    core_modules = load_all_manifests(MODULES_DIR)
+    declared = set(iter_manifest_env_names(core_modules.values())) | PLATFORM_ENV_VARS
     referenced = _env_names_from_ast()
     missing = sorted(referenced - declared)
     hint = "add to a module manifest or PLATFORM_ENV_VARS"

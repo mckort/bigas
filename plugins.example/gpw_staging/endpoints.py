@@ -9,7 +9,7 @@ from bigas.resources.product.jira_automation.service import (
     verify_webhook_secret,
 )
 
-gpw_staging_bp = Blueprint("gpw_staging_bp", __name__)
+gpw_staging_bp = Blueprint("gpw_staging_bp", __name__, url_prefix="/mcp/tools")
 
 
 @gpw_staging_bp.route("/gpw_staging_status", methods=["POST"])

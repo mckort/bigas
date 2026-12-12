@@ -310,10 +310,10 @@ def test_publish_skips_off_cadence(monkeypatch):
 def test_publish_endpoint_rejects_non_numeric_every_n_weeks():
     from flask import Flask
 
-    from bigas.resources.marketing.endpoints import marketing_bp
+    from passorfund_blog.endpoints import passorfund_blog_bp
 
     app = Flask(__name__)
-    app.register_blueprint(marketing_bp)
+    app.register_blueprint(passorfund_blog_bp)
     resp = app.test_client().post(
         "/mcp/tools/publish_passorfund_case_blog",
         json={"every_n_weeks": "two"},

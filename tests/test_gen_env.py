@@ -13,6 +13,7 @@ if str(SCRIPTS_ROOT) not in sys.path:
 import gen_env  # noqa: E402
 
 from bigas.modules.registry import (
+    MODULES_DIR,
     EnvVarDeclaration,
     ModuleManifest,
     load_all_manifests,
@@ -33,7 +34,7 @@ def test_gen_env_check_passes_on_repo():
 
 def test_secret_names_match_manifests():
     reset_registry_cache_for_tests()
-    modules = load_all_manifests()
+    modules = load_all_manifests(MODULES_DIR)
     expected = gen_env.secret_manager_secret_names(modules)
     text = (REPO_ROOT / "scripts" / "deploy_vars.sh").read_text(encoding="utf-8")
     assert "CLOUD_RUN_SECRET_NAMES=(" in text
@@ -62,7 +63,7 @@ def test_default_example_url_suffix_is_lowercase():
 
 def test_deploy_bootstrap_and_okr_models_are_declared():
     reset_registry_cache_for_tests()
-    modules = load_all_manifests()
+    modules = load_all_manifests(MODULES_DIR)
     example = gen_env.render_env_example(modules)
     for name in (
         "DOCKER_REPO",
@@ -100,7 +101,7 @@ def test_secret_names_are_deduped():
 
 def test_check_fails_when_env_example_drifts():
     reset_registry_cache_for_tests()
-    modules = load_all_manifests()
+    modules = load_all_manifests(MODULES_DIR)
     outputs = gen_env.all_outputs(modules)
     outputs[gen_env.ENV_EXAMPLE_PATH] = "STALE=1\n"
     assert gen_env.check_outputs(outputs) == 1
