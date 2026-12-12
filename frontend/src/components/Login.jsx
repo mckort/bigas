@@ -78,7 +78,7 @@ export default function Login({ onLoggedIn, onBack }) {
       await loginEmail(email, password)
       await finishLogin()
     } catch (err) {
-      logout()
+      if (!local) logout()
       setError(err.message || 'Login failed')
     } finally {
       setLoading(false)
@@ -211,7 +211,7 @@ export default function Login({ onLoggedIn, onBack }) {
                   autoComplete={local ? 'current-password' : 'off'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="input-field min-h-[44px] w-full pr-12"
+                  className="input-field min-h-[44px] w-full pr-16"
                   required
                 />
                 {!dev && (

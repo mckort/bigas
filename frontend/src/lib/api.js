@@ -18,6 +18,14 @@ export function setCsrfToken(token) {
   csrfToken = token || ''
 }
 
+function browserAuthHeaders(headers = {}, { csrf = false } = {}) {
+  const next = { ...headers }
+  const token = getToken()
+  if (token && !next.Authorization) next.Authorization = `Bearer ${token}`
+  if (csrf && csrfToken && !next['X-CSRF-Token']) next['X-CSRF-Token'] = csrfToken
+  return next
+}
+
 export async function apiFetch(path, options = {}) {
   const token = getToken()
   const headers = {
@@ -99,9 +107,7 @@ export async function sendMessage(threadId, content, clientId, files) {
       body: JSON.stringify(body),
     })
   }
-  const token = getToken()
-  const headers = {}
-  if (token) headers.Authorization = `Bearer ${token}`
+  const headers = browserAuthHeaders({}, { csrf: true })
   const form = new FormData()
   form.append('content', content || '')
   if (clientId) form.append('client_id', clientId)
@@ -112,6 +118,7 @@ export async function sendMessage(threadId, content, clientId, files) {
     method: 'POST',
     headers,
     body: form,
+    credentials: 'include',
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
@@ -219,15 +226,14 @@ export async function addTicketComment(ticketId, body) {
 }
 
 export async function uploadTicketAttachment(ticketId, file) {
-  const token = getToken()
-  const headers = {}
-  if (token) headers.Authorization = `Bearer ${token}`
+  const headers = browserAuthHeaders({}, { csrf: true })
   const form = new FormData()
   form.append('file', file)
   const res = await fetch(`/api/tickets/${ticketId}/attachments`, {
     method: 'POST',
     headers,
     body: form,
+    credentials: 'include',
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
@@ -267,11 +273,16 @@ export async function deleteTicket(ticketId, { deleteChildren } = {}) {
 }
 
 export async function syncBoardFromJira(boardId) {
-  const token = getToken()
-  const headers = { 'Content-Type': 'application/json' }
-  if (token) headers.Authorization = `Bearer ${token}`
+  const headers = browserAuthHeaders(
+    { 'Content-Type': 'application/json' },
+    { csrf: true },
+  )
 
-  const res = await fetch(`/api/boards/${boardId}/sync-jira`, { method: 'POST', headers })
+  const res = await fetch(`/api/boards/${boardId}/sync-jira`, {
+    method: 'POST',
+    headers,
+    credentials: 'include',
+  })
   const data = await res.json().catch(() => ({}))
   if (res.status === 409) {
     return { ok: false, status: 'running', error: data.error }
@@ -360,9 +371,7 @@ export async function fetchBoardRecipients(boardId) {
 }
 
 export async function uploadBoardRecipients(boardId, file, replace = true) {
-  const token = getToken()
-  const headers = {}
-  if (token) headers.Authorization = `Bearer ${token}`
+  const headers = browserAuthHeaders({}, { csrf: true })
   const form = new FormData()
   form.append('file', file)
   const qs = replace ? '?replace=true' : ''
@@ -370,6 +379,7 @@ export async function uploadBoardRecipients(boardId, file, replace = true) {
     method: 'POST',
     headers,
     body: form,
+    credentials: 'include',
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`)
@@ -552,9 +562,7 @@ export async function patchSocialPost(postId, body) {
 }
 
 export async function uploadSocialPostImage(postId, file, { altText = '' } = {}) {
-  const token = getToken()
-  const headers = {}
-  if (token) headers.Authorization = `Bearer ${token}`
+  const headers = browserAuthHeaders({}, { csrf: true })
   const form = new FormData()
   form.append('file', file)
   const description = String(altText || '').trim()
@@ -563,6 +571,7 @@ export async function uploadSocialPostImage(postId, file, { altText = '' } = {})
     method: 'POST',
     headers,
     body: form,
+    credentials: 'include',
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {

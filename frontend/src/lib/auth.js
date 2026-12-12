@@ -15,11 +15,30 @@ let auth = null
 let authMode = 'dev'
 
 async function refreshLocalSession() {
-  const res = await fetch('/api/auth/session', { credentials: 'include' })
-  if (!res.ok) return null
-  const data = await res.json()
+  let res
+  try {
+    res = await fetch('/api/auth/session', { credentials: 'include' })
+  } catch {
+    setToken('')
+    setCsrfToken('')
+    return null
+  }
+  if (!res.ok) {
+    setToken('')
+    setCsrfToken('')
+    return null
+  }
+  const data = await res.json().catch(() => ({}))
+  if (!data.authenticated || !data.email) {
+    setToken('')
+    setCsrfToken('')
+    return null
+  }
   if (data.csrf_token) setCsrfToken(data.csrf_token)
-  return data.email ? { email: data.email } : null
+  else setCsrfToken('')
+  // HttpOnly cookie plus CSRF. Do not keep the signed token in localStorage.
+  setToken('')
+  return { email: data.email }
 }
 
 export async function initAuth() {
@@ -33,13 +52,6 @@ export async function initAuth() {
     const app = initializeApp(config.firebase)
     auth = getAuth(app)
   }
-  if (authMode === 'local') {
-    const session = await refreshLocalSession()
-    if (session && !localStorage.getItem('bigas_chat_token')) {
-      // Cookie session without bearer in storage — api calls use the cookie.
-      setToken('')
-    }
-  }
   const measurementId =
     config.analytics?.measurementId || config.analytics?.measurement_id || ''
   configureProductAnalytics({ measurementId })
@@ -51,16 +63,12 @@ export function subscribeAuth(callback) {
     let cancelled = false
     refreshLocalSession()
       .then((session) => {
-        if (cancelled) return
-        if (session) {
-          callback(session)
-          return
-        }
-        const token = localStorage.getItem('bigas_chat_token')
-        callback(token ? { email: 'signed-in' } : null)
+        if (!cancelled) callback(session)
       })
       .catch(() => {
-        if (!cancelled) callback(null)
+        if (cancelled) return
+        setToken('')
+        callback(null)
       })
     return () => {
       cancelled = true
@@ -102,8 +110,8 @@ export async function loginEmail(email, password) {
     if (!res.ok) {
       throw new Error(data.error || 'Invalid email or password')
     }
-    if (data.session_token) setToken(data.session_token)
     if (data.csrf_token) setCsrfToken(data.csrf_token)
+    setToken('')
     return { email: data.user?.email || email }
   }
   if (!auth) throw new Error('Firebase auth not configured')
