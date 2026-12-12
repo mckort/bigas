@@ -35,18 +35,19 @@ plugins/                 # or path from BIGAS_PLUGINS_PATH
 At startup Bigas:
 
 1. Resolves `BIGAS_PLUGINS_PATH` (env) or `./plugins` when that directory exists
-2. Appends it to `sys.path`
+2. Prepends it to `sys.path` (`sys.path.insert(0, ...)`)
 3. Merges each subdirectory’s `module.yaml` into the module registry (same validation, `BIGAS_MODULES` gating, tool uniqueness, and dependency graph as core modules)
 
 If the path is missing or empty, startup continues with no errors.
 
 ### Local development
 
-Copy or symlink example plugins:
+Copy example plugins into the placeholder directory, or replace that directory with a symlink. `plugins/` is tracked and only contains `.gitkeep`. `ln -sfn` onto that existing directory nests the link inside it (`plugins/plugins.example`) instead of replacing `plugins/`.
 
 ```bash
 cp -a plugins.example/* plugins/
-# or: ln -sfn "$(pwd)/plugins.example" plugins
+# or:
+rm -rf plugins && ln -sfn "$(pwd)/plugins.example" plugins
 ```
 
 List manifests:

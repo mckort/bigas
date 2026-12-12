@@ -136,7 +136,30 @@ class VFAPackIntegrationTests(unittest.TestCase):
         )
 
     def test_shipped_pack_is_self_contained(self):
-        pack = load_pack("vfa-living-analysis")
+        import os
+        from pathlib import Path
+
+        from bigas.modules.active import reset_active_modules_for_tests
+        from bigas.modules.registry import reset_registry_cache_for_tests
+
+        # load_pack reads BIGAS_PLUGINS_PATH (or ./plugins), not PYTHONPATH.
+        # Empty BIGAS_MODULES means every discovered module, including vfa_eval.
+        plugins_root = Path(__file__).resolve().parents[1]
+        try:
+            with patch.dict(
+                os.environ,
+                {
+                    "BIGAS_PLUGINS_PATH": str(plugins_root),
+                    "BIGAS_MODULES": "",
+                },
+                clear=False,
+            ):
+                reset_active_modules_for_tests()
+                reset_registry_cache_for_tests()
+                pack = load_pack("vfa-living-analysis")
+        finally:
+            reset_active_modules_for_tests()
+            reset_registry_cache_for_tests()
         classify = next(step for step in pack.steps if step.id == "classify")
         self.assertFalse(classify.prompt_from)
         self.assertIn("Classify this portfolio company", classify.resolved_prompt)
