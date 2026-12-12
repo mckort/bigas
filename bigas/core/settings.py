@@ -172,13 +172,19 @@ class CoreConfig:
 
 
 def _workflow_source_from_env(env: Mapping[str, str]) -> str:
+    """Resolved ``owner/repo@<sha>``, the raw env value, or ``""``.
+
+    ``""`` means this process has no ``BIGAS_WORKFLOW_SOURCE`` and no git
+    checkout (a container image). Callers that render a workflow must tolerate
+    that instead of assuming ``@main``.
+    """
     from bigas.git_utils import workflow_source_for_config
 
     explicit = env_text(env, "BIGAS_WORKFLOW_SOURCE").strip()
-    if explicit:
-        resolved = workflow_source_for_config(env)
-        return resolved or explicit
-    return workflow_source_for_config(env)
+    resolved = workflow_source_for_config(env)
+    if resolved:
+        return resolved
+    return explicit
 
 
 def _optional_secret(env: Mapping[str, str], name: str) -> Optional[str]:

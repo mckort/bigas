@@ -9,14 +9,16 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from pathlib import Path
 from typing import Mapping, Optional, Tuple
 
 from bigas.setup_portfolio import github_repo
 
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 _MUTABLE_REFS = frozenset({"main", "master", "HEAD"})
+_INSTALL_ROOT = Path(__file__).resolve().parents[1]
 _PR_REVIEW_USES_RE = re.compile(
-    r"uses:\s*(?P<repo>[\w.-]+/[\w.-]+)/\.github/workflows/pr-review\.yml@(?P<ref>\S+)"
+    r"""uses:\s*['"]?(?P<repo>[\w.-]+/[\w.-]+)/\.github/workflows/pr-review\.yml@(?P<ref>[^\s#'"]+)"""
 )
 
 
@@ -48,7 +50,7 @@ def is_mutable_workflow_ref(ref: str) -> bool:
         return True
     if is_commit_sha(text):
         return False
-  # tags and branch names
+    # tags and branch names
     return True
 
 
@@ -75,12 +77,21 @@ def format_workflow_source(owner_repo: str, sha: str) -> str:
 
 
 def parse_pr_review_uses(caller_yaml: str) -> Optional[Tuple[str, str]]:
-    """Parse the reusable ``uses:`` line from a product-repo caller workflow."""
+    """Parse the active reusable ``uses:`` line from a product-repo caller workflow.
+
+    Commented-out examples are ignored, and optional quotes around the value
+    are not part of the repo or ref.
+    """
     for line in (caller_yaml or "").splitlines():
-        match = _PR_REVIEW_USES_RE.search(line)
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        code = stripped.split("#", 1)[0]
+        match = _PR_REVIEW_USES_RE.search(code)
         if match:
-            ref = match.group("ref").split("#", 1)[0].strip()
-            return match.group("repo"), ref
+            ref = match.group("ref").strip().strip("'\"")
+            if ref:
+                return match.group("repo"), ref
     return None
 
 
@@ -117,7 +128,11 @@ def resolve_workflow_source(
     """Return ``owner/repo@<full_sha>`` for reusable workflow wiring.
 
     Order: ``BIGAS_WORKFLOW_SOURCE`` env → git ``origin`` + ``HEAD`` →
-    ``owner/repo`` from env with ``DEPLOY_GIT_SHA``. Never returns ``@main``.
+    ``owner/repo`` from origin with ``DEPLOY_GIT_SHA``. A mutable
+    ``@main`` / ``@master`` / ``@HEAD`` is replaced by ``DEPLOY_GIT_SHA`` when
+    that value is a full commit, including when ``allow_mutable_ref`` is set.
+    ``@main`` is returned only when ``allow_mutable_ref`` is set and no deploy
+    SHA is available.
     """
     source_env = env if env is not None else os.environ
     explicit = (source_env.get("BIGAS_WORKFLOW_SOURCE") or "").strip()
@@ -136,6 +151,11 @@ def resolve_workflow_source(
             return format_workflow_source(repo, sha)
         if is_commit_sha(ref):
             return format_workflow_source(repo, ref)
+        # Pin main/master/HEAD to the deployed commit before honoring a
+        # mutable ref. Otherwise BIGAS_WORKFLOW_SOURCE=you/bigas@main wins
+        # over DEPLOY_GIT_SHA whenever allow_mutable_ref is set.
+        if ref in _MUTABLE_REFS and is_commit_sha(deploy_sha):
+            return format_workflow_source(repo, deploy_sha)
         if allow_mutable_ref:
             return f"{repo}@{ref}"
         sha = deploy_sha if ref in _MUTABLE_REFS and deploy_sha else ""
@@ -163,17 +183,24 @@ def resolve_workflow_source(
     )
 
 
-def workflow_source_for_config(env: Mapping[str, str]) -> str:
-    """Best-effort source for CoreConfig when env may omit BIGAS_WORKFLOW_SOURCE."""
+def workflow_source_for_config(
+    env: Mapping[str, str],
+    *,
+    repo_dir: str | os.PathLike[str] | None = None,
+) -> str:
+    """Best-effort source for CoreConfig when env may omit BIGAS_WORKFLOW_SOURCE.
+
+    Git lookups use this install's directory, not the process cwd. An empty
+    string means neither env, git, nor ``DEPLOY_GIT_SHA`` could produce
+    ``owner/repo@<sha>`` (typical of a container image with the variable unset).
+    """
+    root = _INSTALL_ROOT if repo_dir is None else repo_dir
     explicit = (env.get("BIGAS_WORKFLOW_SOURCE") or "").strip()
-    if explicit:
-        try:
-            return resolve_workflow_source(env=env, allow_mutable_ref=True)
-        except WorkflowSourceError:
-            return explicit
     try:
-        return resolve_workflow_source(env=env)
+        return resolve_workflow_source(repo_dir=root, env=env)
     except WorkflowSourceError:
+        if explicit:
+            return explicit
         return ""
 
 

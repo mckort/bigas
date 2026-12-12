@@ -436,9 +436,9 @@ def _workflow_pin_checks(
         return []
     slug, ref = parsed
     out: List[Check] = []
-    expected_owner = (split_workflow_source(expected_slug)[0].split("/", 1)[0] if expected_slug else "")
-    actual_owner = slug.split("/", 1)[0] if "/" in slug else ""
-    if expected_owner and actual_owner and actual_owner.lower() != expected_owner.lower():
+    expected_repo = split_workflow_source(expected_slug)[0].strip() if expected_slug else ""
+    actual_repo = (slug or "").strip()
+    if expected_repo and actual_repo and actual_repo.lower() != expected_repo.lower():
         out.append(
             Check(
                 "gh_workflow_pin",

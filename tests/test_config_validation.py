@@ -89,8 +89,9 @@ def test_core_config_project_branch_mapping_raw(monkeypatch):
     assert get_core_config().project_branch_mapping_raw() == "BIG:main"
 
 
-def test_workflow_source_blank_resolves_from_git(monkeypatch):
+def test_workflow_source_blank_resolves_from_git(monkeypatch, tmp_path):
     monkeypatch.delenv("BIGAS_WORKFLOW_SOURCE", raising=False)
+    monkeypatch.chdir(tmp_path)
     reset_core_config_for_tests()
     source = get_core_config().bigas_workflow_source
     assert "@" in source

@@ -48,10 +48,27 @@ def _workflow_source() -> str:
     return get_core_config().bigas_workflow_source.strip()
 
 
+def _pinned_workflow_source() -> str:
+    """``owner/repo@<sha>``, or empty when this process cannot pin the caller.
+
+    Cloud Run images have no ``.git``. An unset ``BIGAS_WORKFLOW_SOURCE`` stays
+    empty so Go to production can stop with a clear message instead of raising
+    while rendering the caller workflow. Mutable refs are already rewritten to
+    ``DEPLOY_GIT_SHA`` by config resolution when that SHA is set.
+    """
+    from bigas.git_utils import is_commit_sha, split_workflow_source
+
+    repo, ref = split_workflow_source(_workflow_source())
+    if repo and is_commit_sha(ref):
+        return f"{repo}@{ref}"
+    return ""
+
+
 def wanted_files() -> Dict[str, str]:
     from bigas.setup_repo import PR_REVIEW_CALLER_TEMPLATE, caller_workflow
 
-    files = {PR_REVIEW_PATH: caller_workflow(PR_REVIEW_CALLER_TEMPLATE, _workflow_source())}
+    source = _pinned_workflow_source() or _workflow_source()
+    files = {PR_REVIEW_PATH: caller_workflow(PR_REVIEW_CALLER_TEMPLATE, source)}
     for name in VERSIONED_WORKFLOWS:
         path = ROOT / ".github" / "workflows" / name
         files[f".github/workflows/{name}"] = path.read_text(encoding="utf-8")
@@ -143,6 +160,12 @@ def plan(project_key: str, *, version: str = "", client=None) -> Dict[str, Any]:
         }[state["source"]]
     elif not state["repo"]:
         blocked = f"{key} has no GitHub repo. Map it first (scripts/connect_repo.py)."
+    elif not _pinned_workflow_source():
+        blocked = (
+            "Set BIGAS_WORKFLOW_SOURCE to owner/repo@<40-character commit SHA> "
+            "so Go to production can add the PR review workflow. "
+            "This deployment has no git checkout to read a pin from."
+        )
 
     try:
         release = _open_release(key)

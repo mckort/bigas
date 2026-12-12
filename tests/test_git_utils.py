@@ -50,6 +50,16 @@ def test_parse_pr_review_uses():
     assert parse_pr_review_uses(yaml) == ("acme/bigas", "deadbeef")
 
 
+def test_parse_pr_review_uses_skips_comments_and_quotes():
+    sha = "ab" * 20
+    yaml = (
+        f"# uses: other/bigas/.github/workflows/pr-review.yml@{'c' * 40}\n"
+        "jobs:\n  bigas:\n"
+        f'    uses: "acme/bigas/.github/workflows/pr-review.yml@{sha}"\n'
+    )
+    assert parse_pr_review_uses(yaml) == ("acme/bigas", sha)
+
+
 def test_format_workflow_source_requires_sha():
     with pytest.raises(WorkflowSourceError):
         format_workflow_source("acme/bigas", "main")
@@ -59,6 +69,13 @@ def test_resolve_workflow_source_from_env(monkeypatch):
     sha = "b" * 40
     monkeypatch.setenv("BIGAS_WORKFLOW_SOURCE", f"you/bigas@{sha}")
     assert resolve_workflow_source() == f"you/bigas@{sha}"
+
+
+def test_resolve_mutable_ref_prefers_deploy_sha(monkeypatch):
+    sha = "a" * 40
+    monkeypatch.delenv("BIGAS_WORKFLOW_SOURCE", raising=False)
+    env = {"BIGAS_WORKFLOW_SOURCE": "you/bigas@main", "DEPLOY_GIT_SHA": sha}
+    assert resolve_workflow_source(env=env, allow_mutable_ref=True) == f"you/bigas@{sha}"
 
 
 def test_resolve_workflow_source_rejects_main_without_deploy_sha(monkeypatch, tmp_path: Path):
