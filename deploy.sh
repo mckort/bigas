@@ -245,8 +245,13 @@ pairs, warnings = resolve_set_secrets_pairs_for_deploy(
     os.environ,
     repo_root=Path('$(dirname "$0")'),
 )
+sync_failed = False
 for message in warnings:
     print(message, file=sys.stderr)
+    if message.startswith('ERROR:'):
+        sync_failed = True
+if sync_failed:
+    sys.exit(1)
 print(','.join(pairs))
 ")"
 

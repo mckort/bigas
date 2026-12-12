@@ -124,6 +124,12 @@ def main() -> None:
     portfolio_rel = env.get("BIGAS_PORTFOLIO_FILE", "bigas.portfolio.yaml").strip() or "bigas.portfolio.yaml"
     portfolio_path = Path(portfolio_rel) if os.path.isabs(portfolio_rel) else Path(REPO_ROOT) / portfolio_rel
     if portfolio_path.is_file():
+        if not sa_email:
+            failed = True
+            print(
+                "GOOGLE_SERVICE_ACCOUNT_EMAIL not set; skipped portfolio secret IAM binding.",
+                file=sys.stderr,
+            )
         status = sync_portfolio_file_to_secret(
             project=project,
             file_path=portfolio_path,

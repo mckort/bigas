@@ -23,6 +23,16 @@ PORTFOLIO_EMPTY_WARNING = (
     "WARNING: Neither bigas.portfolio.yaml nor BIGAS_PORTFOLIO_CONFIG secret found. "
     "Portfolio will be empty and non-BIG projects will not resolve."
 )
+PORTFOLIO_SYNC_FAILED_WARNING = (
+    "ERROR: Failed to sync the portfolio file to Secret Manager "
+    "(BIGAS_PORTFOLIO_CONFIG). Refusing to deploy with a stale or missing portfolio config."
+)
+
+_SYNC_STATUS_MESSAGES = {
+    "created": "🔐 Synced portfolio file → Secret Manager (created BIGAS_PORTFOLIO_CONFIG)",
+    "updated": "🔐 Synced portfolio file → Secret Manager (new secret version)",
+    "unchanged": "🔐 Portfolio secret BIGAS_PORTFOLIO_CONFIG is up to date",
+}
 
 CommandRunner = Callable[[Sequence[str]], int]
 CommandRunnerWithOutput = Callable[[Sequence[str]], Tuple[int, bytes]]
@@ -179,7 +189,11 @@ def sync_portfolio_file_to_secret(
     """
     Upload portfolio YAML to Secret Manager when content differs from latest.
 
+    When *service_account_email* is set, ensures that account has
+    ``roles/secretmanager.secretAccessor`` even if the secret already exists.
+
     Returns one of: skipped_no_file, unchanged, created, updated, failed.
+    ``failed`` covers read errors, version upload errors, and IAM grant errors.
     Never logs file contents.
     """
     if not file_path.is_file():
@@ -194,30 +208,27 @@ def sync_portfolio_file_to_secret(
 
     latest = secret_latest_payload(project=project, secret_id=secret_id, run_bytes=runner_bytes)
     if latest is not None and latest == content:
-        return "unchanged"
-
-    def _run_with_output(cmd: Sequence[str]) -> Tuple[int, bytes]:
-        return runner_bytes(cmd)
-
-    if latest is None:
-        runner(
-            ["gcloud", "secrets", "create", secret_id, f"--project={project}"],
-        )
+        status = "unchanged"
+    else:
+        if latest is None:
+            runner(
+                ["gcloud", "secrets", "create", secret_id, f"--project={project}"],
+            )
         if not _add_secret_version(project=project, secret_id=secret_id, payload=content):
             return "failed"
-        if service_account_email.strip():
-            ensure_secret_accessor(
-                project=project,
-                secret_id=secret_id,
-                service_account_email=service_account_email,
-                run=runner,
-                run_with_output=_run_with_output,
-            )
-        return "created"
+        status = "created" if latest is None else "updated"
 
-    if not _add_secret_version(project=project, secret_id=secret_id, payload=content):
-        return "failed"
-    return "updated"
+    if service_account_email.strip():
+        code = ensure_secret_accessor(
+            project=project,
+            secret_id=secret_id,
+            service_account_email=service_account_email,
+            run=runner,
+            run_with_output=runner_bytes,
+        )
+        if code != 0:
+            return "failed"
+    return status
 
 
 def resolve_set_secrets_pairs_for_deploy(
@@ -231,16 +242,20 @@ def resolve_set_secrets_pairs_for_deploy(
     Sync portfolio file when present, then build ``--set-secrets`` pairs.
 
     Returns (pairs, warnings). Warnings are safe to print; they never contain secrets.
+    Status lines go to stderr so ``deploy.sh`` command substitution does not
+    prepend them to ``--set-secrets``. A portfolio sync failure is an ``ERROR:``
+    warning; ``deploy.sh`` exits before deploying when one is present.
     """
     warnings: List[str] = []
     root = repo_root or _REPO_ROOT
     project = (env.get("GOOGLE_PROJECT_ID") or "").strip()
-    file_rel = (env.get("BIGAS_PORTFOLIO_FILE") or "bigas.portfolio.yaml").strip()
+    file_rel = (env.get("BIGAS_PORTFOLIO_FILE") or "").strip() or "bigas.portfolio.yaml"
     file_path = Path(file_rel)
     if not file_path.is_absolute():
         file_path = root / file_path
 
     had_file = file_path.is_file()
+    synced_ok = False
     if had_file and project:
         sa = (env.get("GOOGLE_SERVICE_ACCOUNT_EMAIL") or "").strip()
         status = sync_portfolio_file_to_secret(
@@ -250,14 +265,19 @@ def resolve_set_secrets_pairs_for_deploy(
             run=run,
             run_bytes=run_bytes,
         )
-        if status == "created":
-            print("🔐 Synced portfolio file → Secret Manager (created BIGAS_PORTFOLIO_CONFIG)")
-        elif status == "updated":
-            print("🔐 Synced portfolio file → Secret Manager (new secret version)")
-        elif status == "unchanged":
-            print("🔐 Portfolio secret BIGAS_PORTFOLIO_CONFIG is up to date")
+        status_message = _SYNC_STATUS_MESSAGES.get(status)
+        if status_message:
+            print(status_message, file=sys.stderr)
+            synced_ok = True
+        elif status == "failed":
+            warnings.append(PORTFOLIO_SYNC_FAILED_WARNING)
 
-    secret_exists = portfolio_secret_exists(project, PORTFOLIO_SECRET_ID, run_bytes=run_bytes) if project else False
+    if synced_ok:
+        secret_exists = True
+    else:
+        secret_exists = (
+            portfolio_secret_exists(project, PORTFOLIO_SECRET_ID, run_bytes=run_bytes) if project else False
+        )
 
     if not had_file and not secret_exists:
         warnings.append(PORTFOLIO_EMPTY_WARNING)

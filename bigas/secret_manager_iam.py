@@ -54,6 +54,8 @@ def service_account_has_secret_accessor(
         payload = json.loads(raw.decode("utf-8") or "{}")
     except (UnicodeDecodeError, json.JSONDecodeError):
         return False
+    if not isinstance(payload, dict):
+        return False
     member = f"serviceAccount:{service_account_email.strip()}"
     for binding in payload.get("bindings") or []:
         if binding.get("role") != "roles/secretmanager.secretAccessor":
