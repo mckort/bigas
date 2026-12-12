@@ -1,7 +1,8 @@
-"""Resolve Firestore vs in-memory persistence from environment."""
+"""Resolve persistence backend from environment."""
 from __future__ import annotations
 
 import logging
+import os
 from typing import Callable, TypeVar
 
 logger = logging.getLogger(__name__)
@@ -14,14 +15,17 @@ class StorageInitializationError(RuntimeError):
 
 
 def configured_storage_mode_raw() -> str:
-    """Return the configured mode, preferring ``BIGAS_STORAGE_MODE``.
+    """Return the configured mode string (may be empty).
 
-    Each variable is stripped before the fallback so a whitespace-only
-    ``BIGAS_STORAGE_MODE`` does not hide ``CHAT_STORAGE_MODE``.
+    Precedence: ``BIGAS_STORAGE``, then ``BIGAS_STORAGE_MODE``, then ``CHAT_STORAGE_MODE``.
+    Legacy ``CHAT_STORAGE_MODE=firestore`` maps to the firestore backend.
     """
     from bigas.core.settings import get_core_config
 
     cfg = get_core_config()
+    bigas_storage = (os.environ.get("BIGAS_STORAGE") or "").strip().lower()
+    if bigas_storage:
+        return bigas_storage
     bigas_mode = (cfg.bigas_storage_mode or "").strip()
     chat_mode = (cfg.chat_storage_mode or "").strip()
     return (bigas_mode or chat_mode).lower()
@@ -34,28 +38,33 @@ def firestore_project_id() -> str:
 
 
 def resolved_storage_backend() -> str:
-    """Return ``memory`` or ``firestore`` for the configured persistence target.
-
-    An empty mode still follows ``firestore_project_id()``. Any other value is a
-    configuration typo and raises ``StorageInitializationError``.
-    """
+    """Return ``memory``, ``sqlite``, or ``firestore`` for persistence."""
     mode = configured_storage_mode_raw()
     if mode == "memory":
         return "memory"
+    if mode == "sqlite":
+        return "sqlite"
     if mode == "firestore":
         return "firestore"
     if mode:
         raise StorageInitializationError(
             f"Unrecognized storage mode {mode!r}. "
-            "Set BIGAS_STORAGE_MODE or CHAT_STORAGE_MODE to 'memory' or 'firestore'."
+            "Set BIGAS_STORAGE to 'sqlite', 'memory', or 'firestore' "
+            "(or use legacy BIGAS_STORAGE_MODE / CHAT_STORAGE_MODE)."
         )
-    if firestore_project_id():
-        return "firestore"
-    return "memory"
+    return "sqlite"
 
 
 def use_memory_store() -> bool:
     return resolved_storage_backend() == "memory"
+
+
+def use_firestore_store() -> bool:
+    return resolved_storage_backend() == "firestore"
+
+
+def use_sqlite_store() -> bool:
+    return resolved_storage_backend() == "sqlite"
 
 
 def open_firestore_store(label: str, project_id: str, factory: Callable[[str], T]) -> T:
@@ -66,6 +75,5 @@ def open_firestore_store(label: str, project_id: str, factory: Callable[[str], T
         raise StorageInitializationError(
             f"Failed to initialize {label} Firestore store"
             + (f" for project {project_id!r}" if project_id else "")
-            + ". Fix Firestore credentials and access, or set CHAT_STORAGE_MODE=memory for "
-            "ephemeral local use."
+            + ". Fix Firestore credentials and access, or set BIGAS_STORAGE=sqlite for local persistence."
         ) from exc

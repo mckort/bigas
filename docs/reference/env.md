@@ -48,7 +48,9 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_PROJECT_LOCAL_PATH_MAP` | Optional |  | `` |  |
 | `BIGAS_PROJECT_NAME_MAP` | Optional |  | `` |  |
 | `BIGAS_PUBLIC_URL` | Optional |  | `https://example.com/bigas_public_url` |  |
-| `BIGAS_STORAGE_MODE` | Optional |  | `` |  |
+| `BIGAS_STORAGE` | Optional | Persistence backend — sqlite (default), firestore (Cloud Run), or memory (ephemeral tests). | `sqlite` |  |
+| `BIGAS_DATA_DIR` | Optional | Local data directory for SQLite and files when BIGAS_STORAGE=sqlite. | `./data` |  |
+| `BIGAS_STORAGE_MODE` | Optional | Legacy alias for BIGAS_STORAGE (memory or firestore). Prefer BIGAS_STORAGE. | `` |  |
 | `BIGAS_TICKET_CLAIM_TTL_SECONDS` | Optional |  | `` |  |
 | `BIGAS_WORKFLOW_SOURCE` | Optional |  | `` |  |
 | `CHAT_ADMIN_EMAILS` | Optional |  | `` |  |

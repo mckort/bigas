@@ -129,21 +129,48 @@ def instance_checks() -> List[Check]:
         Check(
             "storage_backend",
             "ok",
-            f"Resolved storage backend: {storage_backend} (BIGAS_STORAGE_MODE/CHAT_STORAGE_MODE={storage_env}).",
+            f"Resolved storage backend: {storage_backend} (BIGAS_STORAGE / legacy modes={storage_env}).",
         )
     )
-    if storage_backend == "memory" or auth == "dev":
+    if storage_backend == "sqlite" and os.environ.get("K_SERVICE"):
+        checks.append(
+            Check(
+                "storage_sqlite_cloud_run",
+                "warn",
+                "SQLite is configured on Cloud Run. SQLite suits a single instance only.",
+                "Set BIGAS_STORAGE=firestore (and STORAGE_BUCKET_NAME) for multi-instance Cloud Run.",
+            )
+        )
+    if storage_backend == "memory":
+        checks.append(
+            Check(
+                "storage_memory",
+                "warn",
+                "In-memory storage — boards, chat, and gateway state are lost on restart.",
+                "Use BIGAS_STORAGE=sqlite for local persistence, or firestore on Cloud Run.",
+            )
+        )
+    if auth == "dev":
         checks.append(
             Check(
                 "chat_mode",
                 "warn",
-                f"Local mode (storage_backend={storage_backend}, CHAT_AUTH_MODE={auth}). "
-                "Fine on a laptop; data is lost on restart and anyone with the dev token can sign in.",
-                "For a server: CHAT_STORAGE_MODE=firestore, CHAT_AUTH_MODE=firebase (README: Chat web interface → Setup).",
+                f"Dev chat auth (CHAT_AUTH_MODE=dev, storage={storage_backend}). "
+                "Anyone with the dev token can sign in.",
+                "For a server: CHAT_AUTH_MODE=firebase and BIGAS_STORAGE=firestore (README: Chat web interface → Setup).",
+            )
+        )
+    elif storage_backend == "memory":
+        checks.append(
+            Check(
+                "chat_mode",
+                "warn",
+                f"Chat auth {auth} with ephemeral {storage_backend} storage.",
+                "Use BIGAS_STORAGE=sqlite or firestore for durable state.",
             )
         )
     else:
-        checks.append(Check("chat_mode", "ok", f"Chat auth {auth} with persistent {storage_backend} storage"))
+        checks.append(Check("chat_mode", "ok", f"Chat auth {auth} with {storage_backend} storage"))
 
     from bigas.chat.auth import chat_admin_emails, chat_auth_mode
 

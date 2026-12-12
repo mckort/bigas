@@ -244,15 +244,14 @@ def test_review_card_falls_back_to_updated_at_when_done_at_missing():
     board = store.create_board(USER, name="OKR", project_key="BIG")
     legacy = store.create_ticket(board["board_id"], title="Legacy done", status="Done")
     old = (datetime.now(timezone.utc) - timedelta(days=40)).isoformat()
-    store._tickets[legacy["ticket_id"]]["done_at"] = ""
-    store._tickets[legacy["ticket_id"]]["updated_at"] = old
+    store.update_ticket(legacy["ticket_id"], done_at="", updated_at=old)
     loaded = store.get_ticket(legacy["ticket_id"])
     assert not loaded.get("done_at")
     result = review_card(loaded, store=store)
     assert result and result["verdict"] == "unclear"
 
     fresh = store.create_ticket(board["board_id"], title="Fresh legacy", status="Done")
-    store._tickets[fresh["ticket_id"]]["done_at"] = ""
+    store.update_ticket(fresh["ticket_id"], done_at="")
     skipped = review_card(store.get_ticket(fresh["ticket_id"]), store=store)
     assert skipped is None
 
@@ -413,7 +412,7 @@ def test_learnings_list_hides_empty_keys_and_matches_case(api_client):
     board = store.create_board("dev-user", name="OKR", project_key="BIG")
     owned = store.create_ticket(board["board_id"], title="Owned", key="BIG-9")
     blank = store.create_ticket(board["board_id"], title="Blank")
-    store._tickets[blank["ticket_id"]]["key"] = ""
+    store.update_ticket(blank["ticket_id"], key="")
     learning_store = get_learning_store()
     learning_store._entries["mixed"] = {
         "id": "mixed",

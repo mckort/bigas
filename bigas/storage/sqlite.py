@@ -1,0 +1,174 @@
+"""SQLite-backed document store."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator, List, Optional, Sequence, Tuple
+
+from bigas.storage.base import DocumentStore, Filter
+from bigas.storage.memory import _apply_filters, _field_value
+
+
+class SQLiteDocumentStore(DocumentStore):
+    def __init__(self, db_path: Path) -> None:
+        self._db_path = Path(db_path)
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
+        self._init_lock = threading.Lock()
+        self._ensure_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute("PRAGMA foreign_keys=ON")
+            self._local.conn = conn
+        return conn
+
+    def _ensure_schema(self) -> None:
+        with self._init_lock:
+            conn = self._connect()
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS documents (
+                    collection TEXT NOT NULL,
+                    doc_id TEXT NOT NULL,
+                    data JSON NOT NULL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY (collection, doc_id)
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_documents_collection ON documents(collection)"
+            )
+            conn.commit()
+
+    def get(self, collection: str, doc_id: str) -> Optional[dict]:
+        row = self._connect().execute(
+            "SELECT data FROM documents WHERE collection = ? AND doc_id = ?",
+            (collection, doc_id),
+        ).fetchone()
+        if not row:
+            return None
+        return json.loads(row["data"])
+
+    def put(self, collection: str, doc_id: str, data: dict) -> None:
+        now = time.time()
+        payload = json.dumps(data, separators=(",", ":"), default=str)
+        conn = self._connect()
+        conn.execute(
+            """
+            INSERT INTO documents (collection, doc_id, data, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(collection, doc_id) DO UPDATE SET
+                data = excluded.data,
+                updated_at = excluded.updated_at
+            """,
+            (collection, doc_id, payload, now, now),
+        )
+        conn.commit()
+
+    def delete(self, collection: str, doc_id: str) -> bool:
+        cur = self._connect().execute(
+            "DELETE FROM documents WHERE collection = ? AND doc_id = ?",
+            (collection, doc_id),
+        )
+        self._connect().commit()
+        return cur.rowcount > 0
+
+    def query(
+        self,
+        collection: str,
+        *,
+        filters: Optional[Sequence[Filter]] = None,
+        order_by: Optional[str] = None,
+        order_desc: bool = False,
+        limit: Optional[int] = None,
+    ) -> List[dict]:
+        sql_filters: List[Filter] = list(filters or [])
+        sql, params = _build_sql_filters(collection, sql_filters)
+        order_sql = ""
+        if order_by:
+            path = _json_path(order_by)
+            direction = "DESC" if order_desc else "ASC"
+            order_sql = f" ORDER BY json_extract(data, ?) {direction}"
+            params.append(path)
+        limit_sql = ""
+        if limit is not None:
+            limit_sql = " LIMIT ?"
+            params.append(int(limit))
+        rows = self._connect().execute(
+            f"SELECT data FROM documents WHERE collection = ?{sql}{order_sql}{limit_sql}",
+            [collection, *params],
+        ).fetchall()
+        docs = [json.loads(r["data"]) for r in rows]
+        # Post-filter for operators SQLite json_extract does not handle (e.g. `in`)
+        post = [f for f in (filters or []) if f[1] == "in"]
+        if post:
+            docs = _apply_filters(docs, post)
+        return docs
+
+    def list_collections(self) -> List[str]:
+        rows = self._connect().execute(
+            "SELECT DISTINCT collection FROM documents ORDER BY collection"
+        ).fetchall()
+        return [str(r["collection"]) for r in rows]
+
+    def iter_collection(self, collection: str) -> Iterator[Tuple[str, dict]]:
+        rows = self._connect().execute(
+            "SELECT doc_id, data FROM documents WHERE collection = ?",
+            (collection,),
+        ).fetchall()
+        for row in rows:
+            yield str(row["doc_id"]), json.loads(row["data"])
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        conn = self._connect()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+
+def _json_path(field: str) -> str:
+    parts = [p for p in (field or "").split(".") if p]
+    if not parts:
+        return "$"
+    return "$." + ".".join(parts)
+
+
+def _build_sql_filters(
+    collection: str, filters: Sequence[Filter]
+) -> Tuple[str, List[Any]]:
+    del collection  # collection bound by caller
+    clauses: List[str] = []
+    params: List[Any] = []
+    for field, op, value in filters:
+        if op == "in":
+            continue
+        path = _json_path(field)
+        if op == "==":
+            clauses.append(f" AND json_extract(data, ?) = ?")
+            params.extend([path, value])
+        elif op == "!=":
+            clauses.append(f" AND json_extract(data, ?) != ?")
+            params.extend([path, value])
+        elif op in ("<", "<=", ">", ">="):
+            clauses.append(f" AND json_extract(data, ?) {op} ?")
+            params.extend([path, value])
+        else:
+            raise ValueError(f"unsupported filter operator {op!r}")
+    return "".join(clauses), params

@@ -268,6 +268,7 @@ def _apply_ticket_field_updates(
         "okr_phase",
         "okr_next_steps",
         "created_at",
+        "updated_at",
         "done_processed",
         "up_next",
         "agent_url",
@@ -457,6 +458,10 @@ def _apply_ticket_field_updates(
         elif key == "done_at":
             stamp = str(value or "").strip()
             updates["done_at"] = stamp
+        elif key == "updated_at":
+            stamp = str(value or "").strip()
+            if stamp:
+                updates["updated_at"] = stamp
         elif key in {
             "in_progress_at",
             "pr_created_at",
@@ -521,6 +526,34 @@ class MemoryTicketStore:
             self._s: Any = DictTicketStorage()
         else:
             self._s = DocumentTicketStorage(documents)
+
+    @property
+    def _boards(self) -> Dict[str, Dict[str, Any]]:
+        inner = getattr(self._s, "_boards", None)
+        if inner is not None:
+            return inner
+        raise AttributeError("_boards is only available for in-process DictTicketStorage")
+
+    @property
+    def _tickets(self) -> Dict[str, Dict[str, Any]]:
+        inner = getattr(self._s, "_tickets", None)
+        if inner is not None:
+            return inner
+        raise AttributeError("_tickets is only available for in-process DictTicketStorage")
+
+    @property
+    def _key_index(self) -> Dict[str, str]:
+        inner = getattr(self._s, "_key_index", None)
+        if inner is not None:
+            return inner
+        raise AttributeError("_key_index is only available for in-process DictTicketStorage")
+
+    @property
+    def _counters(self) -> Dict[str, int]:
+        inner = getattr(self._s, "_counters", None)
+        if inner is not None:
+            return inner
+        raise AttributeError("_counters is only available for in-process DictTicketStorage")
 
     def _allocate_key(self, board: Dict[str, Any], requested: Optional[str] = None) -> str:
         display = (requested or "").strip().upper()
@@ -802,7 +835,8 @@ class MemoryTicketStore:
             updates = _apply_ticket_field_updates(ticket, fields, project_key=proj)
             if updates:
                 ticket.update(updates)
-            ticket["updated_at"] = _utcnow_iso()
+            if "updated_at" not in fields:
+                ticket["updated_at"] = _utcnow_iso()
             self._s.ticket_put(ticket_id, ticket)
             return _public_ticket(dict(ticket))
 
