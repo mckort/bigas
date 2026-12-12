@@ -175,7 +175,9 @@ _fetch_plugins_repo() {
     return "$status"
 }
 
-if [ -n "${BIGAS_PLUGINS_REPO:-}" ]; then
+if [ "${BIGAS_PLUGINS_PREFETCHED:-0}" = "1" ] && [ -d plugins ] && [ -n "$(ls -A plugins 2>/dev/null | grep -v '^\.gitkeep$' || true)" ]; then
+    echo "📦 Using prefetched plugins/ directory for Docker build"
+elif [ -n "${BIGAS_PLUGINS_REPO:-}" ]; then
     PLUGIN_REF="${BIGAS_PLUGINS_REF:-main}"
     echo "📦 Fetching private plugins ${BIGAS_PLUGINS_REPO}@${PLUGIN_REF}..."
     if [ -n "${BIGAS_PLUGINS_TOKEN:-}" ]; then

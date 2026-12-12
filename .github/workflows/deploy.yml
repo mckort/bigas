@@ -39,13 +39,13 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
 
       - name: Fetch private plugins
-        if: ${{ secrets.BIGAS_PLUGINS_TOKEN != '' }}
         env:
           BIGAS_PLUGINS_TOKEN: ${{ secrets.BIGAS_PLUGINS_TOKEN }}
           BIGAS_PLUGINS_REPO: ${{ vars.BIGAS_PLUGINS_REPO || 'mckort/bigas-plugins' }}
           BIGAS_PLUGINS_REF: ${{ vars.BIGAS_PLUGINS_REF || 'main' }}
         run: |
           set -euo pipefail
+          [ -n "$BIGAS_PLUGINS_TOKEN" ] || { echo "No BIGAS_PLUGINS_TOKEN; deploying without plugins"; exit 0; }
           ref="$BIGAS_PLUGINS_REF"
           url="https://x-access-token:${BIGAS_PLUGINS_TOKEN}@github.com/${BIGAS_PLUGINS_REPO}.git"
           status=0
@@ -67,6 +67,9 @@ jobs:
           fi
           # The remote URL embeds the token in plugins/.git/config until this runs.
           rm -rf plugins/.git
+          if [ "$status" -eq 0 ]; then
+            echo "BIGAS_PLUGINS_PREFETCHED=1" >> "$GITHUB_ENV"
+          fi
           exit "$status"
 
       - name: Require GitHub deploy config
@@ -109,6 +112,7 @@ jobs:
           IMAGE_TAG_INPUT: ${{ inputs.image_tag }}
           SKIP_BUILD_INPUT: ${{ inputs.skip_build }}
           GH_TOKEN: ${{ github.token }}
+          BIGAS_PLUGINS_TOKEN: ${{ secrets.BIGAS_PLUGINS_TOKEN }}
         run: |
           set -euo pipefail
           printf '%s\n' "$DEPLOY_ENV" > .env
