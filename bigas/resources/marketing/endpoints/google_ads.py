@@ -1,6 +1,5 @@
 """Marketing MCP routes: google_ads."""
 from bigas.resources.marketing.endpoints._common import *
-from bigas.resources.marketing.endpoints import _common as _m
 
 def _post_google_ads_portfolio_to_discord(
     webhook_url: str,

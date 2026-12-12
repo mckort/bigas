@@ -76,7 +76,7 @@ def test_summarize_linkedin_does_not_require_openai_key(monkeypatch):
             "bigas.resources.marketing.endpoints.linkedin.get_llm_client",
             return_value=(mock_llm, "gemini-3.1-pro-preview"),
         ):
-            with patch("bigas.resources.marketing.endpoints._common.post_long_to_discord"):
+            with patch("bigas.resources.marketing.endpoints.linkedin.post_long_to_discord"):
                 resp = client.post(
                     "/mcp/tools/summarize_linkedin_ad_analytics",
                     json={"enriched_storage_path": "raw_ads/linkedin/test.json"},

@@ -1,6 +1,16 @@
 """Marketing MCP routes: cross_platform."""
 from bigas.resources.marketing.endpoints._common import *
-from bigas.resources.marketing.endpoints import _common as _m
+from bigas.resources.marketing.endpoints.google_ads import run_google_ads_portfolio_report
+from bigas.resources.marketing.endpoints.linkedin import (
+    _build_linkedin_compact_payload,
+    fetch_linkedin_ad_analytics_report,
+    run_linkedin_portfolio_report,
+)
+from bigas.resources.marketing.endpoints.meta import run_meta_portfolio_report
+from bigas.resources.marketing.endpoints.reddit import (
+    _build_reddit_compact_payload,
+    run_reddit_portfolio_report,
+)
 
 def _run_cross_platform_job(app_obj: Any, job_id: str, payload: Dict[str, Any]) -> None:
     _run_async_tool_job(

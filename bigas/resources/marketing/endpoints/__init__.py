@@ -1,8 +1,6 @@
 """
 Marketing HTTP and MCP tool routes split by integration area.
 """
-import threading  # noqa: F401 — tests monkeypatch endpoints.threading.Thread
-
 from bigas.resources.marketing.endpoints._common import marketing_bp
 from bigas.resources.marketing.endpoints.reports import (
     analyze_page_content,
@@ -30,7 +28,6 @@ from bigas.resources.marketing.endpoints import (  # noqa: F401
 
 __all__ = [
     "marketing_bp",
-    "threading",
     "get_manifest",
     "weekly_analytics_report",
     "analyze_page_content",

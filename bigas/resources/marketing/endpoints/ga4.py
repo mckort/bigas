@@ -1,6 +1,5 @@
 """Marketing MCP routes: ga4."""
 from bigas.resources.marketing.endpoints._common import *
-from bigas.resources.marketing.endpoints import _common as _m
 
 @marketing_bp.route('/mcp/tools/fetch_analytics_report', methods=['POST'])
 def fetch_analytics_report():
@@ -270,63 +269,3 @@ def analyze_trends():
         logger.error(f"Error in analyze_trends: {traceback.format_exc()}")
         sanitized_error = sanitize_error_message(str(e))
         return jsonify({"error": sanitized_error}), 500
-
-@marketing_bp.route('/mcp/tools/lookup_board_releases', methods=['POST'])
-def lookup_board_releases():
-    """
-    Return board releases and the default unreleased version for a project.
-
-    Request JSON: { "project_key": "VFA" }
-    """
-    data = request.json or {}
-    project_key = str(data.get("project_key") or "").strip().upper()
-    if not project_key:
-        return jsonify({"ok": False, "error": "project_key is required"}), 400
-    from bigas.tickets.releases import lookup_board_release_defaults
-
-    result = lookup_board_release_defaults(project_key)
-    return jsonify({"ok": True, **result})
-
-@marketing_bp.route('/mcp/tools/publish_passorfund_case_blog', methods=['POST'])
-def publish_passorfund_case_blog_endpoint():
-    """
-    Biweekly job: latest Pass or Fund case + full VFA deal memo → content PRs.
-
-    Cloud Scheduler: Fridays 09:00 Europe/Stockholm with body
-    ``{"every_n_weeks": 2}`` (epoch 2026-12-04). Auth: X-Bigas-Access-Key.
-
-    Optional body:
-      dry_run, force, slug, every_n_weeks, post_to_discord, update_pof_allowlist
-    """
-    data = request.get_json(silent=True) or {}
-    is_valid, error_msg = validate_request_data(data if isinstance(data, dict) else {})
-    if not is_valid:
-        return jsonify({"ok": False, "error": error_msg}), 400
-    try:
-        every_n_weeks = int(data.get("every_n_weeks") or 2)
-    except (TypeError, ValueError):
-        return jsonify({"ok": False, "error": "every_n_weeks must be an integer"}), 400
-    try:
-        from bigas.resources.marketing.passorfund_case_blog import (
-            PassOrFundBlogError,
-            publish_passorfund_case_blog,
-        )
-
-        result = publish_passorfund_case_blog(
-            dry_run=request_flag(data, "dry_run", False),
-            force=request_flag(data, "force", False),
-            every_n_weeks=every_n_weeks,
-            slug=(str(data.get("slug") or "").strip() or None),
-            post_to_discord_flag=request_flag(data, "post_to_discord", True),
-            update_pof_allowlist=request_flag(data, "update_pof_allowlist", True),
-        )
-        status = 200
-        if result.get("status") == "skipped_cadence":
-            status = 200
-        return jsonify(result), status
-    except PassOrFundBlogError as exc:
-        logger.warning("publish_passorfund_case_blog: %s", exc)
-        return jsonify({"ok": False, "error": str(exc)}), 400
-    except Exception as exc:
-        logger.error("publish_passorfund_case_blog failed: %s", traceback.format_exc())
-        return jsonify({"ok": False, "error": sanitize_error_message(str(exc))}), 500

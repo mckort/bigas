@@ -1,6 +1,5 @@
 """Marketing MCP routes: linkedin."""
 from bigas.resources.marketing.endpoints._common import *
-from bigas.resources.marketing.endpoints import _common as _m
 
 def _build_linkedin_compact_payload(
     storage: Any,
