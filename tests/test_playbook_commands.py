@@ -8,7 +8,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from bigas.modules.registry import reset_registry_cache_for_tests
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -50,13 +49,6 @@ def test_playbook_bigas_cli_help(cmd: list[str]) -> None:
     assert result.returncode == 0, result.stderr or result.stdout
 
 
-@pytest.fixture(autouse=True)
-def _fresh_registry() -> None:
-    reset_registry_cache_for_tests()
-    yield
-    reset_registry_cache_for_tests()
-
-
 def test_playbook_setup_status_json_documented(tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text(MINIMAL_ENV + "\n", encoding="utf-8")
@@ -77,7 +69,7 @@ def test_playbook_setup_status_json_documented(tmp_path: Path) -> None:
         timeout=90,
         env=_env(),
     )
+    assert result.returncode == 0, result.stderr or result.stdout
     data = json.loads(result.stdout)
     assert "active_modules" in data
     assert "modules" in data
-    assert result.returncode in (0, 1)
