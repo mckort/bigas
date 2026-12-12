@@ -67,7 +67,9 @@ jobs:
           fi
           # The remote URL embeds the token in plugins/.git/config until this runs.
           rm -rf plugins/.git
-          echo "BIGAS_PLUGINS_PREFETCHED=1" >> "$GITHUB_ENV"
+          if [ "$status" -eq 0 ]; then
+            echo "BIGAS_PLUGINS_PREFETCHED=1" >> "$GITHUB_ENV"
+          fi
           exit "$status"
 
       - name: Require GitHub deploy config
