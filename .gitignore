@@ -18,5 +18,10 @@ frontend/dist/
 load_env.sh
 # Archived copy of bigas-core (renamed from bigas-core); keep local only
 bigas-core-archive/
+# Git worktrees and other full-repo working copies (keep outside the clone)
+.worktrees/
+*.worktree/
+# Editor scratch file (do not track)
+edit
 # Local portfolio drafted by scripts/discover_portfolio.py (repo names, edited keys)
 bigas.portfolio.yaml

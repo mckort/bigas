@@ -477,7 +477,7 @@ def test_cleanup_old_reports_stops_message_deletion_after_batch_cap(monkeypatch)
             return 0
 
     monkeypatch.setattr(
-        "bigas.resources.marketing.endpoints.MarketingAnalyticsService",
+        "bigas.resources.marketing.endpoints.reports.MarketingAnalyticsService",
         Service,
     )
     monkeypatch.setattr("bigas.resources.product.x_posts.service.XPostsService", Drafts)

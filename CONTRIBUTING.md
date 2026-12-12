@@ -28,6 +28,8 @@ git checkout -b feature/<short-description>
 
 To run Bigas on your machine, use the [MVP Quickstart](README.md#mvp-quickstart-under-5-minutes) in the README (`python scripts/setup.py`, then `docker compose up --build`). For a fuller tour of the product, see [docs/tutorial-set-up-a-virtual-ai-team.md](docs/tutorial-set-up-a-virtual-ai-team.md).
 
+When you use **git worktrees** or keep a local **`bigas-core-archive/`** (or similar) copy for experiments, create those directories **next to** the clone, not inside the repo root. Nested copies confuse tooling and automated agents.
+
 If you are keeping a **private fork** with custom MCP tools or proprietary integrations, see [Fork to add custom tools and integrations](docs/agent-gateway.md#fork-to-add-custom-tools-and-integrations) in the agent gateway docs (tool wiring and staying in sync with upstream).
 
 ## How Can I Contribute?
