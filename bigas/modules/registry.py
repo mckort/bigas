@@ -471,7 +471,8 @@ def _cli(argv: Optional[List[str]] = None) -> int:
     )
     parser.parse_args(argv)
     try:
-        modules = load_all_manifests()
+        # Core manifests only. Plugins: python -m bigas.plugins
+        modules = load_all_manifests(MODULES_DIR)
     except ManifestValidationError as exc:
         print(exc, file=sys.stderr)
         return 1
