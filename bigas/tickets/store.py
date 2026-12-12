@@ -513,12 +513,14 @@ def _key_number(key: str, prefix: str) -> Optional[int]:
 class MemoryTicketStore:
     """Thread-safe in-memory store for boards and tickets."""
 
-    def __init__(self) -> None:
+    def __init__(self, documents: Optional[Any] = None) -> None:
+        from bigas.tickets.doc_persistence import DictTicketStorage, DocumentTicketStorage
+
         self._lock = threading.RLock()
-        self._boards: Dict[str, Dict[str, Any]] = {}
-        self._tickets: Dict[str, Dict[str, Any]] = {}
-        self._key_index: Dict[str, str] = {}
-        self._counters: Dict[str, int] = {}
+        if documents is None:
+            self._s: Any = DictTicketStorage()
+        else:
+            self._s = DocumentTicketStorage(documents)
 
     def _allocate_key(self, board: Dict[str, Any], requested: Optional[str] = None) -> str:
         display = (requested or "").strip().upper()
@@ -527,30 +529,30 @@ class MemoryTicketStore:
             if display:
                 if not _ISSUE_KEY_RE.match(display):
                     raise ValueError(f"invalid key {requested!r}")
-                if display in self._key_index:
+                if self._s.key_in_index(display):
                     raise ValueError(f"key {display} already exists")
                 number = _key_number(display, prefix)
                 if number is not None:
-                    self._counters[prefix] = max(self._counters.get(prefix, 0), number)
-                self._key_index[display] = ""
+                    self._s.counter_put(prefix, max(self._s.counter_get(prefix), number))
+                self._s.key_index_put(display, "")
                 return display
-            seq = self._counters.get(prefix, 0) + 1
+            seq = self._s.counter_get(prefix) + 1
             display = f"{prefix}-{seq}"
-            while display in self._key_index:
+            while self._s.key_in_index(display):
                 seq += 1
                 display = f"{prefix}-{seq}"
-            self._counters[prefix] = seq
-            self._key_index[display] = ""
+            self._s.counter_put(prefix, seq)
+            self._s.key_index_put(display, "")
             return display
 
     def list_boards(self, user_id: str) -> List[Dict[str, Any]]:
         with self._lock:
-            boards = [dict(b) for b in self._boards.values() if b.get("user_id") == user_id]
+            boards = [dict(b) for b in self._s.board_values() if b.get("user_id") == user_id]
         return sorted(boards, key=lambda b: (b.get("project_key") or "ZZZ", b.get("name", "")))
 
     def get_board(self, board_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
-            board = self._boards.get(board_id)
+            board = self._s.board_get(board_id)
             return dict(board) if board else None
 
     def create_board(
@@ -575,23 +577,24 @@ class MemoryTicketStore:
             "updated_at": now,
         }
         with self._lock:
-            self._boards[board_id] = board
+            self._s.board_put(board_id, board)
         return dict(board)
 
     def delete_board(self, board_id: str, *, user_id: str) -> bool:
         with self._lock:
-            board = self._boards.get(board_id)
+            board = self._s.board_get(board_id)
             if not board or board.get("user_id") != user_id:
                 return False
             ticket_ids = [
-                tid for tid, t in self._tickets.items() if t.get("board_id") == board_id
+                tid for tid, t in self._s.ticket_items() if t.get("board_id") == board_id
             ]
             for tid in ticket_ids:
-                key = self._tickets[tid].get("key")
+                ticket_row = self._s.ticket_get(tid)
+                key = (ticket_row or {}).get("key")
                 if key:
-                    self._key_index.pop(key, None)
-                del self._tickets[tid]
-            del self._boards[board_id]
+                    self._s.key_index_remove(key)
+                self._s.ticket_delete(tid)
+            self._s.board_delete(board_id)
         return True
 
     def update_board(
@@ -602,7 +605,7 @@ class MemoryTicketStore:
         name: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         with self._lock:
-            board = self._boards.get(board_id)
+            board = self._s.board_get(board_id)
             if not board or board.get("user_id") != user_id:
                 return None
             if name is not None:
@@ -610,6 +613,7 @@ class MemoryTicketStore:
                 if title:
                     board["name"] = title
             board["updated_at"] = _utcnow_iso()
+            self._s.board_put(board_id, board)
             return dict(board)
 
     def ensure_default_boards(self, user_id: str) -> List[Dict[str, Any]]:
@@ -670,7 +674,7 @@ class MemoryTicketStore:
             return []
         with self._lock:
             tickets = [
-                dict(t) for t in self._tickets.values() if t.get("board_id") == board_id
+                dict(t) for t in self._s.ticket_values() if t.get("board_id") == board_id
             ]
         if updated_since:
             tickets = [
@@ -691,7 +695,7 @@ class MemoryTicketStore:
         with self._lock:
             tickets = [
                 dict(ticket)
-                for ticket in self._tickets.values()
+                for ticket in self._s.ticket_values()
                 if ticket.get("board_id") in board_ids
             ]
         return sorted(
@@ -701,16 +705,18 @@ class MemoryTicketStore:
 
     def get_ticket(self, ticket_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
-            ticket = self._tickets.get(ticket_id)
+            ticket = self._s.ticket_get(ticket_id)
             return _public_ticket(dict(ticket) if ticket else None)
 
     def get_ticket_by_key(self, key: str) -> Optional[Dict[str, Any]]:
         display = (key or "").strip().upper()
+        if not display:
+            return None
         with self._lock:
-            ticket_id = self._key_index.get(display)
-            if not ticket_id:
+            ticket_id = self._s.key_index_get(display)
+            if not ticket_id or not str(ticket_id).strip():
                 return None
-            ticket = self._tickets.get(ticket_id)
+            ticket = self._s.ticket_get(ticket_id)
             return _public_ticket(dict(ticket) if ticket else None)
 
     def create_ticket(
@@ -774,8 +780,8 @@ class MemoryTicketStore:
             **values,
         )
         with self._lock:
-            self._tickets[ticket_id] = ticket
-            self._key_index[display_key] = ticket_id
+            self._s.ticket_put(ticket_id, ticket)
+            self._s.key_index_put(display_key, ticket_id)
         return _public_ticket(ticket) or dict(ticket)
 
     def update_ticket(
@@ -786,10 +792,10 @@ class MemoryTicketStore:
         **fields: Any,
     ) -> Optional[Dict[str, Any]]:
         with self._lock:
-            ticket = self._tickets.get(ticket_id)
+            ticket = self._s.ticket_get(ticket_id)
             if not ticket:
                 return None
-            board = self._boards.get(ticket.get("board_id") or "")
+            board = self._s.board_get(ticket.get("board_id") or "")
             if user_id and board and board.get("user_id") != user_id:
                 return None
             proj = board.get("project_key") if board else ticket.get("project_key")
@@ -797,20 +803,21 @@ class MemoryTicketStore:
             if updates:
                 ticket.update(updates)
             ticket["updated_at"] = _utcnow_iso()
+            self._s.ticket_put(ticket_id, ticket)
             return _public_ticket(dict(ticket))
 
     def delete_ticket(self, ticket_id: str, *, user_id: Optional[str] = None) -> bool:
         with self._lock:
-            ticket = self._tickets.get(ticket_id)
+            ticket = self._s.ticket_get(ticket_id)
             if not ticket:
                 return False
-            board = self._boards.get(ticket.get("board_id") or "")
+            board = self._s.board_get(ticket.get("board_id") or "")
             if user_id and board and board.get("user_id") != user_id:
                 return False
             key = ticket.get("key")
             if key:
-                self._key_index.pop(key, None)
-            del self._tickets[ticket_id]
+                self._s.key_index_remove(key)
+            self._s.ticket_delete(ticket_id)
         return True
 
     def add_comment(
@@ -825,13 +832,14 @@ class MemoryTicketStore:
         if not comment:
             return None
         with self._lock:
-            ticket = self._tickets.get(ticket_id)
+            ticket = self._s.ticket_get(ticket_id)
             if not ticket:
                 return None
             comments = list(ticket.get("comments") or [])
             comments.append(comment)
             ticket["comments"] = comments
             ticket["updated_at"] = _utcnow_iso()
+            self._s.ticket_put(ticket_id, ticket)
             return comment
 
     def list_comments(self, ticket_id: str) -> List[Dict[str, Any]]:
@@ -848,13 +856,14 @@ class MemoryTicketStore:
         if not attachment or not attachment.get("id"):
             return None
         with self._lock:
-            ticket = self._tickets.get(ticket_id)
+            ticket = self._s.ticket_get(ticket_id)
             if not ticket:
                 return None
             items = list(ticket.get("attachments") or [])
             items.append(attachment)
             ticket["attachments"] = items
             ticket["updated_at"] = _utcnow_iso()
+            self._s.ticket_put(ticket_id, ticket)
             return dict(attachment)
 
     def remove_attachment(
@@ -866,7 +875,7 @@ class MemoryTicketStore:
         if not aid:
             return None
         with self._lock:
-            ticket = self._tickets.get(ticket_id)
+            ticket = self._s.ticket_get(ticket_id)
             if not ticket:
                 return None
             items = list(ticket.get("attachments") or [])
@@ -881,6 +890,7 @@ class MemoryTicketStore:
                 return None
             ticket["attachments"] = kept
             ticket["updated_at"] = _utcnow_iso()
+            self._s.ticket_put(ticket_id, ticket)
             return dict(removed)
 
     def update_attachment(
@@ -893,7 +903,7 @@ class MemoryTicketStore:
         if not aid or not fields:
             return None
         with self._lock:
-            ticket = self._tickets.get(ticket_id)
+            ticket = self._s.ticket_get(ticket_id)
             if not ticket:
                 return None
             items = list(ticket.get("attachments") or [])
@@ -908,6 +918,7 @@ class MemoryTicketStore:
                 return None
             ticket["attachments"] = items
             ticket["updated_at"] = _utcnow_iso()
+            self._s.ticket_put(ticket_id, ticket)
             return dict(updated_item)
 
     def list_attachments(self, ticket_id: str) -> List[Dict[str, Any]]:
@@ -926,8 +937,8 @@ class MemoryTicketStore:
         proj = (project_key or "").strip().upper()
         with self._lock:
             tickets = []
-            for ticket in self._tickets.values():
-                board = self._boards.get(ticket.get("board_id") or "")
+            for ticket in self._s.ticket_values():
+                board = self._s.board_get(ticket.get("board_id") or "")
                 if not board or board.get("project_key") != proj:
                     continue
                 if status and ticket.get("status") != status:
@@ -947,10 +958,10 @@ class MemoryTicketStore:
         st = (status or "").strip()
         with self._lock:
             tickets = []
-            for ticket in self._tickets.values():
+            for ticket in self._s.ticket_values():
                 if ticket.get("status") != st:
                     continue
-                board = self._boards.get(ticket.get("board_id") or "")
+                board = self._s.board_get(ticket.get("board_id") or "")
                 proj = (
                     (board.get("project_key") if board else None)
                     or ticket.get("project_key")
@@ -967,12 +978,12 @@ class MemoryTicketStore:
     def list_project_keys(self) -> List[str]:
         keys: set[str] = set()
         with self._lock:
-            for board in self._boards.values():
+            for board in self._s.board_values():
                 pk = (board.get("project_key") or "").strip().upper()
                 if pk:
                     keys.add(pk)
-            for ticket in self._tickets.values():
-                board = self._boards.get(ticket.get("board_id") or "")
+            for ticket in self._s.ticket_values():
+                board = self._s.board_get(ticket.get("board_id") or "")
                 proj = (
                     (board.get("project_key") if board else None)
                     or ticket.get("project_key")
@@ -998,7 +1009,7 @@ class MemoryTicketStore:
         with self._lock:
             tickets = [
                 dict(t)
-                for t in self._tickets.values()
+                for t in self._s.ticket_values()
                 if _is_epic_ticket(t) and t.get("status") != "Done"
             ]
         out: List[Dict[str, Any]] = []
@@ -1014,7 +1025,7 @@ class MemoryTicketStore:
             return []
         with self._lock:
             tickets = [
-                dict(t) for t in self._tickets.values() if (t.get("parent_key") or "").upper() == key
+                dict(t) for t in self._s.ticket_values() if (t.get("parent_key") or "").upper() == key
             ]
         return sorted(tickets, key=lambda t: t.get("key", ""))
 
@@ -1033,7 +1044,7 @@ class MemoryTicketStore:
 
     def try_begin_jira_sync(self, board_id: str, *, user_id: str) -> bool:
         with self._lock:
-            board = self._boards.get(board_id)
+            board = self._s.board_get(board_id)
             if not board or board.get("user_id") != user_id:
                 return False
             sync = board.get("jira_sync") or {}
@@ -1047,6 +1058,7 @@ class MemoryTicketStore:
                 "error": None,
             }
             board["updated_at"] = _utcnow_iso()
+            self._s.board_put(board_id, board)
             return True
 
     def finish_jira_sync(
@@ -1059,7 +1071,7 @@ class MemoryTicketStore:
         error: Optional[str] = None,
     ) -> None:
         with self._lock:
-            board = self._boards.get(board_id)
+            board = self._s.board_get(board_id)
             if not board or board.get("user_id") != user_id:
                 return
             sync = board.get("jira_sync") or {}
@@ -1071,6 +1083,7 @@ class MemoryTicketStore:
                 "error": error,
             }
             board["updated_at"] = _utcnow_iso()
+            self._s.board_put(board_id, board)
 
     def claim_ticket(
         self,
@@ -1084,10 +1097,10 @@ class MemoryTicketStore:
 
         key = (issue_key or "").strip().upper()
         with self._lock:
-            ticket_id = self._key_index.get(key)
+            ticket_id = self._s.key_index_get(key)
             if not ticket_id:
                 return None
-            ticket = self._tickets.get(ticket_id)
+            ticket = self._s.ticket_get(ticket_id)
             if not ticket:
                 return None
             try:
@@ -1100,6 +1113,7 @@ class MemoryTicketStore:
             except TicketClaimConflict:
                 raise
             ticket.update(updates)
+            self._s.ticket_put(ticket_id, ticket)
             return _public_ticket(dict(ticket))
 
     def release_ticket(
@@ -1113,10 +1127,10 @@ class MemoryTicketStore:
 
         key = (issue_key or "").strip().upper()
         with self._lock:
-            ticket_id = self._key_index.get(key)
+            ticket_id = self._s.key_index_get(key)
             if not ticket_id:
                 return None
-            ticket = self._tickets.get(ticket_id)
+            ticket = self._s.ticket_get(ticket_id)
             if not ticket:
                 return None
             try:
@@ -1124,6 +1138,7 @@ class MemoryTicketStore:
             except TicketClaimError:
                 raise
             ticket.update(updates)
+            self._s.ticket_put(ticket_id, ticket)
             return _public_ticket(dict(ticket))
 
     def heartbeat_ticket(
@@ -1137,10 +1152,10 @@ class MemoryTicketStore:
 
         key = (issue_key or "").strip().upper()
         with self._lock:
-            ticket_id = self._key_index.get(key)
+            ticket_id = self._s.key_index_get(key)
             if not ticket_id:
                 return None
-            ticket = self._tickets.get(ticket_id)
+            ticket = self._s.ticket_get(ticket_id)
             if not ticket:
                 return None
             try:
@@ -1152,6 +1167,7 @@ class MemoryTicketStore:
             except TicketClaimError:
                 raise
             ticket.update(updates)
+            self._s.ticket_put(ticket_id, ticket)
             return _public_ticket(dict(ticket))
 
 
@@ -2107,18 +2123,19 @@ _store_lock = threading.Lock()
 
 
 def get_ticket_store():
-    """Return singleton ticket store (Firestore or in-memory)."""
+    """Return singleton ticket store (SQLite, memory, or Firestore)."""
     global _store
     with _store_lock:
         if _store is not None:
             return _store
 
-        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_memory_store
+        from bigas.storage import get_storage
+        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_firestore_store
 
-        if use_memory_store():
-            _store = MemoryTicketStore()
-        else:
+        if use_firestore_store():
             project_id = firestore_project_id()
             _store = open_firestore_store("tickets", project_id, FirestoreTicketStore)
+        else:
+            _store = MemoryTicketStore(get_storage().documents)
 
         return _store

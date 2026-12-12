@@ -240,65 +240,61 @@ def window_key(name: str, agent_id: str, window_seconds: int, now: Optional[floa
 
 
 class MemoryGatewayStore:
-    def __init__(self):
+    def __init__(self, documents: Optional[Any] = None) -> None:
+        from bigas.gateway.doc_persistence import DictGatewayStorage, DocumentGatewayStorage
+
         self._lock = threading.Lock()
-        self._agents: Dict[str, dict] = {}
-        self._tokens: Dict[str, str] = {}
-        self._approvals: Dict[str, dict] = {}
-        self._counters: Dict[str, int] = {}
-        self._audit: Dict[str, List[dict]] = {}
-        self._receipts: Dict[str, dict] = {}
-        self._settings: dict = {}
+        if documents is None:
+            self._s: Any = DictGatewayStorage()
+        else:
+            self._s = DocumentGatewayStorage(documents)
 
     # Agents
     def put_agent(self, agent: dict) -> None:
         with self._lock:
-            self._agents[agent["id"]] = copy.deepcopy(agent)
+            self._s.agent_put(agent)
 
     def get_agent(self, agent_id: str) -> Optional[dict]:
         with self._lock:
-            a = self._agents.get(agent_id)
-            return copy.deepcopy(a) if a else None
+            return self._s.agent_get(agent_id)
 
     def list_agents(self) -> List[dict]:
         with self._lock:
-            return [copy.deepcopy(a) for a in self._agents.values()]
+            return self._s.agent_values()
 
     def delete_agent(self, agent_id: str) -> None:
         with self._lock:
-            self._agents.pop(agent_id, None)
-            self._audit.pop(agent_id, None)
+            self._s.agent_delete(agent_id)
 
     # Tokens (sha256 → agent id)
     def put_token(self, token_hash: str, agent_id: str) -> None:
         with self._lock:
-            self._tokens[token_hash] = agent_id
+            self._s.token_put(token_hash, agent_id)
 
     def get_token(self, token_hash: str) -> Optional[str]:
         with self._lock:
-            return self._tokens.get(token_hash)
+            return self._s.token_get_agent_id(token_hash)
 
     def delete_token(self, token_hash: str) -> None:
         with self._lock:
-            self._tokens.pop(token_hash, None)
+            self._s.token_delete(token_hash)
 
     # Approvals
     def put_approval(self, approval: dict) -> None:
         with self._lock:
-            self._approvals[approval["id"]] = copy.deepcopy(approval)
+            self._s.approval_put(approval)
 
     def get_approval(self, approval_id: str) -> Optional[dict]:
         with self._lock:
-            a = self._approvals.get(approval_id)
-            return copy.deepcopy(a) if a else None
+            return self._s.approval_get(approval_id)
 
     def list_approvals(
         self, *, status: Optional[str] = None, agent_id: Optional[str] = None, limit: int = 100
     ) -> List[dict]:
         with self._lock:
             items = [
-                copy.deepcopy(a)
-                for a in self._approvals.values()
+                a
+                for a in self._s.approval_values()
                 if (status is None or a.get("status") == status)
                 and (agent_id is None or a.get("agent_id") == agent_id)
             ]
@@ -308,32 +304,42 @@ class MemoryGatewayStore:
     # Counters
     def incr_counter(self, key: str, amount: int = 1) -> int:
         with self._lock:
-            self._counters[key] = self._counters.get(key, 0) + amount
-            return self._counters[key]
+            return self._s.counter_incr(key, amount)
 
     def get_counter(self, key: str) -> int:
         with self._lock:
-            return self._counters.get(key, 0)
+            return self._s.counter_get(key)
 
     # Audit
     def add_audit(self, agent_id: str, entry: dict) -> str:
         row = copy.deepcopy(entry)
-        row.setdefault("id", secrets.token_urlsafe(9))
+        audit_id = str(row.setdefault("id", secrets.token_urlsafe(9)))
         cutoff = _now() - AUDIT_RETENTION_SECONDS
         with self._lock:
-            rows = self._audit.setdefault(agent_id, [])
-            rows.append(row)
-            self._audit[agent_id] = [r for r in rows if (r.get("ts") or 0) >= cutoff][-1000:]
-        return row["id"]
+            self._s.audit_put(agent_id, audit_id, row)
+            rows = [
+                r
+                for r in self._s.audit_values(agent_id=agent_id)
+                if (r.get("ts") or 0) >= cutoff
+            ]
+            rows.sort(key=lambda r: r.get("ts") or 0)
+            keep = {str(r.get("id")) for r in rows[-1000:] if r.get("id")}
+            stale_ids = [
+                str(r.get("id") or "")
+                for r in self._s.audit_values(agent_id=agent_id)
+                if str(r.get("id") or "") and str(r.get("id") or "") not in keep
+            ]
+            for rid in stale_ids:
+                self._s.audit_delete(rid)
+        return audit_id
 
     def update_audit(self, agent_id: str, audit_id: str, patch: dict) -> None:
         with self._lock:
-            rows = self._audit.get(agent_id, [])
-            for row in rows:
-                if row.get("id") == audit_id:
-                    row.update(copy.deepcopy(patch))
-                    return
-        raise KeyError(f"audit row {audit_id!r} not found for agent {agent_id!r}")
+            row = self._s.audit_get(audit_id)
+            if not row or row.get("agent_id") != agent_id:
+                raise KeyError(f"audit row {audit_id!r} not found for agent {agent_id!r}")
+            if not self._s.audit_patch(audit_id, patch):
+                raise KeyError(f"audit row {audit_id!r} not found for agent {agent_id!r}")
 
     def list_audit(
         self,
@@ -345,7 +351,11 @@ class MemoryGatewayStore:
     ) -> List[dict]:
         cutoff = _now() - AUDIT_RETENTION_SECONDS
         with self._lock:
-            rows = [copy.deepcopy(r) for r in self._audit.get(agent_id, []) if (r.get("ts") or 0) >= cutoff]
+            rows = [
+                copy.deepcopy(r)
+                for r in self._s.audit_values(agent_id=agent_id)
+                if (r.get("ts") or 0) >= cutoff
+            ]
         if since is not None:
             rows = [r for r in rows if (r.get("ts") or 0) >= since]
         if until is not None:
@@ -367,18 +377,13 @@ class MemoryGatewayStore:
         until: Optional[float] = None,
     ) -> List[dict]:
         cap = max(1, min(int(limit), 100))
-        # Cursor timestamp is the upper bound of this read. Memory keeps the
-        # retained log in process, so the whole window is scanned and filters
-        # are not applied to a truncated prefix.
         lower, upper, _, _ = _audit_read_bounds(since=since, until=until, cursor=cursor)
         with self._lock:
-            buckets = [self._audit.get(agent_id, [])] if agent_id else list(self._audit.values())
-            rows: List[dict] = []
-            for bucket in buckets:
-                for raw in bucket:
-                    if not _audit_row_in_window(raw, lower, upper):
-                        continue
-                    rows.append(copy.deepcopy(raw))
+            rows = [
+                copy.deepcopy(r)
+                for r in self._s.audit_values(agent_id=agent_id)
+                if _audit_row_in_window(r, lower, upper)
+            ]
         rows = _filter_audit_rows(
             rows,
             decision=decision,
@@ -391,27 +396,27 @@ class MemoryGatewayStore:
     # Settings
     def get_settings(self) -> dict:
         with self._lock:
-            return dict(self._settings)
+            return self._s.settings_get()
 
     def put_settings(self, settings: dict) -> None:
         with self._lock:
-            self._settings = dict(settings)
+            self._s.settings_put(settings)
 
     # Run receipts (1-year retention)
     def put_receipt(self, receipt: dict) -> None:
         cutoff = _now() - RECEIPT_RETENTION_SECONDS
         with self._lock:
-            self._receipts[receipt["id"]] = copy.deepcopy(receipt)
-            self._receipts = {
-                k: v
-                for k, v in self._receipts.items()
-                if as_epoch(v.get("started_at")) >= cutoff
-            }
+            self._s.receipt_put(receipt)
+            keep = [
+                str(r["id"])
+                for r in self._s.receipt_values()
+                if as_epoch(r.get("started_at")) >= cutoff
+            ]
+            self._s.receipt_prune(keep)
 
     def get_receipt(self, run_id: str) -> Optional[dict]:
         with self._lock:
-            row = self._receipts.get(run_id)
-            return copy.deepcopy(row) if row else None
+            return self._s.receipt_get(run_id)
 
     def list_receipts(
         self,
@@ -433,7 +438,7 @@ class MemoryGatewayStore:
                 after_ts = 0.0
             after_id = parts[1] if len(parts) > 1 else ""
         with self._lock:
-            rows = [copy.deepcopy(r) for r in self._receipts.values()]
+            rows = [copy.deepcopy(r) for r in self._s.receipt_values()]
         rows.sort(key=lambda r: (as_epoch(r.get("started_at")), r.get("id") or ""), reverse=True)
 
         def _matches(row: dict) -> bool:
@@ -833,11 +838,12 @@ def get_gateway_store():
     with _store_lock:
         if _store is not None:
             return _store
-        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_memory_store
+        from bigas.storage import get_storage
+        from bigas.storage_mode import firestore_project_id, open_firestore_store, use_firestore_store
 
-        if use_memory_store():
-            _store = MemoryGatewayStore()
-        else:
+        if use_firestore_store():
             project_id = firestore_project_id()
             _store = open_firestore_store("gateway", project_id, FirestoreGatewayStore)
+        else:
+            _store = MemoryGatewayStore(get_storage().documents)
         return _store

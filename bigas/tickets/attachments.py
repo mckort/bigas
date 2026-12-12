@@ -413,6 +413,23 @@ class InMemoryAttachmentBlobStore:
         self._data.pop(path, None)
 
 
+class FileStoreAttachmentBlobStore:
+    """Attachment blobs backed by the unified FileStore (disk, memory, or GCS)."""
+
+    def __init__(self, files: Any) -> None:
+        self._files = files
+
+    def put(self, path: str, data: bytes, content_type: str) -> str:
+        self._files.write(path, data)
+        return path
+
+    def get(self, path: str) -> Optional[bytes]:
+        return self._files.read(path)
+
+    def delete(self, path: str) -> None:
+        self._files.delete(path)
+
+
 class GcsAttachmentBlobStore:
     """Object-only GCS access — does not call buckets.get / create."""
 
@@ -459,17 +476,14 @@ def get_attachment_blob_store() -> Any:
     with _blob_lock:
         if _blob_store is not None:
             return _blob_store
-        storage_mode = (os.environ.get("CHAT_STORAGE_MODE") or "").strip().lower()
-        bucket = (os.environ.get("STORAGE_BUCKET_NAME") or "").strip()
-        if storage_mode == "memory" or not bucket:
+        from bigas.storage import get_storage
+        from bigas.storage_mode import resolved_storage_backend
+
+        backend = resolved_storage_backend()
+        if backend == "memory":
             _blob_store = InMemoryAttachmentBlobStore()
         else:
-            try:
-                _blob_store = GcsAttachmentBlobStore(bucket_name=bucket)
-            except Exception as exc:
-                raise RuntimeError(
-                    f"STORAGE_BUCKET_NAME is set but GCS attachment store failed: {exc}"
-                ) from exc
+            _blob_store = FileStoreAttachmentBlobStore(get_storage().files)
         return _blob_store
 
 
