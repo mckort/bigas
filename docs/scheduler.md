@@ -73,7 +73,7 @@ jobs:
 
 ## Cloud Scheduler (production on GCP)
 
-On Cloud Run, keep `BIGAS_SCHEDULER=external` (default) and use [Google Cloud Scheduler](https://console.cloud.google.com/cloudscheduler) to POST HTTP jobs. This section is the **canonical reference for goal- and OKR-related Cloud Scheduler jobs**. Marketing, email, and other schedulers are listed in the [README](../README.md#automating-reports-with-cloud-scheduler).
+On Cloud Run, keep `BIGAS_SCHEDULER=external` (default) and use [Google Cloud Scheduler](https://console.cloud.google.com/cloudscheduler) to POST HTTP jobs. This section is the **canonical reference for goal- and OKR-related Cloud Scheduler jobs**. Marketing, email, and other schedulers are listed in [api-and-scheduler.md](reference/api-and-scheduler.md).
 
 **Timezone:** `Europe/Stockholm` for all jobs below (Monday 09:00 Stockholm ≈ 08:00 UTC in winter — that is when the mechanical pulse is sent, not a monthly research run).
 
@@ -148,4 +148,4 @@ Outside agents that poll the gateway appear here when you set `heartbeat_interva
 
 ## Epic goal engine (not OKR)
 
-See README [Proactive Goal Engine](../README.md#proactive-goal-engine-cloud-scheduler). `evaluate-goals` never runs the Objective pipeline; confusing it with OKR automation is a common cause of extra weekly Tasks on Epics.
+See [Proactive Goal Engine](reference/api-and-scheduler.md#proactive-goal-engine-cloud-scheduler). `evaluate-goals` never runs the Objective pipeline; confusing it with OKR automation is a common cause of extra weekly Tasks on Epics.

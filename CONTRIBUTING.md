@@ -26,7 +26,7 @@ git pull upstream main
 git checkout -b feature/<short-description>
 ```
 
-To run Bigas on your machine, use the [MVP Quickstart](README.md#mvp-quickstart-under-5-minutes) in the README (`python scripts/setup.py`, then `docker compose up --build`). For a fuller tour of the product, see [docs/tutorial-set-up-a-virtual-ai-team.md](docs/tutorial-set-up-a-virtual-ai-team.md).
+To run Bigas on your machine, use the [5-minute quickstart](README.md#try-it-in-5-minutes-only-an-llm-key) in the README (`python scripts/setup.py`, then `docker compose up --build`). For a fuller tour of the product, see [docs/tutorial-set-up-a-virtual-ai-team.md](docs/tutorial-set-up-a-virtual-ai-team.md).
 
 When you use **git worktrees** or keep a local **`bigas-core-archive/`** (or similar) copy for experiments, create those directories **next to** the clone, not inside the repo root. Nested copies confuse tooling and automated agents.
 
@@ -65,7 +65,9 @@ If you have an idea for a new feature or an enhancement to an existing one, plea
 
 ## Adding New Data Providers
 
-Bigas now supports a **provider-based architecture** so you can add new finance, ads, analytics, or notification sources by dropping a single file into `bigas/providers/...` without changing existing code.
+See **[docs/extending.md](docs/extending.md)** for modules, plugins, and the provider layout. Summary:
+
+Bigas supports a **provider-based architecture** so you can add new finance, ads, analytics, or notification sources by dropping a single file into `bigas/providers/...` without changing existing code.
 
 ### Provider basics
 
@@ -73,7 +75,7 @@ Bigas now supports a **provider-based architecture** so you can add new finance,
 - **Ads providers**: implement `AdsProvider` in `bigas/providers/ads/base.py`
 - **Analytics providers**: implement `AnalyticsProvider` in `bigas/providers/analytics/base.py`
 - **Notification channels**: implement `NotificationChannel` in `bigas/providers/notifications/base.py` (Discord, X, …)
-- **Usage / cost sources**: implement `UsageProvider` in `bigas/providers/usage/base.py`, then list the `name` in `BIGAS_USAGE_PROVIDERS` (see README [Plug in a usage source](README.md#plug-in-a-usage-source))
+- **Usage / cost sources**: implement `UsageProvider` in `bigas/providers/usage/base.py`, then list the `name` in `BIGAS_USAGE_PROVIDERS` (see [docs/extending.md](docs/extending.md) and [docs/architecture.md](docs/architecture.md))
 
 Each concrete provider:
 
@@ -92,7 +94,7 @@ A new MCP tool is not picked up from `@register_tool` alone: `combined_manifest(
 
 ### Example: QuickBooks finance provider
 
-To add QuickBooks as a finance provider (see `DESIGN_SPEC.md` for the full example):
+To add QuickBooks as a finance provider (see [docs/extending.md](docs/extending.md) and the archived [docs/archive/DESIGN_SPEC.md](docs/archive/DESIGN_SPEC.md) for the full example):
 
 1. **Create the provider file**
 

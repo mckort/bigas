@@ -1,6 +1,8 @@
 # bigas — Community-Extensible MCP Server: Design Spec
 
-> **Purpose:** This file is an implementation spec for an AI coding tool.
+> **Archived (2026):** The provider refactor described here is complete. For current extension guidance use [docs/extending.md](../extending.md). This file is kept for historical reference.
+
+> **Purpose:** This file was an implementation spec for an AI coding tool.
 > Work through the steps in order. Each step is independently deployable and must not break existing functionality.
 
 ---

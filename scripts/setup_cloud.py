@@ -6,7 +6,7 @@
     python scripts/setup_cloud.py --project acme-bigas --apply --deploy
 
 Billing, gcloud auth login, and the Firebase web app stay manual. See
-docs/agent-setup.md.
+docs/setup/PLAYBOOK.md.
 """
 from __future__ import annotations
 

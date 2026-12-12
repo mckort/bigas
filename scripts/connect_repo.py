@@ -22,7 +22,7 @@ Examples:
 Needs: gh (authenticated, admin on the repo) for the GitHub steps.
 After --apply: restart Bigas locally, or sync secrets and run ./deploy.sh.
 Then verify with: python scripts/bigas_doctor.py
-Procedure: docs/agent-setup.md
+Procedure: docs/setup/PLAYBOOK.md
 """
 from __future__ import annotations
 

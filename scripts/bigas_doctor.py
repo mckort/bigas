@@ -10,7 +10,7 @@ Usage (from the repo root, after `pip install -r requirements.txt`):
 
 Exit code 0 when nothing failed, 1 when at least one check failed.
 Every failing or warning check carries a `fix`: a command or setting.
-The procedure these checks verify is docs/agent-setup.md.
+The procedure these checks verify is docs/setup/PLAYBOOK.md.
 """
 from __future__ import annotations
 

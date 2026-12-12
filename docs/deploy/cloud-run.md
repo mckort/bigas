@@ -127,11 +127,11 @@ BIGAS_ACCESS_KEYS=your_access_key
 BIGAS_AGENT_GATEWAY=off                      # or on — must be explicit for deploy.sh
 ```
 
-For the web UI with Firebase Auth, also set `CHAT_AUTH_MODE=firebase`, `CHAT_STORAGE_MODE=firestore`, `VITE_FIREBASE_*`, and related keys — see [Chat web interface — Production](../../README.md#chat-web-interface) in the README.
+For the web UI with Firebase Auth, also set `CHAT_AUTH_MODE=firebase`, `CHAT_STORAGE_MODE=firestore`, `VITE_FIREBASE_*`, and related keys — see [Chat web interface — Production](../reference/chat-web.md).
 
 `deploy.sh` requires `BIGAS_ACCESS_MODE=restricted` and non-empty `BIGAS_ACCESS_KEYS`.
 
-Full variable reference: [Environment variables](../../README.md#environment-variables), [`docs/reference/env.md`](../reference/env.md).
+Full variable reference: [environment.md](../reference/environment.md), [`env.md`](../reference/env.md).
 
 ### Portfolio on Cloud Run
 
@@ -162,7 +162,7 @@ curl -X POST "https://YOUR-SERVICE-URL/mcp/tools/weekly_analytics_report" \
   -H "X-Bigas-Access-Key: YOUR_KEY"
 ```
 
-From here: connect repos ([agent-setup.md](../agent-setup.md)), Jira automation, and scheduler jobs per [README walkthroughs](../../README.md).
+From here: connect repos ([setup/PLAYBOOK.md](../setup/PLAYBOOK.md)), Jira automation, and scheduler jobs per [walkthroughs](../walkthroughs/README.md).
 
 ---
 
