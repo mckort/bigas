@@ -7,7 +7,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 
-_SECRETS_IN_IF = re.compile(r"^\s*if:.*secrets\.", re.IGNORECASE)
+_SECRETS_IN_IF = re.compile(r"^\s*(?:-\s+)?if:.*secrets\.", re.IGNORECASE)
 
 
 def test_workflow_if_conditions_do_not_reference_secrets_context():
