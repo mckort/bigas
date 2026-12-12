@@ -617,9 +617,9 @@ def register_mcp_jsonrpc_routes(app: Flask, get_manifest_json):
             # Outside agents get a working agreement; owner credentials already
             # follow chat/Cursor rules and do not need the board playbook here.
             if agent is not None and agent.get("kind") != "owner":
-                from bigas.gateway.working_agreement import MCP_SERVER_INSTRUCTIONS
+                from bigas.gateway.working_agreement import mcp_server_instructions
 
-                init_result["instructions"] = MCP_SERVER_INSTRUCTIONS
+                init_result["instructions"] = mcp_server_instructions()
             return jsonify(_jsonrpc_result(request_id, init_result))
 
         # Cursor and other clients probe notification methods and discovery.

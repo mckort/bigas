@@ -4,10 +4,10 @@ This is separate from versioned ``prepare deploy PROJECT VERSION`` (a git
 branch such as ``staging-0.2.3`` merged to ``main``). A staging environment
 is a stack the chat can build, update, and tear down.
 
-Projects are listed in ``DEFAULT_STAGING_ENVS``. ``BIGAS_STAGING_ENV_MAP``
-(JSON object) adds or replaces entries. With one configured project,
-``prepare staging`` is enough. With several, name the key:
-``prepare staging KEY`` where KEY is a portfolio ``staging_environments`` entry.
+Projects come from ``default_staging_envs()`` (portfolio
+``staging_environments``). ``BIGAS_STAGING_ENV_MAP`` (JSON object) adds or
+replaces entries. With one configured project, ``prepare staging`` is enough.
+With several, name the key: ``prepare staging KEY``.
 
 Each entry reviews a candidate branch against ``production``,
 build staging from the live production image plus a database copy, then
@@ -183,12 +183,11 @@ def staging_envs() -> Dict[str, StagingEnv]:
 
 
 def _default_staging_project_key() -> str:
+    """The only configured project, or empty when none or several are configured."""
     envs = staging_envs()
-    if not envs:
-        return ""
     if len(envs) == 1:
         return next(iter(envs.keys()))
-    return next(iter(sorted(envs.keys())), "")
+    return ""
 
 
 def _owner_name(env: StagingEnv) -> tuple:
@@ -366,9 +365,6 @@ def _require_staging_env(env: Optional[StagingEnv]) -> StagingEnv:
         return next(iter(configured.values()))
     if len(configured) == 0:
         raise ValueError("No staging environments are configured.")
-    default_key = _default_staging_project_key()
-    if default_key and default_key in configured:
-        return configured[default_key]
     raise ValueError(
         "Staging environment is required when multiple projects are configured."
     )
@@ -1107,10 +1103,9 @@ def _same_rehearsal(rehearsal: Dict[str, Any], env: StagingEnv) -> bool:
     stored = _normalize_key(str(rehearsal.get("project_key") or ""))
     if stored:
         return stored == env.project_key
-    if len(staging_envs()) == 1:
-        return True
-    default_key = _default_staging_project_key()
-    return bool(default_key and env.project_key == default_key)
+    # Records saved before project_key existed match only when one environment
+    # is configured. Do not attribute them to whichever key sorts first.
+    return len(staging_envs()) == 1
 
 
 def staging_stack_answers(env: StagingEnv) -> bool:

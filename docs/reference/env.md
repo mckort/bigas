@@ -146,8 +146,10 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | Variable | Kind | Help | Example | Where to get |
 | --- | --- | --- | --- | --- |
 | `EVAL_BASELINE_MODEL` | Optional |  | `` |  |
-| `EVAL_DEFAULT_COMPANY` | Optional | Optional override for the first fixture company name in eval packs | `` |  |
-| `EVAL_DEFAULT_URL` | Optional | Optional override for the first fixture URL in eval packs | `https://example.com/eval_default_url` |  |
+| `EVAL_DEFAULT_COMPANY` | Optional | Optional override for the first fixture company name in eval packs. Falls back to EVAL_VFA_DEFAULT_COMPANY when unset. | `` |  |
+| `EVAL_DEFAULT_URL` | Optional | Optional override for the first fixture URL in eval packs. Falls back to EVAL_VFA_DEFAULT_URL when unset. | `https://example.com/eval_default_url` |  |
+| `EVAL_VFA_DEFAULT_COMPANY` | Optional | Legacy alias for EVAL_DEFAULT_COMPANY. Read when the new name is unset. | `` |  |
+| `EVAL_VFA_DEFAULT_URL` | Optional | Legacy alias for EVAL_DEFAULT_URL. Read when the new name is unset. | `https://example.com/eval_vfa_default_url` |  |
 | `EVAL_MODELS_PER_PROVIDER` | Optional |  | `` |  |
 | `EVAL_PACK_DIR` | Optional |  | `` |  |
 | `EVAL_PACK_SOURCE_REF` | Optional |  | `` |  |

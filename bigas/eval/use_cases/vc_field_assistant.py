@@ -66,8 +66,16 @@ class PackEvaluator(BaseUseCaseEvaluator):
         for index, raw in enumerate(raws):
             data = dict(raw)
             if index == 0:
-                company = (os.environ.get("EVAL_DEFAULT_COMPANY") or "").strip()
-                url = (os.environ.get("EVAL_DEFAULT_URL") or "").strip()
+                company = (
+                    os.environ.get("EVAL_DEFAULT_COMPANY")
+                    or os.environ.get("EVAL_VFA_DEFAULT_COMPANY")
+                    or ""
+                ).strip()
+                url = (
+                    os.environ.get("EVAL_DEFAULT_URL")
+                    or os.environ.get("EVAL_VFA_DEFAULT_URL")
+                    or ""
+                ).strip()
                 if company:
                     data["company"] = company
                 if url:

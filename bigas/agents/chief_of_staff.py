@@ -13,9 +13,9 @@ from bigas.chat.db import get_chat_store, visible_history_cutoff_iso
 from bigas.chat.timestamps import current_time_prompt_block
 from bigas.chat.jira_formatting import (
     JIRA_AWARE_AGENT_IDS,
-    JIRA_FORMATTING_RULES,
     humanize_jira_tool_result,
     is_jira_lookup_tool_payload,
+    jira_formatting_rules,
     jira_lookup_tool_facts,
 )
 from bigas.chat.reply_style import (
@@ -879,7 +879,7 @@ def _agent_system_prompt(
     ]
     agent_id = (agent_id or agent_config.get("agent_id") or "").strip()
     if not agent_id or agent_id in JIRA_AWARE_AGENT_IDS:
-        parts.append(JIRA_FORMATTING_RULES)
+        parts.append(jira_formatting_rules())
     parts.append(REASONING_APPROACH)
     parts.append(REPLY_STYLE)
     parts.append(extra)

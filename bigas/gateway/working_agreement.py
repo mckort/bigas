@@ -9,21 +9,29 @@ from __future__ import annotations
 from typing import List
 
 # Short enough for system prompts; keep in sync with docs/agent-gateway.md.
-MCP_SERVER_INSTRUCTIONS = """\
-Bigas outside-agent working agreement (board cards):
+def mcp_server_instructions() -> str:
+    """Working agreement with this deployment's portfolio keys, not example keys."""
+    from bigas.portfolio import portfolio_key_phrase
 
-1. Before changing a card: claim_ticket. Use heartbeat_ticket on long runs; release_ticket when done. Prefer search_tickets with unclaimed_only=true for free work.
-2. Open questions at Description/Design approval: answer what you can decide from the brief, research, plan, comments, and tools — post a comment and clear or resolve those questions so Up next can advance. Escalate only true owner decisions (product scope, spend, irreversible deploy/release) via Needs you / _intent — do not leave solvable questions waiting for a human.
-3. Progress the pipeline end-to-end: Research → Design → Implement (In Progress (AI) / Cursor cloud opens the PR — do not implement those yourself in chat) → review/autofix until ready to merge. Do not stop after research or a single comment. Final approval stays manual for the owner.
-4. Prefer run_up_next to start a project's Up next queue instead of walking columns by hand.
-5. Call gateway_whoami first if unsure what you may do. Add _intent (one sentence) on calls that need owner approval.
-6. Board/JQL project keys are portfolio keys only (ACME, BIG, LEARN, WAYW, SHOP, STORE, ADVA, DEED, INVEST, REM, FUND, …). Never invent SHARED or SHARED_VM as a board project. Pass project_key, an issue key, or repo on project-scoped tools (including search_tickets).
-7. Deploy helpers: get_deployment_status needs repo + run_id; check_website_health needs url; use fetch_github_action_logs for failed-run logs. Do not call GitHub webhook endpoints as tools.
-"""
+    keys = portfolio_key_phrase()
+    return (
+        "Bigas outside-agent working agreement (board cards):\n"
+        "\n"
+        "1. Before changing a card: claim_ticket. Use heartbeat_ticket on long runs; release_ticket when done. Prefer search_tickets with unclaimed_only=true for free work.\n"
+        "2. Open questions at Description/Design approval: answer what you can decide from the brief, research, plan, comments, and tools — post a comment and clear or resolve those questions so Up next can advance. Escalate only true owner decisions (product scope, spend, irreversible deploy/release) via Needs you / _intent — do not leave solvable questions waiting for a human.\n"
+        "3. Progress the pipeline end-to-end: Research → Design → Implement (In Progress (AI) / Cursor cloud opens the PR — do not implement those yourself in chat) → review/autofix until ready to merge. Do not stop after research or a single comment. Final approval stays manual for the owner.\n"
+        "4. Prefer run_up_next to start a project's Up next queue instead of walking columns by hand.\n"
+        "5. Call gateway_whoami first if unsure what you may do. Add _intent (one sentence) on calls that need owner approval.\n"
+        f"6. Board/JQL project keys are portfolio keys only ({keys}). Never invent SHARED or SHARED_VM as a board project. Pass project_key, an issue key, or repo on project-scoped tools (including search_tickets).\n"
+        "7. Deploy helpers: get_deployment_status needs repo + run_id; check_website_health needs url; use fetch_github_action_logs for failed-run logs. Do not call GitHub webhook endpoints as tools.\n"
+    )
 
 
 def working_agreement_tips(*, intent_arg: str = "_intent") -> List[str]:
     """Tips appended to gateway_whoami for outside agents."""
+    from bigas.portfolio import portfolio_key_phrase
+
+    keys = portfolio_key_phrase()
     return [
         "Board cards: claim_ticket before changes; heartbeat on long runs; release when done.",
         (
@@ -34,7 +42,7 @@ def working_agreement_tips(*, intent_arg: str = "_intent") -> List[str]:
             "Progress Research → Design → Implement (Cursor) → review/autofix until ready to merge; "
             "Final approval stays manual. Prefer run_up_next to start a queue."
         ),
-        "Portfolio project keys only (ACME, BIG, …); never SHARED/SHARED_VM. Pass project_key, issue key, or repo on scoped tools.",
+        f"Portfolio project keys only ({keys}); never SHARED/SHARED_VM. Pass project_key, issue key, or repo on scoped tools.",
         "Deploy: get_deployment_status needs repo+run_id; check_website_health needs url; use fetch_github_action_logs — not webhooks.",
         f"Add an '{intent_arg}' argument (one sentence) to any call to tell the owner why.",
         "Tools that need approval return an approval_id at once; poll get_approval_status.",

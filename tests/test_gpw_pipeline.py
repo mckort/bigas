@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone
 
+import pytest
+
 os.environ.setdefault("GA4_PROPERTY_ID", "test-property")
 os.environ.setdefault("OPENAI_API_KEY", "test-key")
 os.environ.setdefault("CHAT_ENABLED", "true")
@@ -606,6 +608,49 @@ def test_bare_staging_command_asks_when_several_projects(monkeypatch):
     assert result["status"] == "complete"
     assert "which project" in _texts(thread["thread_id"]).lower()
     assert gpw["key"] == "GPW-PROD"
+
+
+def test_multiple_staging_projects_fail_closed(monkeypatch):
+    from bigas.resources.devops.gpw_pipeline import (
+        StagingEnv,
+        _require_staging_env,
+        _same_rehearsal,
+    )
+
+    def _env(key: str) -> StagingEnv:
+        return StagingEnv(
+            project_key=key,
+            repo=f"example/{key.lower()}",
+            candidate_branch="develop",
+            production_branch="main",
+            staging_url="https://staging.example.test",
+            production_url="https://example.test",
+            workflows={
+                "prepare_staging": "prepare-staging.yml",
+                "update_staging": "update-staging.yml",
+                "teardown": "teardown-staging.yml",
+                "backup": "backup-production.yml",
+                "deploy_production": "deploy-production.yml",
+            },
+        )
+
+    earlier, later = _env("AAA"), _env("ZZZ")
+    monkeypatch.setattr(
+        "bigas.resources.devops.gpw_pipeline.staging_envs",
+        lambda: {"ZZZ": later, "AAA": earlier},
+    )
+    with pytest.raises(ValueError, match="multiple projects"):
+        _require_staging_env(None)
+    assert _same_rehearsal({}, earlier) is False
+    assert _same_rehearsal({"project_key": "AAA"}, earlier) is True
+    assert _same_rehearsal({"project_key": "AAA"}, later) is False
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.gpw_pipeline.staging_envs",
+        lambda: {"AAA": earlier},
+    )
+    assert _require_staging_env(None).project_key == "AAA"
+    assert _same_rehearsal({}, earlier) is True
 
 
 def test_parse_commands():

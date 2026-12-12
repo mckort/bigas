@@ -16,11 +16,19 @@ env:
     where_to_get: ''
   - name: EVAL_DEFAULT_COMPANY
     example: ''
-    help: Optional override for the first fixture company name in eval packs
+    help: Optional override for the first fixture company name in eval packs. Falls back to EVAL_VFA_DEFAULT_COMPANY when unset.
     where_to_get: ''
   - name: EVAL_DEFAULT_URL
     example: ''
-    help: Optional override for the first fixture URL in eval packs
+    help: Optional override for the first fixture URL in eval packs. Falls back to EVAL_VFA_DEFAULT_URL when unset.
+    where_to_get: ''
+  - name: EVAL_VFA_DEFAULT_COMPANY
+    example: ''
+    help: Legacy alias for EVAL_DEFAULT_COMPANY. Read when the new name is unset.
+    where_to_get: ''
+  - name: EVAL_VFA_DEFAULT_URL
+    example: ''
+    help: Legacy alias for EVAL_DEFAULT_URL. Read when the new name is unset.
     where_to_get: ''
   - name: EVAL_MODELS_PER_PROVIDER
     example: ''

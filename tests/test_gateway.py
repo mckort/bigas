@@ -692,7 +692,7 @@ def test_whoami_explains_level_and_limits():
 
 
 def test_initialize_returns_working_agreement_for_outside_agents():
-    from bigas.gateway.working_agreement import MCP_SERVER_INSTRUCTIONS
+    from bigas.gateway.working_agreement import mcp_server_instructions
 
     app = _app()
     client = app.test_client()
@@ -705,7 +705,7 @@ def test_initialize_returns_working_agreement_for_outside_agents():
     )
     assert resp.status_code == 200
     result = resp.get_json()["result"]
-    assert result["instructions"] == MCP_SERVER_INSTRUCTIONS
+    assert result["instructions"] == mcp_server_instructions()
     assert "open questions" in result["instructions"].lower()
     assert "ready to merge" in result["instructions"].lower()
     assert "SHARED" in result["instructions"]

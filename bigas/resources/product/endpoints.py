@@ -223,7 +223,7 @@ def cherry_pick_hotfix():
     Request JSON:
       {
         "issue_key": "ACME-123",
-        "repo": "mckort/vcfieldassistant",
+        "repo": "acme/shop",
         "staging_branch": "staging",
         "production_branch": "main",
         "use_workflow": true
@@ -1089,7 +1089,7 @@ def fetch_github_activity_endpoint():
 
     Request JSON:
       { "project_key": "ACME", "since": "2026-08-17", "include_prs": true }
-      or { "repo": "mckort/vcfieldassistant", "days": 14 }
+      or { "repo": "acme/shop", "days": 14 }
     """
     data = request.json or {}
     project_key = str(data.get("project_key") or "").strip() or None
@@ -1455,6 +1455,11 @@ def jira_status_automation_job():
 
 def get_manifest():
     """Returns the manifest for the product tools."""
+    from bigas.chat.jira_formatting import lookup_board_releases_tool_description
+    from bigas.portfolio import portfolio_key_phrase, versioned_release_subject
+
+    keys = portfolio_key_phrase()
+    release_subject = versioned_release_subject()
     manifest = {
         "name": "Product Tools",
         "description": "Tools for product management.",
@@ -1475,11 +1480,11 @@ def get_manifest():
                     "properties": {
                         "fix_version": {"type": "string", "description": "Jira Fix Version, e.g. 1.1.0"},
                         "jql_extra": {"type": "string", "description": "Optional extra JQL. Do not use statusCategory = Done — Final approval is part of the shipped cut."},
-                        "project_key": {"type": "string", "description": "Optional single Jira project key override (e.g. ACME)"},
+                        "project_key": {"type": "string", "description": "Optional single portfolio project key override"},
                         "project_keys": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Optional Jira project keys override (e.g. [\"ACME\",\"WAYW\"]). Defaults to JIRA_PROJECT_KEY env (supports comma-separated)."
+                            "description": "Optional portfolio project keys override. Defaults to the configured portfolio (or JIRA_PROJECT_KEY when set)."
                         },
                         "create_github_release": {
                             "type": "boolean",
@@ -1884,7 +1889,7 @@ def get_manifest():
                     "Optional status sets the board column (e.g. \"Final Review\" or "
                     "\"Final approval (manual)\"). "
                     "Returns fix_version when the board stamps a default release; "
-                    "use that as the ACME PR base (staging-<version>)."
+                    "use that as the PR base for " + release_subject + " (staging-<version>)."
                 ),
                 "path": "/mcp/tools/create_ticket",
                 "method": "POST",
@@ -1893,7 +1898,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Jira project key, e.g. BIG, ACME, WAYW",
+                            "description": "Portfolio project key (" + keys + ")",
                         },
                         "summary": {
                             "type": "string",
@@ -2160,17 +2165,7 @@ def get_manifest():
             },
             {
                 "name": "lookup_board_releases",
-                "description": (
-                    "Required before opening a ACME pull request. Returns pr_base "
-                    "(current unreleased staging-x.y.z), forbidden_pr_bases "
-                    "(released or PR-locked cuts — never open or push there), and "
-                    "releases[].released / releases[].pr_locked. Use pr_base. Ignore "
-                    "ticket fix_version when that version is released or pr_locked, "
-                    "unless the PR is a labeled hotfix. Do not guess from git "
-                    "staging-* branches or the current checkout. If this tool is "
-                    "unavailable, fail closed with `gh release list` instead of "
-                    "targeting a released or PR-locked branch."
-                ),
+                "description": lookup_board_releases_tool_description(),
                 "path": "/mcp/tools/lookup_board_releases",
                 "method": "POST",
                 "parameters": {
@@ -2178,7 +2173,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Board project key, e.g. ACME or BIG.",
+                            "description": "Portfolio project key (" + keys + ").",
                         },
                     },
                     "required": ["project_key"],
@@ -2189,7 +2184,7 @@ def get_manifest():
                 "description": (
                     "Read-only GitHub commits and merged PRs since a date (or last N days). "
                     "Use this to answer what launched, shipped, or changed. "
-                    "Pass project_key (e.g. ACME) or repo (owner/repo). "
+                    "Pass project_key (" + keys + ") or repo (owner/repo). "
                     "Does not post to Discord or chat."
                 ),
                 "path": "/mcp/tools/fetch_github_activity",
@@ -2199,7 +2194,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Jira/board project key, e.g. ACME. Resolves the mapped GitHub repo.",
+                            "description": "Portfolio project key (" + keys + "). Resolves the mapped GitHub repo.",
                         },
                         "repo": {
                             "type": "string",
@@ -2244,7 +2239,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Board project key, e.g. BIG or ACME.",
+                            "description": "Portfolio project key (" + keys + ").",
                         },
                         "dry_run": {
                             "type": "boolean",
@@ -2269,7 +2264,7 @@ def get_manifest():
                     "Search the internal board (or Jira) with JQL when the user described a "
                     "filter instead of issue keys (status, type, text, assignee, labels, up_next). "
                     "Write the JQL yourself. Results are limited to portfolio projects "
-                    "(ACME, BIG, LEARN, WAYW, SHOP, STORE, ADVA, DEED, INVEST, REM, FUND, …). "
+                    "(" + keys + "). "
                     "Never use SHARED or SHARED_VM as a board project key. "
                     "Outside agents: include project_key, an issue key, or repo in the call. "
                     "Use lookup_ticket when the user named keys or a range (BIG-15 to BIG-18). "
@@ -2292,7 +2287,7 @@ def get_manifest():
                         "project_key": {
                             "type": "string",
                             "description": (
-                                "Portfolio project key (e.g. STORE, ACME). "
+                                "Portfolio project key (" + keys + "). "
                                 "Scopes search to this project when JQL has no project clause. "
                                 "Must match any project = clause in JQL."
                             ),

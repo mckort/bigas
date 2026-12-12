@@ -255,24 +255,29 @@ def site_to_project_map() -> Dict[str, str]:
 
 
 def ga4_property_map() -> Dict[str, str]:
-    """Jira key or hostname → GA4 property ID."""
+    """Jira key or hostname → GA4 property ID.
+
+    Portfolio ``ga4_property`` is the base. ``BIGAS_GA4_PROPERTY_MAP`` overrides
+    those entries. ``GA4_PROPERTY_ID`` is always ``DEFAULT`` when set, so
+    unmapped projects still have a fallback.
+    """
     from bigas.core.settings import get_core_config
 
-    parsed = get_core_config().ga4_property_map
     out: Dict[str, str] = {}
+    for key, row in _projects_by_key().items():
+        prop = str(row.get("ga4_property") or "").replace("properties/", "").strip()
+        if prop:
+            out[key] = prop
+            out[key.lower()] = prop
+    parsed = get_core_config().ga4_property_map
     for key, value in parsed.items():
         prop = value.replace("properties/", "").strip()
         if not prop:
             continue
         out[key.upper()] = prop
         out[key.lower()] = prop
-    for key, row in _projects_by_key().items():
-        prop = str(row.get("ga4_property") or "").replace("properties/", "").strip()
-        if prop:
-            out[key] = prop
-            out[key.lower()] = prop
     default = get_core_config().ga4_property_id.replace("properties/", "").strip()
-    if default and not out:
+    if default:
         out["DEFAULT"] = default
     return out
 
@@ -337,6 +342,50 @@ def known_project_keys() -> List[str]:
     return keys
 
 
+def portfolio_key_phrase() -> str:
+    """Comma-separated portfolio keys for prompts. Generic when none are configured."""
+    keys = known_project_keys()
+    if not keys:
+        return "configured portfolio keys"
+    if len(keys) > 16:
+        return ", ".join(keys[:16]) + ", …"
+    return ", ".join(keys)
+
+
+def versioned_release_project_keys() -> List[str]:
+    """Projects whose feature PRs target a versioned release branch (``release: staging``)."""
+    keys: List[str] = []
+    for key, row in _projects_by_key().items():
+        release = str(row.get("release") or "").strip()
+        if not release or release.lower() in {"main", "master", "development"}:
+            continue
+        keys.append(key)
+    try:
+        from bigas.resources.product.release_workflow import (
+            project_branch_mapping_from_env,
+            uses_versioned_feature_branches,
+        )
+
+        for key, mapped in project_branch_mapping_from_env().items():
+            if not key or key == "DEFAULT" or key in keys:
+                continue
+            if uses_versioned_feature_branches(mapped):
+                keys.append(key)
+    except Exception:
+        pass
+    return keys
+
+
+def versioned_release_subject() -> str:
+    """Noun phrase for the project or projects that use versioned staging PRs."""
+    keys = versioned_release_project_keys()
+    if len(keys) == 1:
+        return f"a {keys[0]}"
+    if keys:
+        return "a versioned-release project (" + ", ".join(keys) + ")"
+    return "a versioned-release project"
+
+
 def project_key_from_issue_key(issue_key: Optional[str]) -> str:
     """Project key for ``ACME-12`` or ``STORE-PROD-12``."""
     raw = (issue_key or "").strip().upper()
@@ -392,7 +441,9 @@ def ga4_hostname_constraint(project_key: Optional[str]) -> Optional[str]:
     if not prop:
         return None
     sharers = [
-        name for name, value in ga4_property_map().items() if name.isupper() and value == prop
+        name
+        for name, value in ga4_property_map().items()
+        if name.isupper() and name != "DEFAULT" and value == prop
     ]
     if len(sharers) < 2:
         return None
@@ -414,7 +465,10 @@ def ga4_property_for_project(project_key: Optional[str]) -> Optional[str]:
         return default or None
     mapping = ga4_property_map()
     key = project_key.strip().upper()
-    return mapping.get(key) or mapping.get(project_key.strip().lower())
+    explicit = mapping.get(key) or mapping.get(project_key.strip().lower())
+    if explicit:
+        return explicit
+    return mapping.get("DEFAULT") or None
 
 
 def resolve_ga4_property(
@@ -433,7 +487,9 @@ def resolve_ga4_property(
     if key:
         prop = ga4_property_for_project(key)
         if not prop:
-            configured = sorted({k for k in ga4_property_map() if k.isupper()})
+            configured = sorted(
+                k for k in ga4_property_map() if k.isupper() and k != "DEFAULT"
+            )
             return (
                 None,
                 key,

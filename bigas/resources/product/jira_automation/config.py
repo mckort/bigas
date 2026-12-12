@@ -41,7 +41,7 @@ def _parse_csv_upper(raw: Optional[str]) -> tuple[str, ...]:
 
 
 def _parse_project_repo_map(raw: Optional[str]) -> Dict[str, str]:
-    """Parse `ACME:mckort/vcfieldassistant,WAYW:mckort/roadpal`."""
+    """Parse `ACME:acme/shop,LEARN:acme/learn`."""
     out = dict(repo_map())
     if not (raw or "").strip():
         return out
@@ -58,7 +58,7 @@ def _parse_project_repo_map(raw: Optional[str]) -> Dict[str, str]:
 
 
 def _parse_repo_base_branch_map(raw: Optional[str]) -> Dict[str, str]:
-    """Parse `mckort/fulfillyourdreamadventure:master,mckort/vcfieldassistant:main`."""
+    """Parse `acme/learn:master,acme/shop:main`."""
     out = dict(repo_base_branch_map())
     if not (raw or "").strip():
         return out
@@ -114,12 +114,13 @@ class JiraAutomationConfig:
     @staticmethod
     def from_env() -> "JiraAutomationConfig":
         secret = (os.environ.get("JIRA_AUTOMATION_WEBHOOK_SECRET") or "").strip()
-        # Unset: every board project (JIRA_PROJECT_KEYS / JIRA_PROJECT_KEY) may run AI steps.
-        from bigas.portfolio import jira_project_keys
+        # Unset allow-list: JIRA_PROJECT_KEY(S) when set, otherwise every
+        # project in bigas.portfolio.yaml. BIG is only the last resort when
+        # neither source lists a project.
+        from bigas.portfolio import jira_project_keys, known_project_keys
 
         allowed = _parse_csv_upper(
             os.environ.get("BIGAS_JIRA_AUTOMATION_ALLOWED_PROJECTS")
-            or ",".join(jira_project_keys())
             or ",".join(jira_project_keys())
         )
         daily_raw = (os.environ.get("BIGAS_JIRA_AI_DAILY_QUOTA") or "50").strip()
@@ -130,7 +131,7 @@ class JiraAutomationConfig:
 
         return JiraAutomationConfig(
             webhook_secret=secret,
-            allowed_projects=allowed or tuple(jira_project_keys()[:1] or ("BIG",)),
+            allowed_projects=allowed or tuple(known_project_keys()) or ("BIG",),
             project_repos=_parse_project_repo_map(
                 os.environ.get("BIGAS_JIRA_PROJECT_REPO_MAP")
             ),

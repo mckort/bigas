@@ -2278,7 +2278,9 @@ def test_config_defaults(monkeypatch):
     monkeypatch.delenv("JIRA_PROJECT_KEY", raising=False)
     cfg = JiraAutomationConfig.from_env()
     assert cfg.webhook_secret == "abc"
-    assert cfg.allowed_projects[0] == "BIG"
+    assert "VFA" in cfg.allowed_projects
+    assert "BIG" in cfg.allowed_projects
+    assert "ACME" not in cfg.allowed_projects
     assert cfg.repo_for_project("VFA") == "mckort/vcfieldassistant"
     assert cfg.repo_for_project("MYL") == "mckort/mylifesdeed"
     assert cfg.repo_for_project("FRI") == "mckort/frimaninvestments"

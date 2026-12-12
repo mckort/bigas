@@ -12,22 +12,15 @@ def _run_weekly_analytics_job(app_obj: Any, job_id: str, payload: Dict[str, Any]
 
 def get_manifest():
     """Returns the manifest for the marketing tools."""
+    from bigas.chat.jira_formatting import lookup_board_releases_tool_description
+    from bigas.portfolio import portfolio_key_phrase
     from bigas.resources.marketing.passorfund_case_blog import passorfund_mcp_configured
 
+    keys = portfolio_key_phrase()
     tools = [
             {
                 "name": "lookup_board_releases",
-                "description": (
-                    "Required before opening a ACME pull request. Returns pr_base "
-                    "(current unreleased staging-x.y.z), forbidden_pr_bases "
-                    "(released or PR-locked cuts — never open or push there), and "
-                    "releases[].released / releases[].pr_locked. Use pr_base. Ignore "
-                    "ticket fix_version when that version is released or pr_locked, "
-                    "unless the PR is a labeled hotfix. Do not guess from git "
-                    "staging-* branches or the current checkout. If this tool is "
-                    "unavailable, fail closed with `gh release list` instead of "
-                    "targeting a released or PR-locked branch."
-                ),
+                "description": lookup_board_releases_tool_description(),
                 "path": "/mcp/tools/lookup_board_releases",
                 "method": "POST",
                 "parameters": {
@@ -35,7 +28,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Board project key, e.g. ACME or BIG.",
+                            "description": "Portfolio project key (" + keys + ").",
                         },
                     },
                     "required": ["project_key"],
@@ -45,8 +38,8 @@ def get_manifest():
                 "name": "publish_passorfund_case_blog",
                 "description": (
                     "Biweekly Cloud Scheduler job: take the latest published Pass or Fund "
-                    "case, load the full deal memo via authenticated ACME MCP (Pass or Fund "
-                    "workspace), open a ACME content PR updating /passorfund + /blog, open a "
+                    "case, load the full deal memo via the configured MCP workspace, "
+                    "open a content PR updating /passorfund + /blog, open a "
                     "companion PoF allowlist PR, and Discord-notify for deploy. No public API. "
                     "Body every_n_weeks=2 (epoch 2026-12-04). force=true bypasses cadence; "
                     "dry_run=true previews without opening PRs."
@@ -89,7 +82,7 @@ def get_manifest():
             },
             {"name": "fetch_analytics_report", "description": "Fetches a standard Google Analytics report.", "path": "/mcp/tools/fetch_analytics_report", "method": "POST"},
             {"name": "fetch_custom_report", "description": "Fetches a custom Google Analytics report with specific dimensions and metrics.", "path": "/mcp/tools/fetch_custom_report", "method": "POST"},
-            {"name": "ask_analytics_question", "description": "Fetch a factual GA4 metric or breakdown only (sessions, users, sources, landing pages, event counts). Requires 'question' as a specific data question, e.g. 'Sessions last 28 days by sessionDefaultChannelGroup'. Optional 'project_key' (ACME, WAYW, BIG, REM, SHOP, ADVA, DEED) selects which site's GA4 property. Do not use this for strategy, SEO ideas, or 'how do we grow traffic' — gather numbers here, then write the plan yourself. Empty results are a valid finding (the event/metric is missing), not an error. Does not post to Discord.", "path": "/mcp/tools/ask_analytics_question", "method": "POST", "parameters": {"type": "object", "properties": {"question": {"type": "string", "description": "Factual GA4 question only, e.g. 'Sessions last 28 days' or 'outbound_store_click events last 7 days'. Not strategy or recommendations."}, "project_key": {"type": "string", "description": "Jira project key to select the GA4 property (e.g. SHOP, ACME)."}}, "required": ["question"]}},
+            {"name": "ask_analytics_question", "description": "Fetch a factual GA4 metric or breakdown only (sessions, users, sources, landing pages, event counts). Requires 'question' as a specific data question, e.g. 'Sessions last 28 days by sessionDefaultChannelGroup'. Optional 'project_key' (" + keys + ") selects which site's GA4 property. Do not use this for strategy, SEO ideas, or 'how do we grow traffic' — gather numbers here, then write the plan yourself. Empty results are a valid finding (the event/metric is missing), not an error. Does not post to Discord.", "path": "/mcp/tools/ask_analytics_question", "method": "POST", "parameters": {"type": "object", "properties": {"question": {"type": "string", "description": "Factual GA4 question only, e.g. 'Sessions last 28 days' or 'outbound_store_click events last 7 days'. Not strategy or recommendations."}, "project_key": {"type": "string", "description": "Portfolio project key to select the GA4 property (" + keys + ")."}}, "required": ["question"]}},
             {"name": "analyze_trends", "description": "Trend analysis for a metric/date range. Set post_to_discord true to also post to the marketing Discord channel (default false).", "path": "/mcp/tools/analyze_trends", "method": "POST", "parameters": {"type": "object", "properties": {"metric": {"type": "string", "description": "Single GA4 metric, e.g. activeUsers or sessions"}, "metrics": {"type": "array", "items": {"type": "string"}, "description": "GA4 metrics (used if metric is omitted)"}, "dimensions": {"type": "array", "items": {"type": "string"}, "description": "GA4 dimensions", "default": ["country"]}, "date_range": {"type": "string", "enum": ["last_7_days", "last_30_days"], "default": "last_30_days"}, "post_to_discord": {"type": "boolean", "description": "Post the trend summary to Discord", "default": False}}}},
             {"name": "weekly_analytics_report", "description": "Full weekly GA4 report → Discord. Slow (several minutes). For MCP clients, prefer weekly_analytics_report_async.", "path": "/mcp/tools/weekly_analytics_report", "method": "POST", "parameters": {"type": "object", "properties": {"async": {"type": "boolean", "description": "If true, return job_id immediately and run in the background", "default": False}, "timeout_seconds": {"type": "integer", "default": 600, "minimum": 10, "maximum": 900}}}},
             {"name": "weekly_analytics_report_async", "description": "Async weekly GA4 report. Returns job_id immediately; poll with get_job_status and get_job_result.", "path": "/mcp/tools/weekly_analytics_report_async", "method": "POST", "parameters": {"type": "object", "properties": {"timeout_seconds": {"type": "integer", "default": 600, "minimum": 10, "maximum": 900}}}},

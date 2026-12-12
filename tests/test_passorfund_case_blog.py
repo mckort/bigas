@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from bigas.resources.marketing.passorfund_case_blog import (
     POF_BLOG_CADENCE_EPOCH,
     MemoSection,
@@ -320,6 +322,49 @@ def test_publish_endpoint_rejects_non_numeric_every_n_weeks():
     body = resp.get_json() or {}
     assert body.get("ok") is False
     assert "every_n_weeks" in (body.get("error") or "")
+
+
+def test_pr_base_uses_repo_map_not_example_keys(monkeypatch):
+    from bigas.resources.marketing.passorfund_case_blog import (
+        PassOrFundBlogError,
+        pof_ticket_key,
+        resolve_pof_pr_base,
+        resolve_vfa_pr_base,
+        vfa_ticket_key,
+    )
+
+    seen = {}
+
+    def _lookup(key):
+        seen["key"] = key
+        return {"pr_base": "staging-1.0.0", "forbidden_pr_bases": []}
+
+    monkeypatch.setattr(
+        "bigas.resources.marketing.passorfund_case_blog.lookup_board_release_defaults",
+        _lookup,
+    )
+    monkeypatch.delenv("POF_BLOG_VFA_TICKET", raising=False)
+    monkeypatch.delenv("POF_BLOG_POF_TICKET", raising=False)
+    assert resolve_vfa_pr_base() == "staging-1.0.0"
+    assert seen["key"] == "VFA"
+    assert vfa_ticket_key() == "VFA"
+
+    class _Client:
+        def get_default_branch(self, owner, name):
+            return "main"
+
+    assert resolve_pof_pr_base(_Client()) == "staging-1.0.0"
+    assert seen["key"] == "POF"
+    assert pof_ticket_key() == "POF"
+    monkeypatch.setenv("POF_BLOG_VFA_TICKET", "BOARD-9")
+    assert vfa_ticket_key() == "BOARD-9"
+
+    monkeypatch.setattr(
+        "bigas.resources.marketing.passorfund_case_blog.VFA_REPO",
+        "unknown/repo",
+    )
+    with pytest.raises(PassOrFundBlogError, match="No portfolio project"):
+        resolve_vfa_pr_base()
 
 
 def test_passorfund_mcp_configured(monkeypatch):
