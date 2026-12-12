@@ -121,6 +121,22 @@ def test_plan_lists_every_step_for_a_development_project():
     assert "pr-review.yml, cherry_pick.yml, rebase_release.yml" in out["steps"][0]["detail"]
 
 
+def test_plan_blocks_when_workflow_source_cannot_be_pinned(monkeypatch):
+    from bigas.core.settings import reset_core_config_for_tests
+
+    monkeypatch.delenv("BIGAS_WORKFLOW_SOURCE", raising=False)
+    monkeypatch.delenv("DEPLOY_GIT_SHA", raising=False)
+    monkeypatch.setattr("bigas.git_utils.get_git_origin_url", lambda *a, **k: "")
+    monkeypatch.setattr("bigas.git_utils.get_current_commit_sha", lambda *a, **k: "")
+    reset_core_config_for_tests()
+    try:
+        out = go_live.plan("ACME", client=FakeGitHub())
+        assert out["can_apply"] is False
+        assert "BIGAS_WORKFLOW_SOURCE" in out["blocked"]
+    finally:
+        reset_core_config_for_tests()
+
+
 def test_plan_rejects_a_version_that_is_not_semver():
     out = go_live.plan("ACME", version="abc", client=FakeGitHub())
     assert out["can_apply"] is False

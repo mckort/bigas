@@ -27,7 +27,8 @@ def test_canonical_workflow_is_reusable_and_moves_tickets_on_merge():
 
 
 def test_product_repos_should_call_canonical_workflow_not_copy_it():
-    assert "uses: mckort/bigas/.github/workflows/pr-review.yml@main" in CALLER
+    assert "/.github/workflows/pr-review.yml@" in CALLER
+    assert "@main" not in CALLER.split("uses:", 1)[-1]
     assert "notify_merged:" not in CALLER
     assert "pull_request:" in CALLER
     assert "closed" in CALLER

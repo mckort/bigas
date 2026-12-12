@@ -356,6 +356,24 @@ def _authorize_page(params: dict[str, Any]) -> str:
           await complete({{}}, password || "bigas-dev-token");
           return;
         }}
+        if ((cfg.auth_mode || "dev") === "local") {{
+          const loginRes = await fetch("/api/auth/login", {{
+            method: "POST",
+            credentials: "include",
+            headers: {{ "Content-Type": "application/json" }},
+            body: JSON.stringify({{ email, password }}),
+          }});
+          const loginBody = await loginRes.json().catch(() => ({{}}));
+          if (!loginRes.ok) {{
+            throw new Error(loginBody.error || "Invalid email or password");
+          }}
+          const sessionToken = loginBody.session_token || "";
+          if (sessionToken) {{
+            localStorage.setItem("bigas_chat_token", sessionToken);
+          }}
+          await complete({{}}, sessionToken);
+          return;
+        }}
         if (cfg.firebase && cfg.firebase.apiKey) {{
           const latest = await authConfigPromise;
           await ensureFirebaseReady(latest);

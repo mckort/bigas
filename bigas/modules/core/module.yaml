@@ -212,9 +212,9 @@ env:
     help: ''
     where_to_get: ''
   - name: BIGAS_WORKFLOW_SOURCE
-    example: ''
-    help: ''
-    where_to_get: ''
+    example: 'you/bigas@0123456789abcdef0123456789abcdef01234567'
+    help: 'GitHub slug and full commit SHA for the reusable pr-review workflow product repos call (never @main). Written by scripts/setup.py and connect_repo.py from this clone origin + HEAD.'
+    where_to_get: 'Run scripts/setup.py or connect_repo.py in your Bigas git clone; or set manually after pushing the pin commit.'
   - name: CHAT_ADMIN_EMAILS
     example: ''
     help: ''
@@ -225,7 +225,7 @@ env:
     where_to_get: ''
   - name: CHAT_AUTH_MODE
     example: ''
-    help: ''
+    help: 'Owner sign-in: local (password on VPS), firebase, or dev (local machine only). Leave empty to auto-detect.'
     where_to_get: ''
   - name: CHAT_CALLBACK_SECRET
     example: ''
@@ -376,6 +376,10 @@ env:
     help: ''
     where_to_get: ''
   secrets:
+  - name: BIGAS_SESSION_SECRET
+    example: ''
+    help: 'Required when CHAT_AUTH_MODE=local. Signs owner session cookies (generate with secrets.token_urlsafe).'
+    where_to_get: 'python -c "import secrets; print(secrets.token_urlsafe(32))"'
   - name: ANTHROPIC_API_KEY
     example: ''
     help: ''
@@ -440,5 +444,8 @@ schedules:
   body: {}
 - path: /api/v1/providers/email/sync
   cron: 0 5 * * *
+  body: {}
+- path: /tasks/auth/prune-expired
+  cron: 30 3 * * *
   body: {}
 try: 'Open the cockpit and ask in chat: "What needs me this week?"'

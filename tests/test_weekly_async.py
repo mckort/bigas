@@ -42,7 +42,7 @@ def test_weekly_async_returns_job_id(monkeypatch):
 
     from bigas.resources.marketing.endpoints import marketing_bp
 
-    monkeypatch.setattr("bigas.resources.marketing.endpoints.threading.Thread", _FakeThread)
+    monkeypatch.setattr("bigas.resources.marketing.endpoints._common.threading.Thread", _FakeThread)
 
     app = Flask(__name__)
     app.register_blueprint(marketing_bp)
@@ -59,7 +59,7 @@ def test_weekly_sync_async_flag_returns_job_id(monkeypatch):
 
     from bigas.resources.marketing.endpoints import marketing_bp
 
-    monkeypatch.setattr("bigas.resources.marketing.endpoints.threading.Thread", _FakeThread)
+    monkeypatch.setattr("bigas.resources.marketing.endpoints._common.threading.Thread", _FakeThread)
 
     app = Flask(__name__)
     app.register_blueprint(marketing_bp)
@@ -100,7 +100,7 @@ def test_weekly_async_clamps_zero_timeout_to_minimum(monkeypatch):
 
     from bigas.resources.marketing.endpoints import marketing_bp
 
-    monkeypatch.setattr("bigas.resources.marketing.endpoints.threading.Thread", _FakeThread)
+    monkeypatch.setattr("bigas.resources.marketing.endpoints._common.threading.Thread", _FakeThread)
 
     app = Flask(__name__)
     app.register_blueprint(marketing_bp)

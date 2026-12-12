@@ -149,7 +149,7 @@ Then:
 2. Restart Bigas locally, or sync secrets and `./deploy.sh`.
 3. `python scripts/bigas_doctor.py` and fix what it reports.
 
-**Forks.** `pr-review.yml` calls the reusable workflow in `mckort/bigas` by default. To run your fork's copy, set `BIGAS_WORKFLOW_SOURCE=you/bigas@main` in `.env` or pass `--workflow-source`.
+**Forks.** Product repos call the reusable workflow in **your** Bigas fork, pinned to a full commit SHA (`BIGAS_WORKFLOW_SOURCE`, set automatically from `origin` + `HEAD` when you run `connect_repo.py` or `setup.py`). Never use `@main`. To refresh pins after upgrading Bigas, run `python scripts/bump_workflows.py`.
 
 **Deploy workflow.** DevOps only needs a workflow with a `workflow_dispatch` trigger that fails when the deploy fails. If the repo has none, start from [workflows/deploy.example.yml](workflows/deploy.example.yml). When one infra repo deploys several sites, pass `--deploy-repo owner/infra`; Bigas then sends a `site` input.
 

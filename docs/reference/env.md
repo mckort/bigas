@@ -55,10 +55,10 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_DATA_DIR` | Optional | Local data directory: SQLite and files when BIGAS_STORAGE=sqlite, and scheduler single-run locks under locks/. | `./data` |  |
 | `BIGAS_STORAGE_MODE` | Optional | Legacy alias for BIGAS_STORAGE (memory or firestore). Prefer BIGAS_STORAGE. | `` |  |
 | `BIGAS_TICKET_CLAIM_TTL_SECONDS` | Optional |  | `` |  |
-| `BIGAS_WORKFLOW_SOURCE` | Optional |  | `` |  |
+| `BIGAS_WORKFLOW_SOURCE` | Optional | GitHub slug and full commit SHA for the reusable pr-review workflow product repos call (never @main). Written by scripts/setup.py and connect_repo.py from this clone origin + HEAD. | `you/bigas@0123456789abcdef0123456789abcdef01234567` | Run scripts/setup.py or connect_repo.py in your Bigas git clone; or set manually after pushing the pin commit. |
 | `CHAT_ADMIN_EMAILS` | Optional |  | `` |  |
 | `CHAT_ALLOWED_EMAILS` | Optional |  | `` |  |
-| `CHAT_AUTH_MODE` | Optional |  | `` |  |
+| `CHAT_AUTH_MODE` | Optional | Owner sign-in: local (password on VPS), firebase, or dev (local machine only). Leave empty to auto-detect. | `` |  |
 | `CHAT_CALLBACK_SECRET` | Optional |  | `your_chat_callback_secret_here` |  |
 | `CHAT_DEV_TOKEN` | Optional |  | `your_chat_dev_token_here` |  |
 | `CHAT_ENABLED` | Optional |  | `` |  |
@@ -96,6 +96,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `VITE_FIREBASE_AUTH_DOMAIN` | Optional |  | `` |  |
 | `VITE_FIREBASE_PROJECT_ID` | Optional |  | `your_vite_firebase_project_id_here` |  |
 | `VITE_GA4_MEASUREMENT_ID` | Optional |  | `your_vite_ga4_measurement_id_here` |  |
+| `BIGAS_SESSION_SECRET` | Secret | Required when CHAT_AUTH_MODE=local. Signs owner session cookies (generate with secrets.token_urlsafe). | `` | python -c "import secrets; print(secrets.token_urlsafe(32))" |
 | `ANTHROPIC_API_KEY` | Secret |  | `` |  |
 | `BIGAS_EMAIL_IMAP_SERVER` | Secret |  | `` |  |
 | `BIGAS_EMAIL_PASSWORD` | Secret |  | `` |  |

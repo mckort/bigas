@@ -1,5 +1,9 @@
 """
 CTO resource endpoints: PR review and comment (and future CTO tools).
+
+Kept in one module for now: autofix, PR review, deploy hotfix, QA, monitoring,
+and usage reporting share GitHub/Jira helpers and Discord posting; splitting would
+need a shared internal package to avoid circular imports (see marketing/endpoints/).
 """
 from __future__ import annotations
 

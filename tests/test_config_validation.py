@@ -89,17 +89,23 @@ def test_core_config_project_branch_mapping_raw(monkeypatch):
     assert get_core_config().project_branch_mapping_raw() == "BIG:main"
 
 
-def test_workflow_source_blank_uses_default(monkeypatch):
+def test_workflow_source_blank_resolves_from_git(monkeypatch, tmp_path):
     monkeypatch.delenv("BIGAS_WORKFLOW_SOURCE", raising=False)
+    monkeypatch.chdir(tmp_path)
     reset_core_config_for_tests()
-    assert get_core_config().bigas_workflow_source == "mckort/bigas@main"
+    source = get_core_config().bigas_workflow_source
+    assert "@" in source
+    assert source.split("@", 1)[1] != "main"
+    assert len(source.split("@", 1)[1]) == 40
     for raw in ("", "   "):
         monkeypatch.setenv("BIGAS_WORKFLOW_SOURCE", raw)
         reset_core_config_for_tests()
-        assert get_core_config().bigas_workflow_source == "mckort/bigas@main"
-    monkeypatch.setenv("BIGAS_WORKFLOW_SOURCE", " you/bigas@main ")
+        resolved = get_core_config().bigas_workflow_source
+        assert len(resolved.split("@", 1)[1]) == 40
+    sha = "a" * 40
+    monkeypatch.setenv("BIGAS_WORKFLOW_SOURCE", f" you/bigas@{sha} ")
     reset_core_config_for_tests()
-    assert get_core_config().bigas_workflow_source == "you/bigas@main"
+    assert get_core_config().bigas_workflow_source == f"you/bigas@{sha}"
 
 
 @pytest.mark.parametrize(

@@ -34,12 +34,16 @@ Pass `--branch` as that repo's real default branch (`gh repo view owner/repo --j
 
 Never print or commit secret values. Ask the human for credentials and for the decisions listed in step 0 of the playbook.
 
+## Local workspace
+
+Keep **git worktrees**, secondary checkouts, and archive folders such as `bigas-core-archive/` **outside** this repository directory (sibling paths under a parent folder are fine). Copies inside the repo pollute search, test discovery, and agent context.
+
 ## Layout
 
 | Path | What |
 |---|---|
 | `app.py` | Flask app factory; registers blueprints; access-key bypass list (`_is_public_path`) |
-| `bigas/resources/<area>/endpoints.py` | HTTP + MCP tools per area: `product`, `cto`, `devops`, `marketing`, `chat`, `tickets`, `email` |
+| `bigas/resources/<area>/endpoints.py` or `.../endpoints/` | HTTP + MCP tools per area: `product`, `cto`, `devops`, `marketing`, `chat`, `tickets`, `email`. Marketing routes are split under `marketing/endpoints/` (`ga4`, `google_ads`, `linkedin`, `reddit`, `meta`, `cross_platform`, `reports`, `_common`). |
 | `bigas/agents/chief_of_staff.py` | Chat agents: prompts, tool lists, delegation |
 | `bigas/tickets/` | Built-in board: store, columns (`constants.py`), releases |
 | `bigas/resources/product/jira_automation/` | AI column automation (research, plan, implement) |

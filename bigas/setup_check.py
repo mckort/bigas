@@ -158,9 +158,43 @@ def instance_checks() -> List[Check]:
                 "warn",
                 f"Dev chat auth (CHAT_AUTH_MODE=dev, storage={storage_backend}). "
                 "Anyone with the dev token can sign in.",
-                "For a server: CHAT_AUTH_MODE=firebase and BIGAS_STORAGE=firestore (README: Chat web interface → Setup).",
+                "For a server: CHAT_AUTH_MODE=local (VPS) or firebase (GCP), with BIGAS_STORAGE=sqlite or firestore.",
             )
         )
+    elif auth == "local":
+        from bigas.auth.credentials import any_admin_has_password
+        from bigas.auth.session import session_secret
+        from bigas.chat.auth import chat_admin_emails as _local_admin_emails
+
+        if not session_secret():
+            checks.append(
+                Check(
+                    "chat_mode",
+                    "fail",
+                    "CHAT_AUTH_MODE=local requires BIGAS_SESSION_SECRET.",
+                    "Set BIGAS_SESSION_SECRET in .env (see README: self-hosted owner sign-in).",
+                )
+            )
+        elif not _local_admin_emails():
+            checks.append(
+                Check(
+                    "chat_mode",
+                    "fail",
+                    "CHAT_AUTH_MODE=local requires CHAT_ADMIN_EMAILS.",
+                    "Set CHAT_ADMIN_EMAILS to owner email(s), then run python -m bigas auth set-password <email>.",
+                )
+            )
+        elif not any_admin_has_password(_local_admin_emails()):
+            checks.append(
+                Check(
+                    "chat_mode",
+                    "warn",
+                    "Local auth is on but no owner passwords are provisioned yet.",
+                    "Run: python -m bigas auth set-password <email>",
+                )
+            )
+        else:
+            checks.append(Check("chat_mode", "ok", f"Local password auth with {storage_backend} storage."))
     elif storage_backend == "memory":
         checks.append(
             Check(
@@ -187,6 +221,8 @@ def instance_checks() -> List[Check]:
         )
     elif chat_auth_mode() == "firebase":
         checks.append(Check("chat_admin_emails", "ok", "CHAT_ADMIN_EMAILS set for Firebase auth"))
+    elif chat_auth_mode() == "local" and chat_admin_emails():
+        checks.append(Check("chat_admin_emails", "ok", "CHAT_ADMIN_EMAILS set for local auth"))
 
     if _set("BIGAS_ACCESS_KEYS"):
         checks.append(Check("access_keys", "ok", "BIGAS_ACCESS_KEYS set (GitHub workflows use one as BIGAS_API_KEY)"))
@@ -426,9 +462,53 @@ def _file(fetch: Fetcher, repo: str, path: str, ref: str) -> Optional[str]:
         return UNREADABLE
 
 
-def github_checks(projects: List[Project], fetch: Fetcher, *, bigas_url: str = "") -> List[Check]:
+def _workflow_pin_checks(
+    caller: str, *, product_repo: str, expected_slug: str, project_key: str
+) -> List[Check]:
+    from bigas.git_utils import is_mutable_workflow_ref, parse_pr_review_uses, split_workflow_source
+
+    parsed = parse_pr_review_uses(caller)
+    if not parsed:
+        return []
+    slug, ref = parsed
+    out: List[Check] = []
+    expected_repo = split_workflow_source(expected_slug)[0].strip() if expected_slug else ""
+    actual_repo = (slug or "").strip()
+    if expected_repo and actual_repo and actual_repo.lower() != expected_repo.lower():
+        out.append(
+            Check(
+                "gh_workflow_pin",
+                "warn",
+                f"{product_repo}: pr-review.yml calls {slug} but this Bigas instance expects {expected_slug.split('@', 1)[0]}.",
+                "Run python scripts/bump_workflows.py or reconnect with scripts/connect_repo.py.",
+                project_key,
+            )
+        )
+    if is_mutable_workflow_ref(ref):
+        out.append(
+            Check(
+                "gh_workflow_pin",
+                "warn",
+                f"{product_repo}: pr-review.yml uses mutable ref @{ref} (pin a full commit SHA).",
+                "Run python scripts/bump_workflows.py to open update PRs, or reconnect with connect_repo.py.",
+                project_key,
+            )
+        )
+    return out
+
+
+def github_checks(
+    projects: List[Project],
+    fetch: Fetcher,
+    *,
+    bigas_url: str = "",
+    bigas_workflow_source: str = "",
+) -> List[Check]:
+    from bigas.git_utils import workflow_source_for_config
+
     checks: List[Check] = []
     seen_repos: Dict[str, bool] = {}
+    expected_wf = (bigas_workflow_source or "").strip() or workflow_source_for_config(os.environ)
     for p in projects:
         if not p.repo:
             continue
@@ -494,6 +574,15 @@ def github_checks(projects: List[Project], fetch: Fetcher, *, bigas_url: str = "
             )
         else:
             checks.append(Check("gh_pr_review", "ok", f"{p.repo}: PR review workflow present", project=p.key))
+            if caller and caller != UNREADABLE:
+                checks.extend(
+                    _workflow_pin_checks(
+                        caller,
+                        product_repo=p.repo,
+                        expected_slug=expected_wf,
+                        project_key=p.key,
+                    )
+                )
 
         if p.repo not in seen_repos:
             seen_repos[p.repo] = True
@@ -709,7 +798,14 @@ def run_checks(*, offline: bool = False, fetch: Optional[Fetcher] = None) -> Dic
         if fetch is None and _set("GITHUB_TOKEN"):
             fetch = github_fetcher(token)
         if fetch is not None:
-            checks += github_checks(projects, fetch, bigas_url=public_url())
+            from bigas.core.settings import get_core_config
+
+            checks += github_checks(
+                projects,
+                fetch,
+                bigas_url=public_url(),
+                bigas_workflow_source=get_core_config().bigas_workflow_source,
+            )
         else:
             checks.append(Check("github", "info", "GitHub checks skipped: no GITHUB_TOKEN."))
     # ok / warn / fail / info are the only statuses. Anything else (a new code,

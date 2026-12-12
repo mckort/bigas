@@ -87,6 +87,30 @@ def test_caller_workflow_points_at_fork():
     assert "mckort/bigas/.github/workflows" not in out
 
 
+def test_caller_workflow_empty_source_keeps_template(monkeypatch):
+    monkeypatch.setattr("bigas.git_utils.workflow_source_for_config", lambda env, **kwargs: "")
+    template = "uses: your-org/bigas/.github/workflows/pr-review.yml@abc\n"
+    assert caller_workflow(template, "") == template
+    assert caller_workflow(template, "   ") == template
+
+
+def test_caller_workflow_pins_main_with_deploy_sha(monkeypatch):
+    sha = "a" * 40
+    monkeypatch.setenv("DEPLOY_GIT_SHA", sha)
+    template = "uses: your-org/bigas/.github/workflows/pr-review.yml@old\n"
+    out = caller_workflow(template, "you/bigas@main")
+    assert f"uses: you/bigas/.github/workflows/pr-review.yml@{sha}" in out
+
+
+def test_caller_workflow_rejects_a_source_with_no_ref():
+    try:
+        caller_workflow("uses: your-org/bigas/.github/workflows/pr-review.yml@old\n", "you/bigas")
+    except ValueError as exc:
+        assert "owner/repo" in str(exc)
+        return
+    raise AssertionError("expected ValueError")
+
+
 def _content(text):
     return {"content": base64.b64encode(text.encode()).decode()}
 
@@ -120,13 +144,40 @@ def test_github_checks_report_missing_wiring():
             return 200, []
         return 404, None
 
-    checks = {(c.id, c.status) for c in github_checks([project], fetch, bigas_url="https://bigas.example")}
+    checks = {
+        (c.id, c.status)
+        for c in github_checks(
+            [project],
+            fetch,
+            bigas_url="https://bigas.example",
+            bigas_workflow_source="mckort/bigas@" + "a" * 40,
+        )
+    }
     assert ("gh_pr_review", "ok") in checks
+    assert ("gh_workflow_pin", "warn") in checks
     assert ("gh_var", "warn") in checks  # wrong URL
     assert ("gh_secret", "fail") in checks
     assert ("gh_webhook", "warn") in checks
     assert ("gh_deploy", "fail") in checks  # no workflow_dispatch
     assert ("gh_versioned", "fail") in checks
+
+
+def test_workflow_pin_compares_full_slug():
+    from bigas.setup_check import _workflow_pin_checks
+
+    caller = (
+        "jobs:\n  bigas:\n    uses: mckort/fork/.github/workflows/pr-review.yml@"
+        + ("a" * 40)
+        + "\n"
+    )
+    checks = _workflow_pin_checks(
+        caller,
+        product_repo="acme/shop",
+        expected_slug="mckort/bigas@" + ("b" * 40),
+        project_key="ACME",
+    )
+    messages = [c.message for c in checks if c.id == "gh_workflow_pin"]
+    assert any("mckort/fork" in message and "mckort/bigas" in message for message in messages)
 
 
 def test_project_config_checks_flag_unmapped_repo():

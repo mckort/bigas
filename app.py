@@ -175,6 +175,9 @@ def create_app():
 
     with app.app_context():
         register_module_blueprints(app, active_modules)
+        from bigas.auth.endpoints import local_auth_bp
+
+        app.register_blueprint(local_auth_bp)
 
     # Discover configured providers once at startup
     try:
@@ -202,6 +205,8 @@ def create_app():
         if path.rstrip("/") == "/api/agents/evaluate-goals":
             return False
         if path.startswith("/tasks/eval/"):
+            return False
+        if path.rstrip("/") == "/tasks/auth/prune-expired":
             return False
         return (
             path in public_paths
@@ -292,6 +297,14 @@ def create_app():
             from bigas.access import verify_scheduled_task_auth
 
             err = verify_scheduled_task_auth(task_name="Model eval")
+            if err is not None:
+                return err
+            return
+
+        if request.path.rstrip("/") == "/tasks/auth/prune-expired":
+            from bigas.access import verify_scheduled_task_auth
+
+            err = verify_scheduled_task_auth(task_name="Auth session prune")
             if err is not None:
                 return err
             return
