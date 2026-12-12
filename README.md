@@ -593,11 +593,12 @@ From here: wire up [Jira automation](#walkthrough-from-jira-card-to-merged-pr) f
 | `REDDIT_AD_ACCOUNT_ID` | Default Reddit ad account ID |
 | `CHAT_ENABLED` | Enable web chat UI and API (default: `true`) |
 | `GA4_MEASUREMENT_ID` | Optional GA4 **measurement ID** (`G-…`) for the Bigas web app. When set, chat and board send the `weekly_active_founder` event (once per ISO week per browser) so OKRs can track product engagement instead of raw sessions. Exposed to the SPA via `GET /api/auth/config`. |
-| `CHAT_AUTH_MODE` | `dev` (local token) or `firebase` (Firebase Auth JWT). Dev tokens are never accepted in Firebase mode. |
+| `CHAT_AUTH_MODE` | `dev` (local token), `local` (owner password + session cookie on VPS), or `firebase` (Firebase Auth JWT). Dev tokens are never accepted outside dev mode. |
+| `BIGAS_SESSION_SECRET` | **Required** when `CHAT_AUTH_MODE=local`. Signs owner session cookies (`python -c "import secrets; print(secrets.token_urlsafe(32))"`). |
 | `CHAT_STORAGE_MODE` | `memory` (local) or `firestore` (production) |
 | `CHAT_DEV_TOKEN` | Required when `CHAT_AUTH_MODE=dev` (no in-app default). `scripts/setup.py` writes `bigas-dev-token` for local `.env`. |
 | `CHAT_ALLOWED_EMAILS` | Comma-separated emails allowed to use chat in Firebase mode. Set to `*` to allow any Firebase user while keeping `CHAT_ADMIN_EMAILS` for admin-only actions. Falls back to `CHAT_ADMIN_EMAILS` if unset. `CHAT_ADMIN_EMAILS` is required in Firebase mode, so open access needs `CHAT_ALLOWED_EMAILS=*`. |
-| `CHAT_ADMIN_EMAILS` | **Required** when `CHAT_AUTH_MODE=firebase` (app refuses to start without it). Comma-separated owner/admin emails; also gates global agent config updates. Defaults to `dev@bigas.local` in dev auth mode only. |
+| `CHAT_ADMIN_EMAILS` | **Required** when `CHAT_AUTH_MODE=firebase` or `local` (app refuses to start without it). Comma-separated owner/admin emails; also gates global agent config updates. Defaults to `dev@bigas.local` in dev auth mode only. |
 | `FIREBASE_PROJECT_ID` | Firebase/GCP project for Auth + Firestore (often the same as `GOOGLE_PROJECT_ID`; Cloud Run also sets `GOOGLE_CLOUD_PROJECT`) |
 | `BIGAS_AGENT_GATEWAY` | `on` to give outside agents (Grok, scripts) limited access with approvals. Off by default; needs `BIGAS_ACCESS_MODE=restricted`. [docs/agent-gateway.md](docs/agent-gateway.md) |
 | `DISCORD_WEBHOOK_URL_GATEWAY` | Optional. Discord webhook for agent approval requests (defaults to the Chief of Staff, then Product webhook) |
@@ -923,6 +924,28 @@ Use the same GCP project as Cloud Run.
    ```
    `VITE_*` must be in `.env` at deploy time (baked into the frontend image). The Firebase web API key is a public client key; keep it in `.env` (and optionally Secret Manager as `FIREBASE_WEB_API_KEY`, matching the env var name). If Firestore is missing or the SA lacks `datastore.user`, the app falls back to in-memory storage and chat history is lost when Cloud Run scales to zero.
 
+**Self-hosted VPS (local password, no Firebase)**
+
+For a standalone server without Firebase/GCP auth:
+
+1. Set durable storage (SQLite is the default when `BIGAS_STORAGE=sqlite` and `BIGAS_DATA_DIR` points at a writable path).
+2. In `.env`:
+   ```bash
+   CHAT_ENABLED=true
+   CHAT_AUTH_MODE=local
+   CHAT_ADMIN_EMAILS=you@example.com
+   BIGAS_SESSION_SECRET=   # generate: python -c "import secrets; print(secrets.token_urlsafe(32))"
+   BIGAS_STORAGE=sqlite
+   BIGAS_DATA_DIR=./data
+   ```
+3. Bootstrap the first owner password on the server (stdin is hidden):
+   ```bash
+   python -m bigas auth set-password you@example.com
+   ```
+4. Build the UI and start the app (`python run_core.py` or your process manager). Sign in at `/login` with that email and password.
+
+Sessions are server-side (`auth_sessions` in storage), with an HttpOnly cookie and CSRF protection on cookie-authenticated writes. The cookie is marked `Secure` on Cloud Run, when `BIGAS_ENV` is not `local` or `test`, and whenever the request is HTTPS (`X-Forwarded-Proto: https` behind a reverse proxy). The browser keeps that cookie and does not store the session token in `localStorage`. Expired sessions and stale login rate-limit rows are deleted daily (`POST /tasks/auth/prune-expired`, scheduler access key). Magic-link email sign-in can be added later when SMTP is configured.
+
 **Recommended production security**
 
 The login page has no “create account” button, but that is not enough on its own. Any valid Firebase user can use chat, and chat agents call the same tools as Discord/cron (Jira, GitHub, GA4). `CHAT_ADMIN_EMAILS` only gates agent settings, not chat access. Authorized domains only control where the Google popup may run, not which Google accounts can sign in.
@@ -936,7 +959,11 @@ The login page has no “create account” button, but that is not enough on its
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/auth/config` | Public Firebase/dev auth config for the SPA |
+| `GET /api/auth/config` | Public auth config for the SPA (mode, Firebase keys when used, modules) |
+| `GET /api/auth/mode` | Auth mode summary (`local`, `firebase`, or `dev`) |
+| `POST /api/auth/login` | Local mode: email + password → session cookie and bearer token |
+| `POST /api/auth/logout` | Local mode: revoke session |
+| `GET /api/auth/session` | Local mode: current cookie session and CSRF token |
 | `POST /api/auth/verify` | Verify token; upsert user profile |
 | `GET /api/agents` | List agents and icons |
 | `PUT /api/agents/<id>` | Update agent name and goals |
@@ -1106,6 +1133,7 @@ Locally and in Docker Compose, `BIGAS_SCHEDULER=internal` (default) runs recurri
 | Website monitoring | `0 8 * * *` | `.../website_monitor` |
 | Bigas AI usage | `0 16 * * 0` | `.../weekly_cto_ai_report` (CFO chat) |
 | Email ingest (COS inbox) | `0 5 * * *` | `.../api/v1/providers/email/sync` |
+| Prune expired owner sessions | `30 3 * * *` | `.../tasks/auth/prune-expired` |
 | Proactive goal evaluation | `0 23 * * 0` | `.../api/agents/evaluate-goals` |
 | AI model evaluation (VFA pack) | `0 16 1 * *` (1st of month, Europe/Stockholm) | `.../tasks/eval/vfa-living-analysis` |
 | AI model evaluation (OKR loop) | `0 16 1 * *` (monthly, Europe/Stockholm) | `.../tasks/eval/okr-goal-loop` |

@@ -47,6 +47,11 @@ def main(argv: list[str] | None = None) -> int:
     doc.add_argument("--offline", action="store_true", help="Skip GitHub API checks")
     doc.add_argument("--module", metavar="NAME", help="Run checks for one module only")
 
+    auth = sub.add_parser("auth", help="Owner password management (CHAT_AUTH_MODE=local)")
+    auth_sub = auth.add_subparsers(dest="auth_cmd", required=True)
+    p_set_pw = auth_sub.add_parser("set-password", help="Set or reset an owner password")
+    p_set_pw.add_argument("email")
+
     args = parser.parse_args(argv)
     env_path = args.env_path or _default_env_path()
 
@@ -75,6 +80,17 @@ def main(argv: list[str] | None = None) -> int:
                 env_path=env_path, name=args.name, dry_run=args.dry_run
             )
         parser.error("unknown modules subcommand")
+
+    if args.command == "auth":
+        from dotenv import load_dotenv
+
+        if env_path.is_file():
+            load_dotenv(env_path, override=True)
+        from bigas.auth.cli import run_set_password
+
+        if args.auth_cmd == "set-password":
+            return run_set_password(args.email)
+        parser.error("unknown auth subcommand")
 
     if args.command == "doctor":
         from bigas.doctor import run_cli

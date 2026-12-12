@@ -12,7 +12,8 @@ from bigas.access import require_bigas_access_key
 from bigas.heartbeats import scheduled_heartbeat
 from bigas.agents.chief_of_staff import handle_chat_message, post_agent_callback
 from bigas.agents.proactive_engine import ProactiveGoalEngineError, run_evaluation_loop
-from bigas.chat.auth import is_chat_admin, require_chat_auth, verify_callback_secret
+from bigas.auth.endpoints import magic_link_configured
+from bigas.chat.auth import chat_auth_mode, is_chat_admin, require_chat_auth, verify_callback_secret
 from bigas.chat.db import (
     CHAT_LATEST_FALLBACK_LIMIT,
     CHAT_LLM_HISTORY_LIMIT,
@@ -57,25 +58,27 @@ def verify_auth():
 
 @chat_bp.route("/api/auth/config", methods=["GET"])
 def auth_config():
-    """Public config for the frontend Firebase SDK."""
+    """Public config for the frontend auth UI."""
     measurement_id = (
         os.environ.get("GA4_MEASUREMENT_ID")
         or os.environ.get("VITE_GA4_MEASUREMENT_ID")
         or ""
     ).strip()
-    return jsonify(
-        {
-            "auth_mode": os.environ.get("CHAT_AUTH_MODE") or "dev",
-            "firebase": {
-                "apiKey": os.environ.get("VITE_FIREBASE_API_KEY") or os.environ.get("FIREBASE_WEB_API_KEY"),
-                "authDomain": os.environ.get("VITE_FIREBASE_AUTH_DOMAIN"),
-                "projectId": os.environ.get("VITE_FIREBASE_PROJECT_ID") or os.environ.get("FIREBASE_PROJECT_ID"),
-            },
-            "analytics": {"measurementId": measurement_id} if measurement_id else {},
-            "features": features_payload(),
-            "modules": modules_payload(),
-        }
-    )
+    mode = chat_auth_mode()
+    payload = {
+        "auth_mode": mode,
+        "firebase": {
+            "apiKey": os.environ.get("VITE_FIREBASE_API_KEY") or os.environ.get("FIREBASE_WEB_API_KEY"),
+            "authDomain": os.environ.get("VITE_FIREBASE_AUTH_DOMAIN"),
+            "projectId": os.environ.get("VITE_FIREBASE_PROJECT_ID") or os.environ.get("FIREBASE_PROJECT_ID"),
+        },
+        "analytics": {"measurementId": measurement_id} if measurement_id else {},
+        "features": features_payload(),
+        "modules": modules_payload(),
+    }
+    if mode == "local":
+        payload["local_auth"] = {"magic_link": magic_link_configured()}
+    return jsonify(payload)
 
 
 @chat_bp.route("/api/agents", methods=["GET"])

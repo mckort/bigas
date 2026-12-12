@@ -158,9 +158,43 @@ def instance_checks() -> List[Check]:
                 "warn",
                 f"Dev chat auth (CHAT_AUTH_MODE=dev, storage={storage_backend}). "
                 "Anyone with the dev token can sign in.",
-                "For a server: CHAT_AUTH_MODE=firebase and BIGAS_STORAGE=firestore (README: Chat web interface → Setup).",
+                "For a server: CHAT_AUTH_MODE=local (VPS) or firebase (GCP), with BIGAS_STORAGE=sqlite or firestore.",
             )
         )
+    elif auth == "local":
+        from bigas.auth.credentials import any_admin_has_password
+        from bigas.auth.session import session_secret
+        from bigas.chat.auth import chat_admin_emails as _local_admin_emails
+
+        if not session_secret():
+            checks.append(
+                Check(
+                    "chat_mode",
+                    "fail",
+                    "CHAT_AUTH_MODE=local requires BIGAS_SESSION_SECRET.",
+                    "Set BIGAS_SESSION_SECRET in .env (see README: self-hosted owner sign-in).",
+                )
+            )
+        elif not _local_admin_emails():
+            checks.append(
+                Check(
+                    "chat_mode",
+                    "fail",
+                    "CHAT_AUTH_MODE=local requires CHAT_ADMIN_EMAILS.",
+                    "Set CHAT_ADMIN_EMAILS to owner email(s), then run python -m bigas auth set-password <email>.",
+                )
+            )
+        elif not any_admin_has_password(_local_admin_emails()):
+            checks.append(
+                Check(
+                    "chat_mode",
+                    "warn",
+                    "Local auth is on but no owner passwords are provisioned yet.",
+                    "Run: python -m bigas auth set-password <email>",
+                )
+            )
+        else:
+            checks.append(Check("chat_mode", "ok", f"Local password auth with {storage_backend} storage."))
     elif storage_backend == "memory":
         checks.append(
             Check(
@@ -187,6 +221,8 @@ def instance_checks() -> List[Check]:
         )
     elif chat_auth_mode() == "firebase":
         checks.append(Check("chat_admin_emails", "ok", "CHAT_ADMIN_EMAILS set for Firebase auth"))
+    elif chat_auth_mode() == "local" and chat_admin_emails():
+        checks.append(Check("chat_admin_emails", "ok", "CHAT_ADMIN_EMAILS set for local auth"))
 
     if _set("BIGAS_ACCESS_KEYS"):
         checks.append(Check("access_keys", "ok", "BIGAS_ACCESS_KEYS set (GitHub workflows use one as BIGAS_API_KEY)"))

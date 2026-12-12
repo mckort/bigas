@@ -1,0 +1,1 @@
+"""Local owner authentication (password sessions) for self-hosted Bigas."""
