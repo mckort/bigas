@@ -23,4 +23,5 @@ services:
       SERVER_URL: "http://localhost:8080"
       CHAT_STORAGE_MODE: memory
       CHAT_AUTH_MODE: dev
+      # BIGAS_SCHEDULER: internal  # default without K_SERVICE — manifest cron runs in-process
     restart: unless-stopped

@@ -351,6 +351,10 @@ def create_app():
     from bigas.oauth.endpoints import register_mcp_oauth_routes
 
     register_mcp_oauth_routes(app)
+
+    from bigas.scheduler.lifecycle import start_internal_scheduler
+
+    start_internal_scheduler(app)
     return app
 
 

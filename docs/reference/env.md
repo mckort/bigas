@@ -23,6 +23,9 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_EMAIL_SYNC_USER_EMAIL` | Optional |  | `your_bigas_email_sync_user_email_here` |  |
 | `BIGAS_EMAIL_SYNC_USER_UID` | Optional |  | `` |  |
 | `BIGAS_ENV` | Optional |  | `` |  |
+| `BIGAS_SCHEDULER` | Optional | internal (in-process cron), external (Cloud Scheduler/cron only), or off | `internal` |  |
+| `BIGAS_SCHEDULER_TIMEZONE` | Optional | IANA timezone for manifest cron schedules when BIGAS_SCHEDULER=internal | `Europe/Stockholm` |  |
+| `BIGAS_DATA_DIR` | Optional | Local data dir (scheduler single-run locks under locks/) | `.bigas` |  |
 | `BIGAS_FEATURES` | Optional |  | `` |  |
 | `BIGAS_MODULES` | Optional |  | `` |  |
 | `BIGAS_FOUNDER_NAME` | Optional |  | `` |  |

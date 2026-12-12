@@ -568,6 +568,8 @@ From here: wire up [Jira automation](#walkthrough-from-jira-card-to-merged-pr) f
 | `BIGAS_PROJECT_NAME_MAP` | Display names, e.g. `ACME:Acme Shop` (cockpit, chat) |
 | `BIGAS_STAGING_ENV_MAP` | JSON staging-rehearsal environments. Format: [docs/agent-setup.md](docs/agent-setup.md#4-release-models) |
 | `BIGAS_MODULES` | Modules to enable: `all` (default), `core`, or a comma list (`core,finance`, `core,development,product,marketing`, …). Disables routes and MCP tools for modules that are off. |
+| `BIGAS_SCHEDULER` | `internal` (default locally/Docker — runs manifest `schedules:` in-process), `external` (default on Cloud Run — use Cloud Scheduler or cron), or `off`. See [docs/scheduler.md](docs/scheduler.md). |
+| `BIGAS_SCHEDULER_TIMEZONE` | IANA timezone for internal manifest cron (default `Europe/Stockholm`). |
 | `BIGAS_FEATURES` | **Deprecated.** Optional UI areas when `BIGAS_MODULES` is unset: `marketing`, `objectives`, `outreach`, `none` or `all`. See [Keep it focused](#keep-it-focused-optional-areas) |
 | `BIGAS_PUBLIC_URL` | Public Bigas URL. Only read by `scripts/connect_repo.py` and `scripts/bigas_doctor.py` |
 | `BIGAS_WORKFLOW_SOURCE` | Reusable review workflow repo for new repos, default `mckort/bigas@main`. Set to your fork, e.g. `you/bigas@main` |
@@ -1083,7 +1085,7 @@ Requires `GOOGLE_ADS_DEVELOPER_TOKEN` plus ADC (Cloud Run SA or local ADC). Gran
 
 ## Automating reports with Cloud Scheduler
 
-Set up scheduled jobs in [Google Cloud Scheduler](https://console.cloud.google.com/cloudscheduler).
+Locally and in Docker Compose, `BIGAS_SCHEDULER=internal` (default) runs recurring jobs from module manifests without GCP. On Cloud Run, use `external` (default when `K_SERVICE` is set) and POST the same URLs from [Google Cloud Scheduler](https://console.cloud.google.com/cloudscheduler), crontab, systemd, or GitHub Actions — see [docs/scheduler.md](docs/scheduler.md).
 
 **Goals and OKRs** (canonical schedules, bodies, and the setup script): [docs/scheduler.md](docs/scheduler.md).
 

@@ -1,10 +1,79 @@
-# Cloud Scheduler — goals and OKRs
+# Scheduled jobs (built-in, cron, and Cloud Scheduler)
 
-Bigas uses [Google Cloud Scheduler](https://console.cloud.google.com/cloudscheduler) to POST HTTP jobs to Cloud Run. This page is the **canonical reference for goal- and OKR-related jobs**. Marketing, email, and other schedulers are listed in the [README](../README.md#automating-reports-with-cloud-scheduler).
+Bigas recurring jobs are declared in each module’s `module.yaml` under `schedules:` (`path`, `cron`, optional `body`). The app can fire them in-process or leave them to an external cron.
+
+## `BIGAS_SCHEDULER` modes
+
+| Mode | When to use | Behavior |
+| --- | --- | --- |
+| `internal` | Local dev, Docker Compose, self-hosted VM | Background thread POSTs to `http://127.0.0.1:$PORT…` with the same auth and handlers as external cron. Single-run file locks under `${BIGAS_DATA_DIR:-.bigas}/locks/`. |
+| `external` | Cloud Run (scale to zero) | No in-process scheduler. Use Cloud Scheduler, GitHub Actions, systemd, or crontab to POST job URLs. |
+| `off` | Debugging | No automatic runs. |
+
+**Defaults:** `external` when `K_SERVICE` is set (Cloud Run); otherwise `internal`. Override with `BIGAS_SCHEDULER`.
+
+**Timezone:** `BIGAS_SCHEDULER_TIMEZONE` (default `Europe/Stockholm`) for manifest cron when `internal`.
+
+**Auth (all modes):** `X-Bigas-Access-Key: …` from `BIGAS_ACCESS_KEYS` or legacy `CRON_SECRET` (same as below).
+
+List manifest schedules and next run times:
+
+```bash
+python -m bigas.scheduler list
+```
+
+Manual one-shot (loopback, needs a running server):
+
+```bash
+python -m bigas.scheduler run bigas-monday-okr-pulse
+```
+
+## External cron examples
+
+Replace `BASE` and `KEY` with your public URL and access key.
+
+**Crontab** (Monday 09:00 Stockholm — match server TZ or convert):
+
+```cron
+0 9 * * 1 curl -fsS -X POST "$BASE/mcp/tools/weekly_okr_pulse" \
+  -H "X-Bigas-Access-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"propose_work":false,"post_to_discord":true}'
+```
+
+**systemd timer** (`/etc/systemd/system/bigas-okr-pulse.service`):
+
+```ini
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/curl -fsS -X POST %BASE%/mcp/tools/weekly_okr_pulse \
+  -H "X-Bigas-Access-Key: %KEY%" -H "Content-Type: application/json" \
+  -d '{"propose_work":false,"post_to_discord":true}'
+```
+
+Pair with `bigas-okr-pulse.timer` (`OnCalendar=Mon *-*-* 09:00:00` and your timezone).
+
+**GitHub Actions** (`.github/workflows/bigas-scheduled.yml`):
+
+```yaml
+on:
+  schedule:
+    - cron: '0 8 * * 1'  # UTC; adjust for Europe/Stockholm
+jobs:
+  okr-pulse:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -fsS -X POST "${{ secrets.BIGAS_URL }}/mcp/tools/weekly_okr_pulse" \
+            -H "X-Bigas-Access-Key: ${{ secrets.BIGAS_ACCESS_KEY }}" \
+            -H "Content-Type: application/json" \
+            -d '{"propose_work":false,"post_to_discord":true}'
+```
+
+## Cloud Scheduler (production on GCP)
+
+On Cloud Run, keep `BIGAS_SCHEDULER=external` (default) and use [Google Cloud Scheduler](https://console.cloud.google.com/cloudscheduler) to POST HTTP jobs. This section is the **canonical reference for goal- and OKR-related Cloud Scheduler jobs**. Marketing, email, and other schedulers are listed in the [README](../README.md#automating-reports-with-cloud-scheduler).
 
 **Timezone:** `Europe/Stockholm` for all jobs below (Monday 09:00 Stockholm ≈ 08:00 UTC in winter — that is when the mechanical pulse is sent, not a monthly research run).
-
-**Auth:** `X-Bigas-Access-Key: …` (or `Authorization: Bearer` with `BIGAS_ACCESS_KEY` / legacy `CRON_SECRET` where noted).
 
 Apply or reconcile jobs with:
 
@@ -72,6 +141,8 @@ Outside agents that poll the gateway appear here when you set `heartbeat_interva
 | `bigas/okr/scheduled.py` | Batch runners for scheduler HTTP targets |
 | `bigas/okr/engine.py` | In-progress loop, `card_cap`, research/plan on drag |
 | `scripts/setup_okr_schedulers.sh` | Idempotent `gcloud scheduler jobs create http` / `update http` |
+| `bigas/scheduler/` | In-process scheduler (`BIGAS_SCHEDULER=internal`) |
+| `bigas/modules/*/module.yaml` | `schedules:` declarations consumed by internal and external cron |
 
 ## Epic goal engine (not OKR)
 

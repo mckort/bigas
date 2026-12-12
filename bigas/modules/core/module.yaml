@@ -83,6 +83,18 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: BIGAS_SCHEDULER
+    example: internal
+    help: 'internal (in-process cron), external (Cloud Scheduler/cron only), or off'
+    where_to_get: ''
+  - name: BIGAS_SCHEDULER_TIMEZONE
+    example: Europe/Stockholm
+    help: IANA timezone for manifest cron schedules when BIGAS_SCHEDULER=internal
+    where_to_get: ''
+  - name: BIGAS_DATA_DIR
+    example: .bigas
+    help: Local data dir (scheduler single-run locks under locks/)
+    where_to_get: ''
   - name: BIGAS_FEATURES
     example: ''
     help: ''

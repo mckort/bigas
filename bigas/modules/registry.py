@@ -319,6 +319,32 @@ def get_tool_module_map() -> Dict[str, str]:
     return out
 
 
+def schedule_job_id(module_name: str, path: str) -> str:
+    from bigas.heartbeats import job_for_path
+
+    known = job_for_path(path)
+    if known is not None:
+        return known.id
+    safe = path.strip("/").replace("/", "-") or "root"
+    return f"{module_name}-{safe}"
+
+
+def get_schedule_declarations(
+    active_modules: Iterable[str],
+) -> Tuple[Tuple[str, ScheduleDeclaration], ...]:
+    """Schedules from enabled module manifests as ``(module_name, declaration)``."""
+    manifests = _cached_modules()
+    active = {m.strip() for m in active_modules if (m or "").strip()}
+    out: List[Tuple[str, ScheduleDeclaration]] = []
+    for name in sorted(active):
+        manifest = manifests.get(name)
+        if manifest is None:
+            continue
+        for decl in manifest.schedules:
+            out.append((name, decl))
+    return tuple(out)
+
+
 def get_all_env_declarations() -> Dict[str, EnvVarDeclaration]:
     merged: Dict[str, EnvVarDeclaration] = {}
     for manifest in _cached_modules().values():
