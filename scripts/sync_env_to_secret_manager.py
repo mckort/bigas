@@ -72,6 +72,7 @@ def main() -> None:
         return
 
     print(f"Project: {project}. Will create/update {len(to_sync)} secrets.")
+    failed = False
     synced_names: list[str] = []
     for name, value in to_sync:
         # Create secret if it doesn't exist (ignore error if exists)
@@ -90,6 +91,7 @@ def main() -> None:
             print(f"  OK {name}")
             synced_names.append(name)
         else:
+            failed = True
             print(f"  FAIL {name}: {r.stderr.decode('utf-8', errors='replace').strip()}", file=sys.stderr)
     if sa_email and synced_names:
         print(f"Granting secretAccessor on {len(synced_names)} secrets to {sa_email}")
@@ -107,15 +109,19 @@ def main() -> None:
             if code == 0:
                 print(f"  IAM OK {name}")
             else:
+                failed = True
                 print(
                     f"  IAM FAIL {name}: could not grant secretAccessor to {sa_email}",
                     file=sys.stderr,
                 )
     elif synced_names and not sa_email:
+        failed = True
         print(
             "GOOGLE_SERVICE_ACCOUNT_EMAIL not set; skipped per-secret IAM bindings.",
             file=sys.stderr,
         )
+    if failed:
+        sys.exit(1)
     print("Done.")
 
 
