@@ -44,7 +44,6 @@ from bigas.eval.reporter import build_markdown_report
 from bigas.eval.readable import build_full_markdown, humanize_step_output
 from bigas.eval.runner import EvalRunner
 from bigas.eval.pack import load_pack
-from bigas.eval.use_cases.vc_field_assistant import VCFieldAssistantEvaluator
 from bigas.llm.completion import LLMCompletion
 from bigas.llm.usage import TokenUsage
 
@@ -216,7 +215,7 @@ class RegistryTests(unittest.TestCase):
         storage = MagicMock()
         storage.get_json.return_value = {
             "use_cases": {
-                "vfa-living-analysis": {
+                "okr-goal-loop": {
                     "champion": "anthropic:claude-fable-5-1",
                     "eliminated": ["gemini:gemini-4-argon"],
                 }
@@ -229,7 +228,7 @@ class RegistryTests(unittest.TestCase):
                 ModelCandidate("gemini", "gemini-3.1-pro-preview"),
             ]
             models = get_candidate_models(
-                "vfa-living-analysis",
+                "okr-goal-loop",
                 storage=storage,
                 baseline_model="gemini:gemini-3.1-pro-preview",
                 extra_models=["gemini:gemini-4-argon"],
@@ -786,72 +785,6 @@ class ReporterTests(unittest.TestCase):
         self.assertIn("productFunction", text)
 
 
-class VFAPackEvaluatorTests(unittest.TestCase):
-    def _inline_pack(self):
-        from bigas.eval.pack import pack_from_mapping
-
-        return pack_from_mapping(
-            {
-                "id": "vfa-living-analysis",
-                "name": "VC Field Assistant living analysis",
-                "fixture": {
-                    "company": "VC Field Assistant",
-                    "url": "https://vcfieldassistant.com",
-                },
-                "steps": [{"id": "classify", "prompt": "Classify {{fixture.company}}"}],
-                "rubric": "No invented figures.",
-            }
-        )
-
-    def test_pack_exposes_baseline_model(self):
-        pack = load_pack("vfa-living-analysis")
-        self.assertEqual(pack.baseline_model, "gemini:gemini-3.1-pro-preview")
-        self.assertEqual(
-            pack.extra_models,
-            ("gemini:gemini-4-argon", "gemini:gemini-4-carbon"),
-        )
-        self.assertEqual(len(pack.fixtures), 2)
-        self.assertEqual(pack.fixtures[1].get("company") or pack.fixtures[1].get("company_name"), "Stripe")
-
-    def test_default_fixtures_include_stripe(self):
-        evaluator = VCFieldAssistantEvaluator()
-        fixtures = evaluator.default_fixtures()
-        self.assertGreaterEqual(len(fixtures), 2)
-        self.assertEqual(fixtures[1].company_name, "Stripe")
-
-    def test_default_fixture(self):
-        with patch.dict(
-            "os.environ",
-            {
-                "EVAL_VFA_DEFAULT_COMPANY": "VC Field Assistant",
-                "EVAL_VFA_DEFAULT_URL": "https://vcfieldassistant.com",
-            },
-        ):
-            evaluator = VCFieldAssistantEvaluator(self._inline_pack())
-            fixture = evaluator.default_fixture()
-            self.assertEqual(fixture.website_url, "https://vcfieldassistant.com")
-
-    @patch("bigas.eval.use_cases.vc_field_assistant.complete_eval_model")
-    @patch("bigas.eval.use_cases.vc_field_assistant.fetch_page_text", return_value="Public homepage.")
-    def test_run_success_without_product_http(self, mock_fetch, mock_complete):
-        mock_complete.return_value = LLMCompletion(
-            text='{"category":"investor workspace"}',
-            usage=TokenUsage(prompt_tokens=100, candidates_tokens=50, total_tokens=150),
-        )
-        evaluator = VCFieldAssistantEvaluator(self._inline_pack())
-        output, usage = evaluator.run(
-            EvalFixture("Test Co", "https://example.com"),
-            "gpt-4o",
-        )
-        self.assertIn("classify", output["steps"])
-        self.assertEqual(usage.prompt_tokens, 100)
-        mock_fetch.assert_called_once()
-        mock_complete.assert_called_once()
-        prompt = mock_complete.call_args[0][1]
-        self.assertIn("Test Co", prompt)
-        self.assertNotIn("workspaceId", prompt)
-
-
 class EvalRunnerTests(unittest.TestCase):
     @patch("bigas.eval.runner.publish_report")
     @patch("bigas.eval.runner.get_use_case_evaluator")
@@ -859,12 +792,12 @@ class EvalRunnerTests(unittest.TestCase):
     def test_dry_run(self, mock_candidates, mock_get_evaluator, mock_publish):
         mock_candidates.return_value = [ModelCandidate("openai", "gpt-4o")]
         evaluator = MagicMock()
-        evaluator.use_case_id = "vc-field-assistant"
+        evaluator.use_case_id = "okr-goal-loop"
         evaluator.default_fixture.return_value = EvalFixture("Co", "https://example.com")
         mock_get_evaluator.return_value = evaluator
 
         runner = EvalRunner(storage=MagicMock())
-        result = runner.run("vc-field-assistant", dry_run=True)
+        result = runner.run("okr-goal-loop", dry_run=True)
         self.assertTrue(result.dry_run)
         self.assertEqual(len(result.results), 1)
         evaluator.run.assert_not_called()
@@ -874,7 +807,7 @@ class EvalRunnerTests(unittest.TestCase):
     def test_evaluate_model_times_generate_not_judges(self, _mock_publish, mock_clock):
         mock_clock.side_effect = [0.0, 10.0, 10.0, 15.0, 15.0, 21.0, 21.0, 22.0]
         evaluator = MagicMock()
-        evaluator.use_case_id = "vc-field-assistant"
+        evaluator.use_case_id = "okr-goal-loop"
         evaluator.pack = None
         fixtures = [
             EvalFixture("VFA", "https://vfa.example"),

@@ -99,6 +99,18 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: BIGAS_PLUGINS_PATH
+    example: ./plugins
+    help: Directory of private plugin modules (each with module.yaml). Defaults to ./plugins when present.
+    where_to_get: ''
+  - name: BIGAS_PLUGINS_REPO
+    example: mckort/bigas-plugins
+    help: Optional GitHub repo cloned into plugins/ before deploy (deploy.sh).
+    where_to_get: ''
+  - name: BIGAS_PLUGINS_REF
+    example: main
+    help: Git ref for BIGAS_PLUGINS_REPO (branch, tag, or SHA).
+    where_to_get: ''
   - name: BIGAS_FOUNDER_NAME
     example: ''
     help: ''

@@ -126,7 +126,7 @@ class EvalEndpointTests(unittest.TestCase):
 
 class VFAPackIntegrationTests(unittest.TestCase):
     def test_aliases_resolve_to_same_evaluator(self):
-        import bigas.eval.use_cases.vc_field_assistant  # noqa: F401
+        import vfa_eval.use_cases.vc_field_assistant  # noqa: F401
 
         self.assertIn("vc-field-assistant", list_use_cases())
         self.assertIn("vfa-living-analysis", list_use_cases())
@@ -136,7 +136,30 @@ class VFAPackIntegrationTests(unittest.TestCase):
         )
 
     def test_shipped_pack_is_self_contained(self):
-        pack = load_pack("vfa-living-analysis")
+        import os
+        from pathlib import Path
+
+        from bigas.modules.active import reset_active_modules_for_tests
+        from bigas.modules.registry import reset_registry_cache_for_tests
+
+        # load_pack reads BIGAS_PLUGINS_PATH (or ./plugins), not PYTHONPATH.
+        # Empty BIGAS_MODULES means every discovered module, including vfa_eval.
+        plugins_root = Path(__file__).resolve().parents[1]
+        try:
+            with patch.dict(
+                os.environ,
+                {
+                    "BIGAS_PLUGINS_PATH": str(plugins_root),
+                    "BIGAS_MODULES": "",
+                },
+                clear=False,
+            ):
+                reset_active_modules_for_tests()
+                reset_registry_cache_for_tests()
+                pack = load_pack("vfa-living-analysis")
+        finally:
+            reset_active_modules_for_tests()
+            reset_registry_cache_for_tests()
         classify = next(step for step in pack.steps if step.id == "classify")
         self.assertFalse(classify.prompt_from)
         self.assertIn("Classify this portfolio company", classify.resolved_prompt)
@@ -159,9 +182,9 @@ class VFAPackIntegrationTests(unittest.TestCase):
 
     @patch("bigas.eval.runner.LLMJudge")
     @patch("bigas.eval.runner.get_candidate_models")
-    @patch("bigas.eval.use_cases.vc_field_assistant.complete_eval_model")
-    @patch("bigas.eval.use_cases.vc_field_assistant.run_web_research", return_value="")
-    @patch("bigas.eval.use_cases.vc_field_assistant.fetch_page_text", return_value="Public homepage.")
+    @patch("vfa_eval.use_cases.vc_field_assistant.complete_eval_model")
+    @patch("vfa_eval.use_cases.vc_field_assistant.run_web_research", return_value="")
+    @patch("vfa_eval.use_cases.vc_field_assistant.fetch_page_text", return_value="Public homepage.")
     def test_full_run_mocks_llm_not_vfa_http(
         self,
         mock_fetch,
@@ -194,7 +217,7 @@ class VFAPackIntegrationTests(unittest.TestCase):
         storage.get_json.return_value = {"use_cases": {}}
 
         from bigas.eval.pack import pack_from_mapping
-        from bigas.eval.use_cases.vc_field_assistant import VCFieldAssistantEvaluator
+        from vfa_eval.use_cases.vc_field_assistant import VCFieldAssistantEvaluator
 
         pack = pack_from_mapping(
             {

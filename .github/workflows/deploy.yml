@@ -38,6 +38,37 @@ jobs:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
 
+      - name: Fetch private plugins
+        if: ${{ secrets.BIGAS_PLUGINS_TOKEN != '' }}
+        env:
+          BIGAS_PLUGINS_TOKEN: ${{ secrets.BIGAS_PLUGINS_TOKEN }}
+          BIGAS_PLUGINS_REPO: ${{ vars.BIGAS_PLUGINS_REPO || 'mckort/bigas-plugins' }}
+          BIGAS_PLUGINS_REF: ${{ vars.BIGAS_PLUGINS_REF || 'main' }}
+        run: |
+          set -euo pipefail
+          ref="$BIGAS_PLUGINS_REF"
+          url="https://x-access-token:${BIGAS_PLUGINS_TOKEN}@github.com/${BIGAS_PLUGINS_REPO}.git"
+          status=0
+          rm -rf plugins
+          # --branch accepts branches and tags only. A commit SHA is fetched directly.
+          if printf '%s' "$ref" | grep -Eq '^[0-9a-fA-F]{7,40}$'; then
+            git init --quiet plugins || status=$?
+            if [ "$status" -eq 0 ]; then
+              git -C plugins remote add origin "$url" || status=$?
+            fi
+            if [ "$status" -eq 0 ]; then
+              git -C plugins fetch --depth 1 origin "$ref" || status=$?
+            fi
+            if [ "$status" -eq 0 ]; then
+              git -C plugins checkout --detach --quiet FETCH_HEAD || status=$?
+            fi
+          else
+            git clone --depth 1 --branch "$ref" "$url" plugins || status=$?
+          fi
+          # The remote URL embeds the token in plugins/.git/config until this runs.
+          rm -rf plugins/.git
+          exit "$status"
+
       - name: Require GitHub deploy config
         env:
           WIF: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}

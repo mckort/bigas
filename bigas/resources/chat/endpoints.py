@@ -91,7 +91,7 @@ def list_agents():
 @chat_bp.route("/api/chat/projects", methods=["GET"])
 @require_chat_auth
 def list_chat_projects():
-    from bigas.resources.devops.gpw_pipeline import list_gpw_command_shortcuts
+    from bigas.plugins.gpw import list_gpw_command_shortcuts
     from bigas.resources.devops.prepare import list_shortcut_projects
 
     return jsonify({

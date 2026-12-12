@@ -47,7 +47,8 @@ Keep **git worktrees**, secondary checkouts, and archive folders such as `bigas-
 | `bigas/agents/chief_of_staff.py` | Chat agents: prompts, tool lists, delegation |
 | `bigas/tickets/` | Built-in board: store, columns (`constants.py`), releases |
 | `bigas/resources/product/jira_automation/` | AI column automation (research, plan, implement) |
-| `bigas/resources/devops/` | Deploys: `prepare.py` (versioned), `gpw_pipeline.py` (staging rehearsal), `config.py` (deploy targets) |
+| `bigas/resources/devops/` | Deploys: `prepare.py` (versioned), `config.py` (deploy targets); GPW staging rehearsal is a private plugin |
+| `bigas/plugins/` | `BIGAS_PLUGINS_PATH` loader and optional-import facades for instance plugins |
 | `bigas/portfolio.py` | Project key → repo, name, site; env maps |
 | `bigas/cockpit.py` | `GET /api/cockpit` read model |
 | `bigas/features.py` | `BIGAS_FEATURES` optional areas |

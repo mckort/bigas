@@ -20,6 +20,13 @@ PROPOSE = "propose"
 ACT = "act"
 NEVER = "never"
 
+# MCP tools declared only in private plugin manifests (not core module.yaml).
+TOOLS_IN_PRIVATE_PLUGINS: FrozenSet[str] = frozenset(
+    {
+        "publish_passorfund_case_blog",
+    }
+)
+
 TIER_LABELS = {
     LOOK: "Look",
     PROPOSE: "Propose",

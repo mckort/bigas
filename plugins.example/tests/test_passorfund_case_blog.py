@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from bigas.resources.marketing.passorfund_case_blog import (
+from passorfund_blog.passorfund_case_blog import (
     POF_BLOG_CADENCE_EPOCH,
     MemoSection,
     PofCaseMeta,
@@ -296,7 +296,7 @@ def test_render_case_entry_escapes_newlines():
 
 
 def test_publish_skips_off_cadence(monkeypatch):
-    from bigas.resources.marketing import passorfund_case_blog as mod
+    from passorfund_blog import passorfund_case_blog as mod
 
     result = mod.publish_passorfund_case_blog(
         every_n_weeks=2,
@@ -325,7 +325,7 @@ def test_publish_endpoint_rejects_non_numeric_every_n_weeks():
 
 
 def test_pr_base_uses_repo_map_not_example_keys(monkeypatch):
-    from bigas.resources.marketing.passorfund_case_blog import (
+    from passorfund_blog.passorfund_case_blog import (
         PassOrFundBlogError,
         pof_ticket_key,
         resolve_pof_pr_base,
@@ -340,7 +340,7 @@ def test_pr_base_uses_repo_map_not_example_keys(monkeypatch):
         return {"pr_base": "staging-1.0.0", "forbidden_pr_bases": []}
 
     monkeypatch.setattr(
-        "bigas.resources.marketing.passorfund_case_blog.lookup_board_release_defaults",
+        "passorfund_blog.passorfund_case_blog.lookup_board_release_defaults",
         _lookup,
     )
     monkeypatch.delenv("POF_BLOG_VFA_TICKET", raising=False)
@@ -360,7 +360,7 @@ def test_pr_base_uses_repo_map_not_example_keys(monkeypatch):
     assert vfa_ticket_key() == "BOARD-9"
 
     monkeypatch.setattr(
-        "bigas.resources.marketing.passorfund_case_blog.VFA_REPO",
+        "passorfund_blog.passorfund_case_blog.VFA_REPO",
         "unknown/repo",
     )
     with pytest.raises(PassOrFundBlogError, match="No portfolio project"):

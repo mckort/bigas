@@ -41,7 +41,9 @@ def main() -> int:
 
     # Register pack evaluators
     import bigas.eval.use_cases.okr_goal_loop  # noqa: F401
-    import bigas.eval.use_cases.vc_field_assistant  # noqa: F401
+    from bigas.plugins.loader import register_plugin_eval_use_cases
+
+    register_plugin_eval_use_cases()
     from bigas.eval.base import EvalFixture
     from bigas.eval.reporter import summarize_for_response
     from bigas.eval.runner import EvalRunner

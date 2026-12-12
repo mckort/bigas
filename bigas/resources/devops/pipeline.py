@@ -264,7 +264,7 @@ def clear_stale_pending_deploy(user_message: str, thread_id: Optional[str] = Non
     Unrelated chat leaves outstanding confirms alone so a parallel prepare for
     another project can still answer yes/no.
     """
-    from bigas.resources.devops.gpw_pipeline import is_gpw_command, staging_envs
+    from bigas.plugins.gpw import is_gpw_command, staging_envs
     from bigas.resources.devops.prepare import is_prepare_start
 
     if is_gpw_command(user_message):
@@ -283,7 +283,7 @@ def clear_stale_pending_deploy(user_message: str, thread_id: Optional[str] = Non
 
 
 def should_run_deploy_pipeline(user_message: str, thread_id: Optional[str] = None) -> bool:
-    from bigas.resources.devops.gpw_pipeline import is_gpw_command
+    from bigas.plugins.gpw import is_gpw_command
     from bigas.resources.devops.prepare import is_prepare_start, pending_release_notes
 
     if is_gpw_command(user_message) or is_prepare_start(user_message) or is_deploy_start(user_message):
@@ -1085,7 +1085,7 @@ def poll_deploy_postcheck(
     omits it and every prepare and deploy poll on the thread advances.
     A prepare poll for one project does not skip another project's deploy.
     """
-    from bigas.resources.devops.gpw_pipeline import poll_gpw
+    from bigas.plugins.gpw import poll_gpw
     from bigas.resources.devops.prepare import (
         pending_prepare_poll,
         poll_prepare_followup,
@@ -1399,7 +1399,7 @@ def run_chat_deploy_pipeline(
         run_prepare_deploy,
     )
 
-    from bigas.resources.devops.gpw_pipeline import (
+    from bigas.plugins.gpw import (
         is_gpw_command,
         pending_gpw_action,
         run_gpw_pipeline,

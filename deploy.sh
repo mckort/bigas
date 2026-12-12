@@ -150,6 +150,44 @@ CLOUD_RUN_REGION="${CLOUD_RUN_REGION:-europe-north1}"
 IMAGE="${CLOUD_RUN_REGION}-docker.pkg.dev/$GOOGLE_PROJECT_ID/$DOCKER_REPO/$IMAGE_NAME:$IMAGE_TAG"
 echo "☁️  Cloud Run service: $CLOUD_RUN_SERVICE (region: $CLOUD_RUN_REGION)"
 
+# Clone at a branch, tag, or commit SHA, then drop .git so a token in the
+# remote URL cannot enter the Docker build context via plugins/.git/config.
+_fetch_plugins_repo() {
+    local ref="$1"
+    local url="$2"
+    local status=0
+    rm -rf plugins
+    if printf '%s' "$ref" | grep -Eq '^[0-9a-fA-F]{7,40}$'; then
+        git init --quiet plugins || status=$?
+        if [ "$status" -eq 0 ]; then
+            git -C plugins remote add origin "$url" || status=$?
+        fi
+        if [ "$status" -eq 0 ]; then
+            git -C plugins fetch --depth 1 origin "$ref" || status=$?
+        fi
+        if [ "$status" -eq 0 ]; then
+            git -C plugins checkout --detach --quiet FETCH_HEAD || status=$?
+        fi
+    else
+        git clone --depth 1 --branch "$ref" "$url" plugins || status=$?
+    fi
+    rm -rf plugins/.git
+    return "$status"
+}
+
+if [ -n "${BIGAS_PLUGINS_REPO:-}" ]; then
+    PLUGIN_REF="${BIGAS_PLUGINS_REF:-main}"
+    echo "📦 Fetching private plugins ${BIGAS_PLUGINS_REPO}@${PLUGIN_REF}..."
+    if [ -n "${BIGAS_PLUGINS_TOKEN:-}" ]; then
+        PLUGIN_URL="https://x-access-token:${BIGAS_PLUGINS_TOKEN}@github.com/${BIGAS_PLUGINS_REPO}.git"
+    else
+        PLUGIN_URL="https://github.com/${BIGAS_PLUGINS_REPO}.git"
+    fi
+    _fetch_plugins_repo "$PLUGIN_REF" "$PLUGIN_URL"
+elif [ -d plugins ] && [ -n "$(ls -A plugins 2>/dev/null | grep -v '^\.gitkeep$' || true)" ]; then
+    echo "📦 Using local plugins/ directory for Docker build"
+fi
+
 if [ "${SKIP_BUILD:-}" = "true" ]; then
     echo "⏭️  SKIP_BUILD=true — reusing $IMAGE"
 else

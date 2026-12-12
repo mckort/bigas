@@ -1284,6 +1284,10 @@ def test_chief_prepare_staging_delegates_without_llm(monkeypatch):
 
     monkeypatch.setattr("bigas.agents.chief_of_staff.run_specialist_task", fake_run)
     monkeypatch.setattr("bigas.agents.chief_of_staff.get_llm_client", boom)
+    monkeypatch.setattr(
+        "bigas.plugins.gpw.is_gpw_command",
+        lambda text: "prepare staging" in (text or "").lower(),
+    )
 
     handle_chat_message(
         thread_id=chief["thread_id"],

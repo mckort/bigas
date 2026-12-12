@@ -9,11 +9,11 @@ import pytest
 from bigas.gateway.tiers import NEVER, TOOL_TIERS
 from bigas.modules.registry import (
     EXPECTED_MODULE_NAMES,
+    MODULES_DIR,
     ManifestValidationError,
     _cli,
     get_all_env_declarations,
     get_module,
-    get_tool_module_map,
     load_all_manifests,
     manifest_from_dict,
     reset_registry_cache_for_tests,
@@ -53,7 +53,7 @@ def _fresh_registry_cache():
 
 
 def test_all_manifests_load_and_validate():
-    modules = load_all_manifests()
+    modules = load_all_manifests(MODULES_DIR)
     assert set(modules.keys()) == EXPECTED_MODULE_NAMES
     for name in EXPECTED_MODULE_NAMES:
         manifest = modules[name]
@@ -64,9 +64,20 @@ def test_all_manifests_load_and_validate():
 
 
 def test_tool_assignment_unique_and_complete():
-    modules = load_all_manifests()
-    tool_map = get_tool_module_map()
-    expected = {name for name, tier in TOOL_TIERS.items() if tier != NEVER}
+    # Core manifests only. An installed private plugin must not change this check.
+    modules = load_all_manifests(MODULES_DIR)
+    tool_map: dict[str, str] = {}
+    for mod_name, manifest in modules.items():
+        for tool in manifest.tools:
+            assert tool not in tool_map
+            tool_map[tool] = mod_name
+    from bigas.gateway.tiers import TOOLS_IN_PRIVATE_PLUGINS
+
+    expected = {
+        name
+        for name, tier in TOOL_TIERS.items()
+        if tier != NEVER and name not in TOOLS_IN_PRIVATE_PLUGINS
+    }
     assert set(tool_map.keys()) == expected
     assert len(tool_map) == len(expected)
 

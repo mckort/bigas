@@ -396,7 +396,7 @@ def staging_stack_is_live(project_key: str) -> bool:
         return cached
     live = False
     try:
-        from bigas.resources.devops.gpw_pipeline import staging_envs, staging_stack_answers
+        from bigas.plugins.gpw import staging_envs, staging_stack_answers
 
         env = staging_envs().get(key)
         if env is not None:
@@ -1244,7 +1244,7 @@ def load_cockpit(
     except Exception:
         logger.warning("Cockpit could not list deploy projects", exc_info=True)
     try:
-        from bigas.resources.devops.gpw_pipeline import list_gpw_command_shortcuts
+        from bigas.plugins.gpw import list_gpw_command_shortcuts
 
         command_groups = list_gpw_command_shortcuts()
     except Exception:

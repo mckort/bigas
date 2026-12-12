@@ -272,7 +272,7 @@ def _stub_gpw_cockpit(monkeypatch, *, probe):
     )
     monkeypatch.setattr("bigas.resources.devops.prepare.list_shortcut_projects", lambda: [])
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.list_gpw_command_shortcuts",
+        "bigas.plugins.gpw.list_gpw_command_shortcuts",
         lambda: [{"key": "GPW-PROD", "name": "Green Promo Wear", "commands": _STAGING_COMMANDS}],
     )
     monkeypatch.setattr("bigas.cockpit_freshness.lookup_deploy_freshness", lambda specs: {})
@@ -695,7 +695,7 @@ def test_load_cockpit_degrades_when_board_list_fails(monkeypatch):
         lambda: type("Store", (), {"list_threads": lambda self, user_id: []})(),
     )
     monkeypatch.setattr("bigas.resources.devops.prepare.list_shortcut_projects", lambda: [])
-    monkeypatch.setattr("bigas.resources.devops.gpw_pipeline.list_gpw_command_shortcuts", lambda: [])
+    monkeypatch.setattr("bigas.plugins.gpw.list_gpw_command_shortcuts", lambda: [])
 
     from bigas.cockpit import load_cockpit
 
@@ -726,7 +726,7 @@ def test_load_cockpit_keeps_later_release_modes_when_one_fails(monkeypatch):
         "bigas.resources.devops.prepare.list_shortcut_projects",
         lambda: [{"key": "ACME", "name": "Acme"}, {"key": "VFA", "name": "VFA"}],
     )
-    monkeypatch.setattr("bigas.resources.devops.gpw_pipeline.list_gpw_command_shortcuts", lambda: [])
+    monkeypatch.setattr("bigas.plugins.gpw.list_gpw_command_shortcuts", lambda: [])
 
     def release_state(key):
         if key == "ACME":

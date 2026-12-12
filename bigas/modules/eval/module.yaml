@@ -82,12 +82,8 @@ env:
 needs_cloud: true
 needs_public_url: false
 schedules:
-- path: /tasks/eval/vfa-living-analysis
-  cron: 0 16 1 * *
-  body:
-    every_n_weeks: 1
 - path: /tasks/eval/okr-goal-loop
   cron: 0 16 1 * *
   body:
     every_n_weeks: 1
-try: python scripts/run_eval.py --pack vfa-living-analysis --dry-run
+try: python scripts/run_eval.py --pack okr-goal-loop --dry-run

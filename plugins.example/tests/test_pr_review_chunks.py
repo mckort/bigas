@@ -9,7 +9,7 @@ from bigas.resources.cto.pr_review.chunks import (
     split_unified_diff,
 )
 from bigas.resources.cto.autofix.heuristics import review_is_ready_to_merge
-from bigas.resources.devops.gpw_pipeline import (
+from gpw_staging.pipeline import (
     StagingEnv,
     _launch_review_autofix,
     staging_fix_review,
