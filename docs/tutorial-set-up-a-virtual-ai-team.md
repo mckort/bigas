@@ -149,7 +149,7 @@ python scripts/setup.py
 
 Or paste keys into `.env` by hand. Suggested order after the MVP:
 
-1. **CTO** — `GITHUB_TOKEN` for PR summaries and review ([details](../README.md#1-development-workflow))
+1. **CTO** — `GITHUB_TOKEN` for PR summaries and review ([details](reference/module-capabilities.md#1-development-workflow))
 2. **Product** — board + Objectives already work; add Jira only if you already use it
 3. **Marketing** — GA4 property + Google service account
 4. **Production** — deploy ([guides](deploy/cloud-run.md): Cloud Run, [Docker VPS](deploy/docker-server.md), or [Fly.io](deploy/fly.md))

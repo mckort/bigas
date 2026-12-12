@@ -61,7 +61,7 @@ BIGAS_SCHEDULER=internal
 
 `docker-compose.prod.yml` sets `BIGAS_DATA_DIR`, `BIGAS_STORAGE`, and `BIGAS_SCHEDULER` on the container; matching values in `.env` keeps `python scripts/bigas_doctor.py` consistent when run on the host.
 
-Optional: GA4, GitHub, Discord, Jira — see [Environment variables](../../README.md#environment-variables).
+Optional: GA4, GitHub, Discord, Jira — see [Environment variables](../reference/environment.md).
 
 ---
 

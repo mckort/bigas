@@ -2,7 +2,7 @@
 
 Used by ``scripts/bigas_doctor.py``. Every check returns a ``Check`` with a
 status (``ok``, ``warn``, ``fail``, ``info``) and, when something is missing,
-a ``fix`` an operator or an AI agent can run. Read ``docs/agent-setup.md``
+a ``fix`` an operator or an AI agent can run. Read ``docs/setup/PLAYBOOK.md``
 for the procedure these checks verify.
 
 GitHub checks use the REST API with ``GITHUB_TOKEN`` and never print secret
@@ -646,7 +646,7 @@ def github_checks(
                             "gh_staging",
                             "fail",
                             f"{p.staging_env['repo']}: staging workflow {wf} ({phase}) missing.",
-                            "See docs/agent-setup.md → Staging rehearsal.",
+                            "See docs/setup/PLAYBOOK.md → Release models (staging rehearsal).",
                             p.key,
                         )
                     )

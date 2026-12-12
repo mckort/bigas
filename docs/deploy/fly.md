@@ -74,7 +74,7 @@ Also set via secrets or `fly.toml` as needed:
 - `CHAT_AUTH_MODE=local`
 - `SERVER_URL=https://your-unique-app-name.fly.dev` (update after first deploy or custom domain)
 
-See [Environment variables](../../README.md#environment-variables).
+See [Environment variables](../reference/environment.md).
 
 ---
 

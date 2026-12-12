@@ -228,7 +228,7 @@ Reports are cached in GCS by a SHA-256 hash of request parameters. Use `"force_r
 
 - Concrete providers live under `bigas/providers/**` and implement the relevant base classes (see `bigas/providers/*/base.py`).
 - `bigas/registry.py` discovers active providers at startup and exposes them via `GET /mcp/providers`.
-- New providers can usually be added by adding a module under `bigas/providers/...` and setting the required env vars. See [CONTRIBUTING.md](../CONTRIBUTING.md) and [DESIGN_SPEC.md](../DESIGN_SPEC.md).
+- New providers can usually be added by adding a module under `bigas/providers/...` and setting the required env vars. See [CONTRIBUTING.md](../CONTRIBUTING.md), [extending.md](extending.md), and the archived [DESIGN_SPEC.md](archive/DESIGN_SPEC.md).
 
 ## Data flow (marketing)
 
