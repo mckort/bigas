@@ -5,17 +5,17 @@ name: Bigas OKR goal loop
 source: https://github.com/mckort/bigas
 baseline_model: gemini:gemini-3.8-flash
 fixture:
-  company: Green Promo Wear
-  url: https://greenpromowear.com
+  company: Acme Shop
+  url: https://shop.example.com
   input: |
     {
       "title": "10 paying customers before year end",
       "key": "SHOP-15",
-      "brand": "Green Promo Wear",
+      "brand": "Acme Shop",
       "cycle": "2026-Q3",
       "description": "Win 10 paying wholesale customers.",
       "evidence": {
-        "brand": "Green Promo Wear",
+        "brand": "Acme Shop",
         "ga4": "Traffic: sessions 43 (prev 40), users 12, pageviews 80. Event sample_to_paid=2. Conversion 5%.",
         "website": "Sustainable promotional apparel. Code SAMPLE30. Book a demo. Wholesale merch kits on /store.",
         "board_tickets": "- SHOP-1 [Task/To Do]: Update catalog"

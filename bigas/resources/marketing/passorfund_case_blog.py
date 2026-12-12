@@ -269,9 +269,9 @@ def call_vfa_mcp_json(tool: str, arguments: Dict[str, Any], *, timeout: int = 90
             timeout=timeout,
         )
     except requests.RequestException as exc:
-        raise PassOrFundBlogError(f"{tool}: could not reach VC Field Assistant ({exc.__class__.__name__})") from exc
+        raise PassOrFundBlogError(f"{tool}: could not reach the deal-memo workspace ({exc.__class__.__name__})") from exc
     if resp.status_code >= 400:
-        raise PassOrFundBlogError(f"{tool}: HTTP {resp.status_code} from VC Field Assistant")
+        raise PassOrFundBlogError(f"{tool}: HTTP {resp.status_code} from the deal-memo workspace")
     try:
         body = resp.json()
     except ValueError as exc:
@@ -333,7 +333,7 @@ def resolve_vfa_company(company_name: str) -> Tuple[str, str]:
     pick = (exact or prefix or [None])[0]
     if not pick:
         raise PassOrFundBlogError(
-            f"No VC Field Assistant company named {company_name!r} in the Pass or Fund workspace"
+            f"No company named {company_name!r} in the Pass or Fund workspace"
         )
     company_id = str(pick.get("id") or pick.get("companyId") or "").strip()
     name = str(pick.get("name") or pick.get("companyName") or company_name).strip()
@@ -389,7 +389,7 @@ def fetch_full_deal_memo(company_id: str, company_name: str) -> List[MemoSection
     )
     if not payload.get("memo") and not payload.get("sections"):
         raise PassOrFundBlogError(
-            f"No deal memo yet for {company_name!r} — guest must generate it in VC Field Assistant"
+            f"No deal memo yet for {company_name!r} — guest must generate it in the deal-memo workspace"
         )
     return memo_sections_from_payload(payload)
 
@@ -867,7 +867,7 @@ def publish_passorfund_case_blog(
                         f"- Pair with {content_key} PR: {vfa_pr.get('html_url') or '(pending)'}",
                         f"- Parent automation: BIG-220 / {content_ticket}",
                         "",
-                        "Merge **after** VC Field Assistant has deployed the case page, "
+                        "Merge **after** the content site has deployed the case page, "
                         "so the newsletter / site CTA does not 404.",
                     ]
                 ),

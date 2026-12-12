@@ -84,14 +84,14 @@ class OkrGoalLoopEvaluator(BaseUseCaseEvaluator):
         fixtures = self.default_fixtures()
         if fixtures:
             return fixtures[0]
-        return EvalFixture("Green Promo Wear", "https://greenpromowear.com")
+        return EvalFixture("Acme Shop", "https://shop.example.com")
 
     def default_fixtures(self) -> List[EvalFixture]:
         raws = list(self.pack.fixtures or [])
         if not raws and self.pack.fixture:
             raws = [self.pack.fixture]
         return [EvalFixture.from_dict(dict(item)) for item in raws] or [
-            EvalFixture("Green Promo Wear", "https://greenpromowear.com")
+            EvalFixture("Acme Shop", "https://shop.example.com")
         ]
 
     def get_judge_rubric(self) -> str:
