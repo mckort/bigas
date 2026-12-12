@@ -187,6 +187,25 @@ def build_env_lines(answers: dict) -> list[str]:
     for title, section_lines in optional_sections:
         lines.extend(["", f"# --- {title} ---", *section_lines])
 
+    try:
+        from bigas.git_utils import resolve_workflow_source
+
+        wf_source = resolve_workflow_source(repo_dir=REPO_ROOT)
+        lines.extend(
+            [
+                "",
+                "# --- Reusable PR review workflow (commit pin) ---",
+                f"BIGAS_WORKFLOW_SOURCE={wf_source}",
+            ]
+        )
+    except Exception:
+        lines.extend(
+            [
+                "",
+                "# BIGAS_WORKFLOW_SOURCE=your-org/bigas@<full-commit-sha>  # set when connecting repos",
+            ]
+        )
+
     lines.extend(
         [
             "",

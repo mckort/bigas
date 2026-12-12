@@ -426,9 +426,53 @@ def _file(fetch: Fetcher, repo: str, path: str, ref: str) -> Optional[str]:
         return UNREADABLE
 
 
-def github_checks(projects: List[Project], fetch: Fetcher, *, bigas_url: str = "") -> List[Check]:
+def _workflow_pin_checks(
+    caller: str, *, product_repo: str, expected_slug: str, project_key: str
+) -> List[Check]:
+    from bigas.git_utils import is_mutable_workflow_ref, parse_pr_review_uses, split_workflow_source
+
+    parsed = parse_pr_review_uses(caller)
+    if not parsed:
+        return []
+    slug, ref = parsed
+    out: List[Check] = []
+    expected_owner = (split_workflow_source(expected_slug)[0].split("/", 1)[0] if expected_slug else "")
+    actual_owner = slug.split("/", 1)[0] if "/" in slug else ""
+    if expected_owner and actual_owner and actual_owner.lower() != expected_owner.lower():
+        out.append(
+            Check(
+                "gh_workflow_pin",
+                "warn",
+                f"{product_repo}: pr-review.yml calls {slug} but this Bigas instance expects {expected_slug.split('@', 1)[0]}.",
+                "Run python scripts/bump_workflows.py or reconnect with scripts/connect_repo.py.",
+                project_key,
+            )
+        )
+    if is_mutable_workflow_ref(ref):
+        out.append(
+            Check(
+                "gh_workflow_pin",
+                "warn",
+                f"{product_repo}: pr-review.yml uses mutable ref @{ref} (pin a full commit SHA).",
+                "Run python scripts/bump_workflows.py to open update PRs, or reconnect with connect_repo.py.",
+                project_key,
+            )
+        )
+    return out
+
+
+def github_checks(
+    projects: List[Project],
+    fetch: Fetcher,
+    *,
+    bigas_url: str = "",
+    bigas_workflow_source: str = "",
+) -> List[Check]:
+    from bigas.git_utils import workflow_source_for_config
+
     checks: List[Check] = []
     seen_repos: Dict[str, bool] = {}
+    expected_wf = (bigas_workflow_source or "").strip() or workflow_source_for_config(os.environ)
     for p in projects:
         if not p.repo:
             continue
@@ -494,6 +538,15 @@ def github_checks(projects: List[Project], fetch: Fetcher, *, bigas_url: str = "
             )
         else:
             checks.append(Check("gh_pr_review", "ok", f"{p.repo}: PR review workflow present", project=p.key))
+            if caller and caller != UNREADABLE:
+                checks.extend(
+                    _workflow_pin_checks(
+                        caller,
+                        product_repo=p.repo,
+                        expected_slug=expected_wf,
+                        project_key=p.key,
+                    )
+                )
 
         if p.repo not in seen_repos:
             seen_repos[p.repo] = True
@@ -709,7 +762,14 @@ def run_checks(*, offline: bool = False, fetch: Optional[Fetcher] = None) -> Dic
         if fetch is None and _set("GITHUB_TOKEN"):
             fetch = github_fetcher(token)
         if fetch is not None:
-            checks += github_checks(projects, fetch, bigas_url=public_url())
+            from bigas.core.settings import get_core_config
+
+            checks += github_checks(
+                projects,
+                fetch,
+                bigas_url=public_url(),
+                bigas_workflow_source=get_core_config().bigas_workflow_source,
+            )
         else:
             checks.append(Check("github", "info", "GitHub checks skipped: no GITHUB_TOKEN."))
     # ok / warn / fail / info are the only statuses. Anything else (a new code,

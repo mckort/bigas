@@ -120,8 +120,17 @@ def test_github_checks_report_missing_wiring():
             return 200, []
         return 404, None
 
-    checks = {(c.id, c.status) for c in github_checks([project], fetch, bigas_url="https://bigas.example")}
+    checks = {
+        (c.id, c.status)
+        for c in github_checks(
+            [project],
+            fetch,
+            bigas_url="https://bigas.example",
+            bigas_workflow_source="mckort/bigas@" + "a" * 40,
+        )
+    }
     assert ("gh_pr_review", "ok") in checks
+    assert ("gh_workflow_pin", "warn") in checks
     assert ("gh_var", "warn") in checks  # wrong URL
     assert ("gh_secret", "fail") in checks
     assert ("gh_webhook", "warn") in checks

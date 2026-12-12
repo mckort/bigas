@@ -208,9 +208,9 @@ env:
     help: ''
     where_to_get: ''
   - name: BIGAS_WORKFLOW_SOURCE
-    example: ''
-    help: ''
-    where_to_get: ''
+    example: 'you/bigas@0123456789abcdef0123456789abcdef01234567'
+    help: 'GitHub slug and full commit SHA for the reusable pr-review workflow product repos call (never @main). Written by scripts/setup.py and connect_repo.py from this clone origin + HEAD.'
+    where_to_get: 'Run scripts/setup.py or connect_repo.py in your Bigas git clone; or set manually after pushing the pin commit.'
   - name: CHAT_ADMIN_EMAILS
     example: ''
     help: ''

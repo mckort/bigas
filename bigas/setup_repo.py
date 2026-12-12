@@ -173,8 +173,11 @@ def update_env_text(text: str, changes: Dict[str, str]) -> str:
 
 def caller_workflow(template: str, source: str) -> str:
     """docs/pr-review.caller.yml with ``uses:`` pointed at ``owner/repo@ref``."""
-    repo, _, ref = source.partition("@")
-    ref = ref or "main"
+    from bigas.git_utils import split_workflow_source
+
+    repo, ref = split_workflow_source(source)
+    if not repo or not ref:
+        raise ValueError("workflow source must be owner/repo@<commit-sha>")
     return re.sub(
         r"uses:\s*[\w.-]+/[\w.-]+/\.github/workflows/pr-review\.yml@\S+",
         f"uses: {repo}/.github/workflows/pr-review.yml@{ref}",
@@ -201,7 +204,10 @@ def first_access_key(env: Dict[str, str]) -> Optional[str]:
 # the app needs it for "Go to production"). tests/test_go_live.py keeps them equal.
 PR_REVIEW_CALLER_TEMPLATE = """# Thin caller for product repos (VFA, WAYW, GPWW, FYDA, MYL, REM, FRI / frimaninvestments, AURA / auralearn, …).
 # Copy this file to `.github/workflows/pr-review.yml` in the product repo.
-# The implementation lives in mckort/bigas so every project follows the same
+# Pin the reusable workflow to your Bigas fork at a full commit SHA — never @main.
+# scripts/connect_repo.py sets this from BIGAS_WORKFLOW_SOURCE (your clone's origin + HEAD).
+# Bump later with: python scripts/bump_workflows.py
+# The implementation lives in that repo so every project follows the same
 # review → autofix → merge → Final approval flow, including conflict heal when
 # a base branch advances (merge into it, or direct push).
 name: Bigas PR review
@@ -222,7 +228,7 @@ permissions:
 
 jobs:
   bigas:
-    uses: mckort/bigas/.github/workflows/pr-review.yml@main
+    uses: your-org/bigas/.github/workflows/pr-review.yml@0123456789abcdef0123456789abcdef01234567
     with:
       bigas_url: ${{ vars.BIGAS_URL }}
       auto_fix: ${{ vars.BIGAS_AUTO_FIX || 'true' }}

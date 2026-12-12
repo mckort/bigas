@@ -54,7 +54,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_DATA_DIR` | Optional | Local data directory: SQLite and files when BIGAS_STORAGE=sqlite, and scheduler single-run locks under locks/. | `./data` |  |
 | `BIGAS_STORAGE_MODE` | Optional | Legacy alias for BIGAS_STORAGE (memory or firestore). Prefer BIGAS_STORAGE. | `` |  |
 | `BIGAS_TICKET_CLAIM_TTL_SECONDS` | Optional |  | `` |  |
-| `BIGAS_WORKFLOW_SOURCE` | Optional |  | `` |  |
+| `BIGAS_WORKFLOW_SOURCE` | Optional | GitHub slug and full commit SHA for the reusable pr-review workflow product repos call (never @main). Written by scripts/setup.py and connect_repo.py from this clone origin + HEAD. | `you/bigas@0123456789abcdef0123456789abcdef01234567` | Run scripts/setup.py or connect_repo.py in your Bigas git clone; or set manually after pushing the pin commit. |
 | `CHAT_ADMIN_EMAILS` | Optional |  | `` |  |
 | `CHAT_ALLOWED_EMAILS` | Optional |  | `` |  |
 | `CHAT_AUTH_MODE` | Optional |  | `` |  |

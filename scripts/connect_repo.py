@@ -39,6 +39,7 @@ from typing import List, Optional
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from bigas.git_utils import WorkflowSourceError, resolve_workflow_source  # noqa: E402
 from bigas.setup_repo import (  # noqa: E402
     RepoSpec,
     caller_workflow,
@@ -200,7 +201,7 @@ def main(argv=None) -> int:
                    help="use PREFIX-x.y.z release branches (e.g. staging); adds cherry_pick/rebase_release workflows")
     p.add_argument("--bigas-url", default="", help="public Bigas URL (default: BIGAS_PUBLIC_URL from the env file)")
     p.add_argument("--workflow-source", default="",
-                   help="reusable workflow repo@ref (default: BIGAS_WORKFLOW_SOURCE or mckort/bigas@main)")
+                   help="reusable workflow owner/repo@<commit-sha> (default: BIGAS_WORKFLOW_SOURCE or git origin+HEAD)")
     p.add_argument("--env-file", default=str(ROOT / ".env"))
     p.add_argument("--webhook", action="store_true", help="add a workflow_run webhook for self-healing CI")
     p.add_argument("--skip-env", action="store_true", help="do not touch the env file")
@@ -227,11 +228,29 @@ def main(argv=None) -> int:
     env = read_env_file(env_path)
     merged = {**env, **{k: v for k, v in os.environ.items() if k not in env}}
     bigas_url = (args.bigas_url or merged.get("BIGAS_PUBLIC_URL") or "").rstrip("/")
-    source = args.workflow_source or merged.get("BIGAS_WORKFLOW_SOURCE") or "mckort/bigas@main"
+    if args.workflow_source:
+        source = args.workflow_source.strip()
+    elif (merged.get("BIGAS_WORKFLOW_SOURCE") or "").strip():
+        source = (merged.get("BIGAS_WORKFLOW_SOURCE") or "").strip()
+    else:
+        try:
+            source = resolve_workflow_source(repo_dir=ROOT, env=merged)
+        except WorkflowSourceError as exc:
+            raise SystemExit(f"✗ {exc}. Set BIGAS_WORKFLOW_SOURCE or pass --workflow-source.") from exc
+    try:
+        source = resolve_workflow_source(
+            repo_dir=ROOT,
+            env={**merged, "BIGAS_WORKFLOW_SOURCE": source},
+            allow_mutable_ref=bool(args.workflow_source),
+        )
+    except WorkflowSourceError as exc:
+        raise SystemExit(f"✗ {exc}. Set BIGAS_WORKFLOW_SOURCE or pass --workflow-source.") from exc
     access_key = first_access_key(merged)
     webhook_secret = merged.get("GITHUB_WEBHOOK_SECRET") or merged.get("JIRA_AUTOMATION_WEBHOOK_SECRET") or ""
 
     changes = {} if args.skip_env else plan_env_changes(env, spec)
+    if not args.skip_env and source != (env.get("BIGAS_WORKFLOW_SOURCE") or "").strip():
+        changes["BIGAS_WORKFLOW_SOURCE"] = source
     files = {} if args.skip_github else workflow_files(spec, source)
 
     print(f"Connect {spec.key} → {spec.repo} (base {spec.branch})\n")

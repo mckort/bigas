@@ -14,7 +14,6 @@ from bigas.core.config_utils import (
 )
 
 _MODULE = "core"
-_DEFAULT_WORKFLOW_SOURCE = "mckort/bigas@main"
 
 
 @dataclass(frozen=True)
@@ -102,10 +101,7 @@ class CoreConfig:
                 source, "BIGAS_PROJECT_BRANCH_MAPPING"
             ),
             bigas_features=env_text(source, "BIGAS_FEATURES"),
-            bigas_workflow_source=env_text(
-                source, "BIGAS_WORKFLOW_SOURCE", _DEFAULT_WORKFLOW_SOURCE
-            ).strip()
-            or _DEFAULT_WORKFLOW_SOURCE,
+            bigas_workflow_source=_workflow_source_from_env(source),
             bigas_access_mode=env_text(source, "BIGAS_ACCESS_MODE"),
             bigas_access_keys=env_text(source, "BIGAS_ACCESS_KEYS"),
             bigas_access_header=env_text(
@@ -173,6 +169,16 @@ class CoreConfig:
 
     def outbound_email_enabled(self) -> bool:
         return self.enable_outbound_email
+
+
+def _workflow_source_from_env(env: Mapping[str, str]) -> str:
+    from bigas.git_utils import workflow_source_for_config
+
+    explicit = env_text(env, "BIGAS_WORKFLOW_SOURCE").strip()
+    if explicit:
+        resolved = workflow_source_for_config(env)
+        return resolved or explicit
+    return workflow_source_for_config(env)
 
 
 def _optional_secret(env: Mapping[str, str], name: str) -> Optional[str]:

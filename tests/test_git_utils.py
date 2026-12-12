@@ -1,0 +1,110 @@
+"""Git remote parsing and workflow source resolution."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from bigas.git_utils import (
+    WorkflowSourceError,
+    format_workflow_source,
+    is_commit_sha,
+    is_mutable_workflow_ref,
+    parse_github_remote,
+    parse_pr_review_uses,
+    resolve_workflow_source,
+    split_workflow_source,
+)
+
+
+@pytest.mark.parametrize(
+    "url, owner, repo",
+    [
+        ("https://github.com/acme/bigas.git", "acme", "bigas"),
+        ("https://github.com/acme/bigas", "acme", "bigas"),
+        ("git@github.com:acme/bigas.git", "acme", "bigas"),
+        ("ssh://git@github.com/acme/shop.git", "acme", "shop"),
+    ],
+)
+def test_parse_github_remote(url, owner, repo):
+    assert parse_github_remote(url) == (owner, repo)
+
+
+def test_parse_github_remote_rejects_non_github():
+    with pytest.raises(ValueError):
+        parse_github_remote("git@gitlab.com:acme/bigas.git")
+
+
+def test_workflow_ref_helpers():
+    sha = "a" * 40
+    assert is_commit_sha(sha)
+    assert not is_mutable_workflow_ref(sha)
+    assert is_mutable_workflow_ref("main")
+
+
+def test_parse_pr_review_uses():
+    yaml = "jobs:\n  bigas:\n    uses: acme/bigas/.github/workflows/pr-review.yml@deadbeef\n"
+    assert parse_pr_review_uses(yaml) == ("acme/bigas", "deadbeef")
+
+
+def test_format_workflow_source_requires_sha():
+    with pytest.raises(WorkflowSourceError):
+        format_workflow_source("acme/bigas", "main")
+
+
+def test_resolve_workflow_source_from_env(monkeypatch):
+    sha = "b" * 40
+    monkeypatch.setenv("BIGAS_WORKFLOW_SOURCE", f"you/bigas@{sha}")
+    assert resolve_workflow_source() == f"you/bigas@{sha}"
+
+
+def test_resolve_workflow_source_rejects_main_without_deploy_sha(monkeypatch, tmp_path: Path):
+    monkeypatch.delenv("BIGAS_WORKFLOW_SOURCE", raising=False)
+    monkeypatch.delenv("DEPLOY_GIT_SHA", raising=False)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(WorkflowSourceError):
+        resolve_workflow_source(env={"BIGAS_WORKFLOW_SOURCE": "you/bigas@main"})
+
+
+def test_resolve_workflow_source_git_clone(monkeypatch, tmp_path: Path):
+    monkeypatch.delenv("BIGAS_WORKFLOW_SOURCE", raising=False)
+    repo = tmp_path / "bigas"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "user.email", "t@example.com"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "user.name", "t"],
+        check=True,
+        capture_output=True,
+    )
+    (repo / "README.md").write_text("x\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "remote", "add", "origin", "https://github.com/acme/bigas.git"],
+        check=True,
+        capture_output=True,
+    )
+    sha = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    resolved = resolve_workflow_source(repo_dir=repo, env=os.environ)
+    assert resolved == f"acme/bigas@{sha}"
+
+
+def test_split_workflow_source_full_path():
+    repo, ref = split_workflow_source(
+        "acme/bigas/.github/workflows/pr-review.yml@abc"
+    )
+    assert repo == "acme/bigas"
+    assert ref == "abc"

@@ -572,7 +572,7 @@ From here: wire up [Jira automation](#walkthrough-from-jira-card-to-merged-pr) f
 | `BIGAS_SCHEDULER_TIMEZONE` | IANA timezone for internal manifest cron (default `Europe/Stockholm`). |
 | `BIGAS_FEATURES` | **Deprecated.** Optional UI areas when `BIGAS_MODULES` is unset: `marketing`, `objectives`, `outreach`, `none` or `all`. See [Keep it focused](#keep-it-focused-optional-areas) |
 | `BIGAS_PUBLIC_URL` | Public Bigas URL. Only read by `scripts/connect_repo.py` and `scripts/bigas_doctor.py` |
-| `BIGAS_WORKFLOW_SOURCE` | Reusable review workflow repo for new repos, default `mckort/bigas@main`. Set to your fork, e.g. `you/bigas@main` |
+| `BIGAS_WORKFLOW_SOURCE` | Reusable `pr-review.yml` pin as `you/bigas@<full-commit-sha>` (written by `scripts/setup.py` / `connect_repo.py` from your clone). Bump connected repos with `python scripts/bump_workflows.py` |
 | `USE_INTERNAL_BOARD` | `true` (default, even if `JIRA_*` is set) uses the native `/board`; set `false` to drive external Jira |
 | `BIGAS_GA4_PROPERTY_MAP` | Optional `KEY:propertyId` map (comma-separated), e.g. `GPWW:473559548`. Chat/`ask_analytics_question` uses this per site. Unmapped projects return an error instead of querying another brand. |
 | `JIRA_AUTOMATION_WEBHOOK_SECRET` | Shared secret for `jira_status_automation` (header `X-Bigas-Webhook-Secret`). Full setup: [docs/jira-automation.md](docs/jira-automation.md) |
