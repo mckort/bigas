@@ -31,7 +31,6 @@ ROLES = (
     "roles/analyticsdata.reader",
     "roles/storage.objectAdmin",
     "roles/datastore.user",
-    "roles/secretmanager.secretAccessor",
 )
 
 MANUAL_STEPS = """
@@ -74,6 +73,16 @@ def _ok(result: CommandResult) -> bool:
     return result.returncode == 0
 
 
+def planned_secret_iam_commands(project: str, secret_names: Sequence[str]) -> List[str]:
+    email = runner_email(project)
+    return [
+        "gcloud secrets add-iam-policy-binding "
+        f"{name} --project {project} --member serviceAccount:{email} "
+        "--role roles/secretmanager.secretAccessor"
+        for name in secret_names
+    ]
+
+
 def planned_commands(project: str, *, firestore_location: str = "eur3") -> List[str]:
     """Human-readable command list. Apply skips create steps that already exist."""
     email = runner_email(project)
@@ -94,6 +103,12 @@ def planned_commands(project: str, *, firestore_location: str = "eur3") -> List[
             "gcloud projects add-iam-policy-binding "
             f"{project} --member serviceAccount:{email} --role {role}"
         )
+    _scripts = Path(__file__).resolve().parents[1] / "scripts"
+    if str(_scripts) not in sys.path:
+        sys.path.insert(0, str(_scripts))
+    import gen_env as _gen_env  # noqa: E402
+
+    lines.extend(planned_secret_iam_commands(project, _gen_env.secret_manager_secret_names()))
     lines.append(f"gcloud firestore databases list --project {project}")
     lines.append(
         f"  # when missing: gcloud firestore databases create --location {firestore_location} "
@@ -264,15 +279,15 @@ def setup_cloud(
         print("✗ ./deploy.sh needs: " + ", ".join(missing))
         return 2
     root = repo_root or Path(__file__).resolve().parents[1]
-    if (env.get("SECRET_MANAGER") or "").strip().lower() == "true":
+    previous = os.environ.get("ENV_FILE")
+    try:
+        # sync_env_to_secret_manager.py reads ENV_FILE at startup (default ./.env).
+        os.environ["ENV_FILE"] = str(env_file)
         sync = runner([sys.executable, str(root / "scripts" / "sync_env_to_secret_manager.py")])
         if not _ok(sync):
             print(f"✗ Secret Manager sync failed.\n{(sync.stderr or sync.stdout).strip()}")
             return 1
-        print("✓ Synced secrets")
-    previous = os.environ.get("ENV_FILE")
-    os.environ["ENV_FILE"] = str(env_file)
-    try:
+        print("✓ Synced secrets to Secret Manager (values + per-secret IAM)")
         deployed = runner([str(root / "deploy.sh")])
     finally:
         if previous is None:

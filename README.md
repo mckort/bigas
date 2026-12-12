@@ -477,7 +477,7 @@ gcloud projects add-iam-policy-binding acme-bigas \
 | `roles/analyticsdata.reader` | Read from the GA4 Data API |
 | `roles/storage.objectAdmin` | Read/write/delete reports in the GCS bucket |
 | `roles/datastore.user` | Read/write chat history in Firestore (needed when `CHAT_STORAGE_MODE=firestore`) |
-| `roles/secretmanager.secretAccessor` | **Only if** you set `SECRET_MANAGER=true` to load env vars from Secret Manager at startup |
+| `roles/secretmanager.secretAccessor` | On each Secret Manager secret the Cloud Run service mounts (`deploy.sh` uses `--set-secrets NAME=NAME:latest`). `python scripts/sync_env_to_secret_manager.py` grants this to `bigas-runner` per secret. Optional `SECRET_MANAGER=true` at app startup is for non–Cloud Run hosts only. |
 
 You (or your CI account) also need permission to *deploy* — typically `roles/run.admin` and `roles/iam.serviceAccountUser` on `bigas-runner`, granted to your own user or CI service account.
 
