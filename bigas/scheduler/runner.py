@@ -26,6 +26,16 @@ _CATCHUP_MINUTES = 60
 _LOCK_TTL_SECONDS = _CATCHUP_MINUTES * 60 + 1800
 
 
+def _utc_minute(stamp: datetime) -> datetime:
+    """UTC instant truncated to the minute.
+
+    Catch-up must step in UTC. ``datetime + timedelta`` on a ``ZoneInfo``
+    value follows wall-clock fields, so a spring-forward or fall-back skips
+    the local minutes on the other side of the transition (PEP 495).
+    """
+    return stamp.astimezone(timezone.utc).replace(second=0, microsecond=0)
+
+
 def _loopback_url(path: str, port: str) -> str:
     normalized = path if path.startswith("/") else f"/{path}"
     return f"http://127.0.0.1:{port}{normalized}"
@@ -66,6 +76,8 @@ class SchedulerRunner:
         self._thread: Optional[threading.Thread] = None
         self._fired: Set[Tuple[str, str]] = set()
         self._fired_guard = threading.Lock()
+        # Last evaluated minute as a UTC instant. Callers may set a local
+        # time; ``_minutes_to_eval`` normalizes it before comparing.
         self._last_minute: Optional[datetime] = None
         self._schedules: Tuple[RunnableSchedule, ...] = ()
 
@@ -182,18 +194,20 @@ class SchedulerRunner:
                 self._stop.wait(0.25)
 
     def _minutes_to_eval(self, now_local: datetime) -> Tuple[datetime, ...]:
+        now_utc = _utc_minute(now_local)
         if self._last_minute is None:
-            return (now_local,)
-        if now_local <= self._last_minute:
+            return (now_utc.astimezone(self._tz),)
+        last_utc = _utc_minute(self._last_minute)
+        if now_utc <= last_utc:
             return ()
-        start = self._last_minute + timedelta(minutes=1)
-        earliest = now_local - timedelta(minutes=_CATCHUP_MINUTES - 1)
+        start = last_utc + timedelta(minutes=1)
+        earliest = now_utc - timedelta(minutes=_CATCHUP_MINUTES - 1)
         if start < earliest:
             start = earliest
         minutes = []
         cursor = start
-        while cursor <= now_local:
-            minutes.append(cursor)
+        while cursor <= now_utc:
+            minutes.append(cursor.astimezone(self._tz))
             cursor += timedelta(minutes=1)
         return tuple(minutes)
 
@@ -201,8 +215,9 @@ class SchedulerRunner:
         now_local = datetime.now(self._tz).replace(second=0, microsecond=0)
         for minute in self._minutes_to_eval(now_local):
             self._fire_minute(minute)
-        if self._last_minute is None or now_local > self._last_minute:
-            self._last_minute = now_local
+        now_utc = _utc_minute(now_local)
+        if self._last_minute is None or now_utc > _utc_minute(self._last_minute):
+            self._last_minute = now_utc
         self._prune_fired(now_local)
         self._lock.prune()
 

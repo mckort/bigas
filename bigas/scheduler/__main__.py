@@ -3,11 +3,20 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import replace
 
 from bigas.modules.active import get_active_modules
 from bigas.scheduler.config import get_scheduler_mode, get_scheduler_timezone
+from bigas.scheduler.lock import SchedulerLock
 from bigas.scheduler.runner import SchedulerRunner
 from bigas.scheduler.schedules import runnable_schedules_for_modules
+
+
+class _ReadOnlyLock(SchedulerLock):
+    """Lock stand-in for ``list``. Does not create the locks directory."""
+
+    def acquire(self, job_id: str, bucket: str, *, ttl_seconds: int = 1800) -> bool:
+        return False
 
 
 def _cli(argv: list[str] | None = None) -> int:
@@ -34,7 +43,7 @@ def _cli(argv: list[str] | None = None) -> int:
     if args.command == "list":
         mode = get_scheduler_mode()
         tz = get_scheduler_timezone()
-        runner = SchedulerRunner(active_modules=active)
+        runner = SchedulerRunner(active_modules=active, lock=_ReadOnlyLock())
         next_runs = runner.next_runs()
         if args.json:
             import json
@@ -62,16 +71,19 @@ def _cli(argv: list[str] | None = None) -> int:
 
     if args.command == "run":
         match = [s for s in schedules if s.job_id == args.job_id]
-        if not match and args.path:
+        if args.path:
             from bigas.scheduler.schedules import RunnableSchedule
 
-            item = RunnableSchedule(
-                job_id=args.job_id,
-                module_name="manual",
-                path=args.path,
-                cron="* * * * *",
-                body={},
-            )
+            if match:
+                item = replace(match[0], path=args.path)
+            else:
+                item = RunnableSchedule(
+                    job_id=args.job_id,
+                    module_name="manual",
+                    path=args.path,
+                    cron="* * * * *",
+                    body={},
+                )
         elif match:
             item = match[0]
         else:

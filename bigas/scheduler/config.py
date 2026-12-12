@@ -31,7 +31,7 @@ def get_scheduler_mode(env: Mapping[str, str] | None = None) -> str:
 
 def get_scheduler_timezone(env: Mapping[str, str] | None = None) -> ZoneInfo:
     source = env if env is not None else os.environ
-    name = (source.get("BIGAS_SCHEDULER_TIMEZONE") or _DEFAULT_TIMEZONE).strip()
+    name = (source.get("BIGAS_SCHEDULER_TIMEZONE") or "").strip() or _DEFAULT_TIMEZONE
     return ZoneInfo(name)
 
 

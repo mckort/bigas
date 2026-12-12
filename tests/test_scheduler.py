@@ -41,6 +41,13 @@ def test_scheduler_mode_invalid_raises():
         get_scheduler_mode({"BIGAS_SCHEDULER": "maybe"})
 
 
+def test_scheduler_timezone_blank_uses_default():
+    blank = get_scheduler_timezone({"BIGAS_SCHEDULER_TIMEZONE": "   "})
+    missing = get_scheduler_timezone({})
+    padded = get_scheduler_timezone({"BIGAS_SCHEDULER_TIMEZONE": "  Europe/Stockholm  "})
+    assert blank.key == missing.key == padded.key == "Europe/Stockholm"
+
+
 def test_file_lock_single_winner(tmp_path: Path):
     lock = FileSchedulerLock(tmp_path)
     assert lock.acquire("job-a", "202601011200")
@@ -353,6 +360,97 @@ def test_runner_catchup_is_bounded(monkeypatch, tmp_path: Path):
     assert len(calls) == _CATCHUP_MINUTES
 
 
+def test_minutes_to_eval_spring_forward_keeps_0300(tmp_path: Path):
+    tz = STOCKHOLM
+    runner = SchedulerRunner(
+        active_modules=set(),
+        load_schedules=lambda _mods: (),
+        lock=FileSchedulerLock(tmp_path),
+    )
+    # 2026-03-29 Europe/Stockholm: 01:59+01 jumps to 03:00+02.
+    runner._last_minute = datetime(2026, 3, 29, 1, 59, tzinfo=tz)
+    now_local = datetime(2026, 3, 29, 3, 58, tzinfo=tz)
+    minutes = runner._minutes_to_eval(now_local)
+    labels = [(m.hour, m.minute, m.utcoffset()) for m in minutes]
+    assert labels[0] == (3, 0, timedelta(hours=2))
+    assert labels[-1] == (3, 58, timedelta(hours=2))
+    assert all(hour == 3 for hour, _minute, _offset in labels)
+
+
+def test_minutes_to_eval_fall_back_keeps_repeated_hour(tmp_path: Path):
+    tz = STOCKHOLM
+    runner = SchedulerRunner(
+        active_modules=set(),
+        load_schedules=lambda _mods: (),
+        lock=FileSchedulerLock(tmp_path),
+    )
+    # 2026-10-25 Europe/Stockholm: 02:59+02 falls back to 02:00+01.
+    runner._last_minute = datetime(2026, 10, 25, 2, 59, tzinfo=tz)
+    now_local = datetime(2026, 10, 25, 2, 0, fold=1, tzinfo=tz)
+    minutes = runner._minutes_to_eval(now_local)
+    assert len(minutes) == 1
+    minute = minutes[0]
+    assert (minute.hour, minute.minute, minute.utcoffset()) == (
+        2,
+        0,
+        timedelta(hours=1),
+    )
+
+
+def test_runner_tick_spring_forward_fires_0300(monkeypatch, tmp_path: Path):
+    calls = []
+
+    def fake_post(url, json, headers, timeout):
+        calls.append(url)
+
+        class Resp:
+            status_code = 200
+            text = ""
+
+        return Resp()
+
+    monkeypatch.setattr("bigas.scheduler.runner.requests.post", fake_post)
+    tz = STOCKHOLM
+    fixed = datetime(2026, 3, 29, 3, 0, tzinfo=tz)
+
+    class FakeDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            if tz is not None:
+                return fixed
+            return super().now()
+
+    monkeypatch.setattr("bigas.scheduler.runner.datetime", FakeDatetime)
+    schedules = (
+        RunnableSchedule(
+            job_id="at-0300",
+            module_name="test",
+            path="/api/three",
+            cron="0 3 * * *",
+            body={},
+        ),
+        RunnableSchedule(
+            job_id="at-0200",
+            module_name="test",
+            path="/api/two",
+            cron="0 2 * * *",
+            body={},
+        ),
+    )
+    runner = SchedulerRunner(
+        active_modules={"core"},
+        load_schedules=lambda _a: schedules,
+        tick_seconds=300,
+        lock=FileSchedulerLock(tmp_path),
+        port="9090",
+    )
+    runner._last_minute = datetime(2026, 3, 29, 1, 59, tzinfo=tz)
+    runner._tick()
+    _wait_for_calls(calls, 1)
+    assert calls == ["http://127.0.0.1:9090/api/three"]
+    assert runner._last_minute == datetime(2026, 3, 29, 1, 0, tzinfo=timezone.utc)
+
+
 def test_runner_prunes_old_fired_and_expired_locks(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(
         "bigas.scheduler.runner.requests.post",
@@ -523,3 +621,38 @@ def test_scheduler_run_cli_exit_status(monkeypatch):
     assert _cli(["run", "bigas-monday-okr-pulse"]) == 1
     state["code"] = 200
     assert _cli(["run", "bigas-monday-okr-pulse"]) == 0
+
+
+def test_scheduler_run_cli_path_overrides_known_job(monkeypatch):
+    from bigas.modules.active import reset_active_modules_for_tests
+    from bigas.scheduler.__main__ import _cli
+
+    monkeypatch.setenv("BIGAS_MODULES", "product")
+    reset_active_modules_for_tests()
+    captured = {}
+
+    class Resp:
+        status_code = 200
+        text = "ok"
+
+    def fake_post(url, json, headers, timeout):
+        captured["url"] = url
+        captured["json"] = json
+        return Resp()
+
+    monkeypatch.setattr("bigas.scheduler.runner.requests.post", fake_post)
+    assert _cli(["run", "bigas-monday-okr-pulse", "--path", "/custom/override"]) == 0
+    assert captured["url"].endswith("/custom/override")
+    assert captured["json"] == {"propose_work": False, "post_to_discord": True}
+
+
+def test_scheduler_list_does_not_create_lock_dir(monkeypatch, tmp_path: Path):
+    from bigas.modules.active import reset_active_modules_for_tests
+    from bigas.scheduler.__main__ import _cli
+
+    monkeypatch.setenv("BIGAS_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BIGAS_MODULES", "product")
+    reset_active_modules_for_tests()
+    assert _cli(["list"]) == 0
+    assert not (tmp_path / "data" / "locks").exists()
+    assert not (tmp_path / "data").exists()
