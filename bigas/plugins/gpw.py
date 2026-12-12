@@ -5,17 +5,19 @@ from typing import Any, Dict, Optional
 
 from bigas.plugins.loader import import_plugin_submodule
 
-_CACHED = False
 _PIPELINE = None
 
 
 def _pipeline():
-    global _CACHED, _PIPELINE
-    if _CACHED:
+    global _PIPELINE
+    if _PIPELINE is not None:
         return _PIPELINE
-    _CACHED = True
-    _PIPELINE = import_plugin_submodule("gpw_staging", "pipeline")
-    return _PIPELINE
+    loaded = import_plugin_submodule("gpw_staging", "pipeline")
+    # A miss can be an early import, before the plugin tree is available.
+    # Do not cache None or later calls stay disabled for the process.
+    if loaded is not None:
+        _PIPELINE = loaded
+    return loaded
 
 
 def staging_envs() -> Dict[str, Any]:
