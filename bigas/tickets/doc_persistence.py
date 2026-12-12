@@ -34,6 +34,10 @@ class DictTicketStorage:
     def board_values(self) -> List[Dict[str, Any]]:
         return [dict(b) for b in self._boards.values()]
 
+    def board_items(self) -> Iterable[Tuple[str, Dict[str, Any]]]:
+        for board_id, board in self._boards.items():
+            yield board_id, dict(board)
+
     def ticket_get(self, ticket_id: str) -> Optional[Dict[str, Any]]:
         ticket = self._tickets.get(ticket_id)
         return dict(ticket) if ticket else None
@@ -91,6 +95,11 @@ class DocumentTicketStorage:
     def board_values(self) -> List[Dict[str, Any]]:
         with self._lock:
             return [dict(r) for r in self._doc.query(COL_BOARDS)]
+
+    def board_items(self) -> Iterable[Tuple[str, Dict[str, Any]]]:
+        with self._lock:
+            for doc_id, data in self._doc.iter_collection(COL_BOARDS):
+                yield doc_id, dict(data)
 
     def ticket_get(self, ticket_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:

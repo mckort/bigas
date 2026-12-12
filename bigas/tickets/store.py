@@ -1,7 +1,6 @@
 """Persistence for internal Kanban boards and tickets."""
 from __future__ import annotations
 
-import os
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -961,6 +960,9 @@ class MemoryTicketStore:
             return []
         return list(ticket.get("attachments") or [])
 
+    def _boards_by_id(self) -> Dict[str, Dict[str, Any]]:
+        return {board_id: board for board_id, board in self._s.board_items()}
+
     def list_tickets_by_project(
         self,
         project_key: str,
@@ -970,9 +972,10 @@ class MemoryTicketStore:
     ) -> List[Dict[str, Any]]:
         proj = (project_key or "").strip().upper()
         with self._lock:
+            boards = self._boards_by_id()
             tickets = []
             for ticket in self._s.ticket_values():
-                board = self._s.board_get(ticket.get("board_id") or "")
+                board = boards.get(ticket.get("board_id") or "")
                 if not board or board.get("project_key") != proj:
                     continue
                 if status and ticket.get("status") != status:
@@ -991,11 +994,12 @@ class MemoryTicketStore:
         wanted = {str(k).strip().upper() for k in (project_keys or []) if str(k).strip()}
         st = (status or "").strip()
         with self._lock:
+            boards = self._boards_by_id()
             tickets = []
             for ticket in self._s.ticket_values():
                 if ticket.get("status") != st:
                     continue
-                board = self._s.board_get(ticket.get("board_id") or "")
+                board = boards.get(ticket.get("board_id") or "")
                 proj = (
                     (board.get("project_key") if board else None)
                     or ticket.get("project_key")
@@ -1012,14 +1016,15 @@ class MemoryTicketStore:
     def list_project_keys(self) -> List[str]:
         keys: set[str] = set()
         with self._lock:
-            for board in self._s.board_values():
+            boards = self._boards_by_id()
+            for board in boards.values():
                 pk = (board.get("project_key") or "").strip().upper()
                 if pk:
                     keys.add(pk)
             for ticket in self._s.ticket_values():
-                board = self._s.board_get(ticket.get("board_id") or "")
+                ticket_board = boards.get(ticket.get("board_id") or "")
                 proj = (
-                    (board.get("project_key") if board else None)
+                    (ticket_board.get("project_key") if ticket_board else None)
                     or ticket.get("project_key")
                     or ""
                 )
