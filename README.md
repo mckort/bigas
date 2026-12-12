@@ -106,7 +106,7 @@ GitHub loop (PR review, webhooks): needs a public URL — [docs/deploy/cloud-run
 | Connect a repo | [docs/setup/connect-github-repo.md](docs/setup/connect-github-repo.md) |
 | Environment variables | [docs/reference/env.md](docs/reference/env.md) · [overview](docs/reference/environment.md) |
 | API + Cloud Scheduler | [docs/reference/api-and-scheduler.md](docs/reference/api-and-scheduler.md) |
-| Walkthroughs | [docs/walkthroughs/](docs/walkthroughs/) |
+| Walkthroughs | [docs/walkthroughs/](docs/walkthroughs/README.md) |
 | Architecture | [docs/architecture.md](docs/architecture.md) |
 | Extend providers / plugins | [docs/extending.md](docs/extending.md) |
 | Local dev & security | [docs/local-development.md](docs/local-development.md) · [docs/security.md](docs/security.md) |

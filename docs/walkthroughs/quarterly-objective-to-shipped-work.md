@@ -2,7 +2,7 @@
 
 This is the flow that makes Bigas a **goal-oriented engine**: you name what winning the quarter looks like, Key Results hold the numbers, and humans and AI agents work the same board until those numbers move.
 
-![Objectives scoreboard with Key Results, expected pace, and this-week / watch lists](assets/images/objectives.png)
+![Objectives scoreboard with Key Results, expected pace, and this-week / watch lists](../../assets/images/objectives.png)
 
 **Objective** is its own issue type. **Epic stays Epic** — a delivery container, not a stand-in for the quarter's aim. Jira import keeps that split: Epic → Epic, Objective → Objective.
 

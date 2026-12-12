@@ -112,10 +112,10 @@ Requires `GOOGLE_ADS_DEVELOPER_TOKEN` plus ADC (Cloud Run SA or local ADC). Gran
 | `POST draft_external_publish` | Draft Dev.to / Hacker News / X copy for a ticket or brief. Does not publish. When channel keys exist, returns a Discord Approve link. Requires the access key |
 | `POST publish_external_channel` | Publish to Dev.to or X. Direct publish sends the channel payload. Approving a pending draft requires `draft_id`, `channel`, and the HMAC `token` from the review URL. Requires the access key. HN is paste-only |
 | `POST weekly_okr_pulse` | Monday OKR pulse from `/objectives`: mechanical KR health, then reasoned next steps per at-risk KR and optional new To Do (skips Done / already-shipped work). Opt-in LLM comment cannot replace the counts |
-| `POST review_and_comment_pr` | PR diff → AI code review comment posted to GitHub. Details: [docs/cto-pr-review.md](docs/cto-pr-review.md) |
+| `POST review_and_comment_pr` | PR diff → AI code review comment posted to GitHub. Details: [docs/cto-pr-review.md](../cto-pr-review.md) |
 | `POST autofix_pr` | Launch a Cursor cloud agent to push fixes for the findings in the last Bigas review comment |
-| `POST autofix_followup` | Poll the autofix agent; on completion, re-reviews the PR and posts the result to Discord. Details: [docs/cto-autofix.md](docs/cto-autofix.md) |
-| `POST fetch_ai_usage` | Optional cost rollup from plugged-in usage providers (`BIGAS_USAGE_PROVIDERS`). Details: [docs/cto-ai-usage.md](docs/cto-ai-usage.md) |
+| `POST autofix_followup` | Poll the autofix agent; on completion, re-reviews the PR and posts the result to Discord. Details: [docs/cto-autofix.md](../cto-autofix.md) |
+| `POST fetch_ai_usage` | Optional cost rollup from plugged-in usage providers (`BIGAS_USAGE_PROVIDERS`). Details: [docs/cto-ai-usage.md](../cto-ai-usage.md) |
 | `POST weekly_cto_ai_report` | Weekly cost summary + LLM analysis → CFO chat (whatever usage providers are enabled) |
 | `POST website_monitor` | CTO tool: check configured websites (`MONITOR_URLS`) for availability and SSL certificate health. Alerts via Discord (`DISCORD_WEBHOOK_URL_CTO`) on failures. |
 
@@ -136,9 +136,9 @@ Requires `GOOGLE_ADS_DEVELOPER_TOKEN` plus ADC (Cloud Run SA or local ADC). Gran
 
 ## Cloud Scheduler automation
 
-Locally and in Docker Compose, `BIGAS_SCHEDULER=internal` (default) runs recurring jobs from module manifests without GCP. On Cloud Run, use `external` (default when `K_SERVICE` is set) and POST the same URLs from [Google Cloud Scheduler](https://console.cloud.google.com/cloudscheduler), crontab, systemd, or GitHub Actions — see [docs/scheduler.md](docs/scheduler.md).
+Locally and in Docker Compose, `BIGAS_SCHEDULER=internal` (default) runs recurring jobs from module manifests without GCP. On Cloud Run, use `external` (default when `K_SERVICE` is set) and POST the same URLs from [Google Cloud Scheduler](https://console.cloud.google.com/cloudscheduler), crontab, systemd, or GitHub Actions — see [docs/scheduler.md](../scheduler.md).
 
-**Goals and OKRs** (canonical schedules, bodies, and the setup script): [docs/scheduler.md](docs/scheduler.md).
+**Goals and OKRs** (canonical schedules, bodies, and the setup script): [docs/scheduler.md](../scheduler.md).
 
 | Job | Cron | URL |
 |---|---|---|
@@ -166,7 +166,7 @@ All jobs use **HTTP POST** to your Cloud Run service URL. Since Cloud Run scales
 
 ### AI Model Evaluation Engine (Cloud Scheduler)
 
-Bigas periodically benchmarks flagship LLM models (OpenAI, Anthropic, Gemini) against **eval packs** — self-contained YAML files with fixtures, prompts, and optional Bigas-side web research. Each run reads the vendors' model-overview pages ([Claude](https://platform.claude.com/docs/en/models/overview), [OpenAI](https://developers.openai.com/api/docs/models), [Gemini](https://ai.google.dev/gemini-api/docs/models)) and takes **at most two current reasoning models per provider**, then skips ids already eliminated and retests the champion **and the current production baseline**. Core ships **Bigas OKR goal loop** (`eval/okr-goal-loop.pack.yaml`, baseline `gemini:gemini-3.8-flash`, frozen Acme Shop snapshot). Instance packs (for example VC Field Assistant living analysis) live under `BIGAS_PLUGINS_PATH` — see [docs/extending.md](docs/extending.md). Override the baseline with `EVAL_BASELINE_MODEL`. Bigas runs the models, scores with a **two-judge panel** (Gemini + Claude by default) plus mechanical checks, stores `ranking.json` plus a readable `report.html` / `report.md`, posts a ranking summary to the **Product Manager** chat thread and Discord, and includes a signed clickable report link (`/eval/reports/<use-case>/<run-id>`). The report shows mean score and per-judge scores.
+Bigas periodically benchmarks flagship LLM models (OpenAI, Anthropic, Gemini) against **eval packs** — self-contained YAML files with fixtures, prompts, and optional Bigas-side web research. Each run reads the vendors' model-overview pages ([Claude](https://platform.claude.com/docs/en/models/overview), [OpenAI](https://developers.openai.com/api/docs/models), [Gemini](https://ai.google.dev/gemini-api/docs/models)) and takes **at most two current reasoning models per provider**, then skips ids already eliminated and retests the champion **and the current production baseline**. Core ships **Bigas OKR goal loop** (`eval/okr-goal-loop.pack.yaml`, baseline `gemini:gemini-3.8-flash`, frozen Acme Shop snapshot). Instance packs (for example VC Field Assistant living analysis) live under `BIGAS_PLUGINS_PATH` — see [docs/extending.md](../extending.md). Override the baseline with `EVAL_BASELINE_MODEL`. Bigas runs the models, scores with a **two-judge panel** (Gemini + Claude by default) plus mechanical checks, stores `ranking.json` plus a readable `report.html` / `report.md`, posts a ranking summary to the **Product Manager** chat thread and Discord, and includes a signed clickable report link (`/eval/reports/<use-case>/<run-id>`). The report shows mean score and per-judge scores.
 
 The OKR pack scores the production **tool loop** on a frozen snapshot — not live GA4 or the board.
 
@@ -240,7 +240,7 @@ Cloud Scheduler must send `X-Bigas-Access-Key` or `Authorization: Bearer` with a
 
 ### Objectives / OKR schedulers (Cloud Scheduler)
 
-Use two weekly jobs plus two monthly jobs. Full table: [docs/scheduler.md](docs/scheduler.md). Idempotent provisioner:
+Use two weekly jobs plus two monthly jobs. Full table: [docs/scheduler.md](../scheduler.md). Idempotent provisioner:
 
 ```bash
 BIGAS_SERVICE_URL=https://YOUR-SERVICE-URL.a.run.app \

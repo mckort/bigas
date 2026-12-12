@@ -14,7 +14,7 @@ Quickstart is chat plus Bigas's **own board** at `/board` and Objectives at `/ob
 - `CURSOR_API_KEY` — drag a card to **In Progress (AI)** and get a PR
 - In the product repo: run [`scripts/connect_repo.py`](../setup/connect-github-repo.md), which adds [`docs/pr-review.caller.yml`](../pr-review.caller.yml) and sets `BIGAS_URL` + `BIGAS_API_KEY`
 
-**Optional:** `DISCORD_WEBHOOK_URL_CTO`. Map a board project to a repo with `BIGAS_JIRA_PROJECT_REPO_MAP` when you have more than one repo (the name is historical — it works for the internal board too). Examples: [Friman investments (FRI)](docs/friman-investments-board.md), [AuraLearn (AURA)](docs/auralearn-board.md), [Pass or Fund (POF)](docs/pass-or-fund-board.md).
+**Optional:** `DISCORD_WEBHOOK_URL_CTO`. Map a board project to a repo with `BIGAS_JIRA_PROJECT_REPO_MAP` when you have more than one repo (the name is historical — it works for the internal board too). Examples: [Friman investments (FRI)](../friman-investments-board.md), [AuraLearn (AURA)](../auralearn-board.md), [Pass or Fund (POF)](../pass-or-fund-board.md).
 
 **Try:** open a PR, or on `/board` write a short Brief and drag to **In Progress (AI)**. In the CTO thread: *"Summarize my open PRs and flag blockers."*
 
@@ -72,11 +72,11 @@ Details: [GA4 setup](ga4-setup.md).
 
 **Try:** in the CFO thread: *"What did we spend on AI last week?"*
 
-Details: [docs/cto-ai-usage.md](docs/cto-ai-usage.md).
+Details: [docs/cto-ai-usage.md](../cto-ai-usage.md).
 
 ### 5. Model evaluation
 
-**Value:** Rank flagship models (OpenAI, Anthropic, Gemini) on YAML eval packs. Core ships the OKR goal-loop pack; instance-specific packs (for example VC Field Assistant) load from private [plugins](docs/extending.md). Results go to the Product Manager thread and Discord.
+**Value:** Rank flagship models (OpenAI, Anthropic, Gemini) on YAML eval packs. Core ships the OKR goal-loop pack; instance-specific packs (for example VC Field Assistant) load from private [plugins](../extending.md). Results go to the Product Manager thread and Discord.
 
 **Need:** the same LLM keys you already use (`OPENAI_API_KEY` / `GEMINI_API_KEY` / `ANTHROPIC_API_KEY`). Optional `TAVILY_API_KEY` (or `EVAL_TAVILY_API_KEY`) if a pack step searches the web.
 

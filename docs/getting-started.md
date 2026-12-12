@@ -40,7 +40,7 @@ Each Ship card in the cockpit shows the project's mode. **Go to production** on 
 
 **Prepare deploy** then reviews that cut and merges `staging-0.1.0` to `main` through a pull request. **Release mode → Back to development** undoes step 4. The other changes stay.
 
-A third mode exists for apps that need a full rehearsal: a **staging environment** built from production plus a database copy, then deployed. It is configured per project in `BIGAS_STAGING_ENV_MAP` ([how](setup/PLAYBOOK.md#4-release-models)).
+A third mode exists for apps that need a full rehearsal: a **staging environment** built from production plus a database copy, then deployed. It is configured per project in `BIGAS_STAGING_ENV_MAP` ([how](setup/PLAYBOOK.md#release-models)).
 
 ### Step by step
 

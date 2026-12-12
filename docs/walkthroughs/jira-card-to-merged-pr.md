@@ -2,7 +2,7 @@
 
 This is the flow that makes the **Product Manager** and **CTO** specialists work together: dragging a card triggers AI research, then AI design, then an AI-implemented pull request — with a human approval gate between every AI step. The default board is Bigas's own Kanban at `/board`. Jira is optional: same columns and the same drag if you already have a Jira project (`JIRA_*`, `USE_INTERNAL_BOARD=false`).
 
-![Kanban board with To Do, AI research/plan columns, and KR-linked cards](assets/images/board.png)
+![Kanban board with To Do, AI research/plan columns, and KR-linked cards](../../assets/images/board.png)
 
 Say you write a card with just a **Brief** — a couple of sentences on what you want and why — and drag it into the first AI column.
 
@@ -15,7 +15,7 @@ Say you write a card with just a **Brief** — a couple of sentences on what you
 
 **Epics** take a different path (Goal Engine). Dragging an Epic into those same AI columns does **not** launch a Cursor implement agent. Instead Bigas creates child Tasks linked to the Epic, then (once the Epic is In Progress) posts a weekly progress report. Details: [Proactive Goal Engine](../reference/api-and-scheduler.md#proactive-goal-engine-cloud-scheduler). Quarterly aims are **Objectives**, not Epics — see [quarterly Objective to shipped work](quarterly-objective-to-shipped-work.md).
 
-Every AI step lands in a column with **"(manual)"** in the name — cards do not advance without a human drag. Merging the PR stays manual unless you enable `BIGAS_CTO_AUTO_MERGE` (see [cto-autofix.md](docs/cto-autofix.md)).
+Every AI step lands in a column with **"(manual)"** in the name — cards do not advance without a human drag. Merging the PR stays manual unless you enable `BIGAS_CTO_AUTO_MERGE` (see [cto-autofix.md](../cto-autofix.md)).
 
 **From chat:** agents read your ask, call tools for facts, then answer — they do not paste a raw lookup as the reply. Any specialist or Chief of Staff can look up tickets/Epics with `lookup_ticket` (one key, several keys, or a range like `BIG-15 to BIG-18`) and create a Task, Feature, Bug, or Improvement with `create_ticket` (Marketing sets `marketing=true`). Use **Improvement** for polish, UX, copy, and other upgrades to existing behavior; **Feature** stays for new user-facing product work. Parent is optional: link an Epic only when the new work belongs under that goal; otherwise create a standalone ticket. When discussing a ticket, the reply includes the ticket title as a Markdown link and a **Move to next column** button as a footer. Clicking it advances the issue one workflow step (same as dragging on the board) and logs the move in the chat **Activity** sidebar.
 
@@ -34,7 +34,7 @@ curl -X POST https://your-service-url.a.run.app/mcp/tools/jira_status_automation
   }'
 ```
 
-For the exact column names, the project → repo mapping, the Jira Automation rule JSON, and the daily AI-run quota, see **[docs/jira-automation.md](docs/jira-automation.md)**.
+For the exact column names, the project → repo mapping, the Jira Automation rule JSON, and the daily AI-run quota, see **[docs/jira-automation.md](../jira-automation.md)**.
 
 ### Board releases on the internal board (BIG-43)
 
@@ -69,7 +69,7 @@ Some products (e.g. VC Field Assistant) accumulate features on **versioned stagi
 | `@bigas hotfix VFA-123` / `POST cherry_pick_hotfix` | Cherry-picks a merged staging PR onto `main` and opens a hotfix PR |
 | `create_release_notes` + `create_github_release: true` + `mark_released: true` | Semver GitHub Release plus mark the version released (board carry-forward + Jira when configured) |
 
-Copy [`.github/workflows/cherry_pick.yml`](.github/workflows/cherry_pick.yml) and [`.github/workflows/rebase_release.yml`](.github/workflows/rebase_release.yml) into product repos that use staging. Bigas dispatches those workflows via `workflow_dispatch`. The oldest open cut still copies unversioned `staging` when that branch is ahead of `main` (one-time migration); newer versions always start from `main`.
+Copy [`.github/workflows/cherry_pick.yml`](../../.github/workflows/cherry_pick.yml) and [`.github/workflows/rebase_release.yml`](../../.github/workflows/rebase_release.yml) into product repos that use staging. Bigas dispatches those workflows via `workflow_dispatch`. The oldest open cut still copies unversioned `staging` when that branch is ahead of `main` (one-time migration); newer versions always start from `main`.
 
 Two more Product tools round out the flow once you're shipping regularly:
 

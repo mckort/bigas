@@ -162,7 +162,7 @@ curl -X POST "https://YOUR-SERVICE-URL/mcp/tools/weekly_analytics_report" \
   -H "X-Bigas-Access-Key: YOUR_KEY"
 ```
 
-From here: connect repos ([setup/PLAYBOOK.md](../setup/PLAYBOOK.md)), Jira automation, and scheduler jobs per [walkthroughs](../walkthroughs/).
+From here: connect repos ([setup/PLAYBOOK.md](../setup/PLAYBOOK.md)), Jira automation, and scheduler jobs per [walkthroughs](../walkthroughs/README.md).
 
 ---
 

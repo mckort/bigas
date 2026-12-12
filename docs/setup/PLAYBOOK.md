@@ -145,7 +145,7 @@ Single repo: `connect_repo.py` with `--key`, `--repo`, `--branch` (real default:
 
 Pass `--branch` as the repo default. `DEFAULT:main` does not substitute `master`.
 
-## Release models {#4-release-models}
+## Release models
 
 **Development** — PRs merge to production branch; **Deploy** on Ship card.
 
@@ -153,7 +153,7 @@ Pass `--branch` as the repo default. `DEFAULT:main` does not substitute `master`
 
 **Staging rehearsal** — `BIGAS_STAGING_ENV_MAP` JSON with five workflow keys. See archived operator notes in git history; doctor links here when misconfigured.
 
-## Add a project (checklist) {#add-a-project-checklist}
+## Add a project (checklist)
 
 When the owner says "add repo X":
 

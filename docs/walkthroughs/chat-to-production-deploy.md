@@ -2,7 +2,7 @@
 
 This is the flow that makes the **DevOps** specialist work: you ask in chat, Bigas never SSH:es into a server, and GitHub Actions runs the **same deploy scripts** you already use locally.
 
-![DevOps chat: deploy risk check, confirm, and activity sidebar](assets/images/chat-devops.png)
+![DevOps chat: deploy risk check, confirm, and activity sidebar](../../assets/images/chat-devops.png)
 
 Think of three layers:
 
@@ -18,7 +18,7 @@ In chat after that: ask DevOps to check deploy risk for VFA or Bigas, confirm if
 
 **Staging environment.** This is a real stack you build and tear down, not a git branch named `staging-x.y.z`. Type **prepare staging**, **update staging**, **teardown staging**, or **prepare deploy GPW-PROD** (or open **Prepare deploy**, pick the project, and choose the command). With one configured project the project key is optional. With more than one, name it: **prepare staging GPW-PROD**. Prepare staging reviews the candidate branch against production and, when that review is clean, dispatches the project's prepare workflow (for GPW-PROD: build staging from the live production image and a production database copy). Update staging deploys that reviewed SHA, runs migrations, and leaves maintenance on if the post-check fails. Teardown asks, then destroys only that staging stack. Prepare deploy requires the green rehearsal, takes a production backup, asks, then deploys with maintenance on until the post-check is green. A failed update or production deploy starts autofix and does not turn maintenance off.
 
-Portfolio defaults define staging specs; customer-specific staging pipelines (for example GPW) load from the `gpw_staging` [plugin](docs/extending.md). `BIGAS_STAGING_ENV_MAP` is a JSON object that adds or replaces entries:
+Portfolio defaults define staging specs; customer-specific staging pipelines (for example GPW) load from the `gpw_staging` [plugin](../extending.md). `BIGAS_STAGING_ENV_MAP` is a JSON object that adds or replaces entries:
 
 ```json
 {"DEMO":{"repo":"example/demo","candidate_branch":"develop","production_branch":"main","staging_url":"https://staging.example.com","production_url":"https://example.com","workflows":{"prepare_staging":"prepare-staging.yml","update_staging":"update-staging.yml","teardown":"teardown-staging.yml","backup":"backup-production.yml","deploy_production":"deploy-production.yml"}}}
@@ -48,7 +48,7 @@ curl -X POST https://your-service-url.a.run.app/mcp/tools/check_website_health \
   -d '{"url": "https://vcfieldassistant.com"}'
 ```
 
-Tool internals: **[docs/architecture.md](docs/architecture.md)** (DevOps). Product-repo wiring: that repo’s README (GitHub Actions deploy).
+Tool internals: **[docs/architecture.md](../architecture.md)** (DevOps). Product-repo wiring: that repo’s README (GitHub Actions deploy).
 
 ### Walkthrough: self-healing CI/CD (failed GitHub Actions → hotfix PR)
 
