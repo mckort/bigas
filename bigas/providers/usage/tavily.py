@@ -1,6 +1,6 @@
-"""Tavily list-price from VCFA Firestore ``aiUsageDaily`` shards.
+"""Tavily list-price from Firestore ``aiUsageDaily`` shards (portfolio-configured GCP project).
 
-Not a GCP cost — VC Field Assistant records Tavily searches in Firestore.
+Not a GCP cost — product workspaces can record Tavily searches in Firestore.
 Gemini in the same rollup is ignored (that spend is ``llm_logs``).
 """
 from __future__ import annotations
@@ -16,10 +16,13 @@ logger = logging.getLogger(__name__)
 
 
 def _tavily_project() -> str:
-    return (
-        (get_finance_config().bigas_tavily_usage_project or "").strip()
-        or "vcfieldassistant"
-    )
+    configured = (get_finance_config().bigas_tavily_usage_project or "").strip()
+    if configured:
+        return configured
+    from bigas.portfolio import usage_llm_gcp_projects
+
+    extras = usage_llm_gcp_projects()
+    return extras[0] if extras else ""
 
 
 def _feature_matches(feature: str, prefix: Optional[str]) -> bool:
@@ -95,7 +98,7 @@ def events_for_day(
                 est_cost_usd=round(usd, 6),
                 cost_estimate=True,
                 meta={
-                    "app": "vcfieldassistant",
+                    "app": project.lower() if project else "product",
                     "gcp_project": project,
                     "cost_kind": "list_price",
                 },
@@ -111,7 +114,7 @@ def events_for_day(
                 est_cost_usd=round(leftover, 6),
                 cost_estimate=True,
                 meta={
-                    "app": "vcfieldassistant",
+                    "app": project.lower() if project else "product",
                     "gcp_project": project,
                     "cost_kind": "list_price",
                 },

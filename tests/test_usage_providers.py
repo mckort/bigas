@@ -1135,7 +1135,7 @@ class GcpBillingTests(unittest.TestCase):
         self.assertEqual(len(events), 2)
         self.assertEqual(events[0].feature, "gcp.firestore")
         self.assertFalse(events[0].cost_estimate)
-        self.assertEqual(events[0].meta["app"], "bigas")
+        self.assertEqual(events[0].meta["app"], "bigas-503008")
         self.assertEqual(events[1].meta["app"], "vcfieldassistant")
 
     def test_long_sku_source_ids_stay_unique(self):

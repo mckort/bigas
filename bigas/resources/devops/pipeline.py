@@ -1481,7 +1481,7 @@ def run_chat_deploy_pipeline(
         _complete_pipeline_progress(thread_id)
         _post(
             thread_id,
-            "Which site should be deployed? Name a project key (e.g. VFA, GPWW) or product name.",
+            "Which site should be deployed? Name a project key (e.g. ACME, SHOP) or product name.",
         )
         return {"status": "complete", "summary": "Project not specified."}
 

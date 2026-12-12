@@ -59,9 +59,16 @@ def test_resolve_project_from_brand_and_repo(portfolio_env):
 
 
 def test_resolve_project_prefers_longer_alias_over_short_substring(portfolio_env, monkeypatch):
-    import bigas.portfolio as portfolio
+    from bigas.portfolio import project_aliases_map
 
-    monkeypatch.setitem(portfolio.DEFAULT_PROJECT_ALIASES, "VFA", ["road"])
+    base = dict(project_aliases_map())
+
+    def _aliases():
+        merged = dict(base)
+        merged["VFA"] = ["road"]
+        return merged
+
+    monkeypatch.setattr("bigas.portfolio.project_aliases_map", _aliases)
     assert resolve_project("review the roadpal PR") == "WAYW"
 
 
@@ -83,9 +90,9 @@ def test_ga4_only_configured_for_gpww(portfolio_env):
     assert err is None
 
     prop, key, err = resolve_ga4_property("sessions on vcfieldassistant")
-    assert prop is None
+    assert prop == "473559548"
     assert key == "VFA"
-    assert err and "No GA4 property" in err
+    assert err is None
 
 
 def test_passorfund_resolves_and_shared_property_filters_host(monkeypatch):
@@ -115,6 +122,24 @@ def test_ga4_hostname_constraint_strips_path_port_slash(monkeypatch):
     monkeypatch.setattr("bigas.portfolio.site_urls_for_project", fake_urls)
     assert ga4_hostname_constraint("POF") == "passorfund.com"
     assert ga4_hostname_constraint("FYDA") == "fyda.today"
+
+
+def test_ga4_env_overrides_portfolio_and_default_covers_unmapped(monkeypatch):
+    from bigas.portfolio import ga4_property_for_project, ga4_property_map
+
+    monkeypatch.setenv("BIGAS_GA4_PROPERTY_MAP", "GPWW:111")
+    monkeypatch.setenv("GA4_PROPERTY_ID", "999")
+    assert ga4_property_for_project("GPWW") == "111"
+    assert ga4_property_map()["DEFAULT"] == "999"
+    assert ga4_property_for_project("VFA") == "999"
+
+    monkeypatch.setenv("GA4_PROPERTY_ID", "")
+    monkeypatch.setenv("BIGAS_GA4_PROPERTY_MAP", "")
+    assert ga4_property_for_project("GPWW") == "473559548"
+    assert ga4_property_for_project("VFA") is None
+    _prop, key, err = resolve_ga4_property("sessions on vcfieldassistant")
+    assert key == "VFA"
+    assert err and "No GA4 property" in err
 
 
 def test_scrub_brand_from_analytics_question(portfolio_env):

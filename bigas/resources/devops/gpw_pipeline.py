@@ -4,12 +4,12 @@ This is separate from versioned ``prepare deploy PROJECT VERSION`` (a git
 branch such as ``staging-0.2.3`` merged to ``main``). A staging environment
 is a stack the chat can build, update, and tear down.
 
-Projects are listed in ``DEFAULT_STAGING_ENVS``. ``BIGAS_STAGING_ENV_MAP``
-(JSON object) adds or replaces entries. With one configured project,
-``prepare staging`` is enough. With several, name the key:
-``prepare staging GPW-PROD``.
+Projects come from ``default_staging_envs()`` (portfolio
+``staging_environments``). ``BIGAS_STAGING_ENV_MAP`` (JSON object) adds or
+replaces entries. With one configured project, ``prepare staging`` is enough.
+With several, name the key: ``prepare staging KEY``.
 
-GPW-PROD is the built-in entry: review ``develop`` against ``production``,
+Each entry reviews a candidate branch against ``production``,
 build staging from the live production image plus a database copy, then
 deploy only after a green rehearsal. Maintenance stays on until the
 post-deploy check is green.
@@ -67,19 +67,41 @@ def _gpw_workflows() -> Dict[str, str]:
     }
 
 
-DEFAULT_STAGING_ENVS: Dict[str, StagingEnv] = {
-    "GPW-PROD": StagingEnv(
-        project_key="GPW-PROD",
-        repo="Green-Promo-Wear-Global/GPW",
-        candidate_branch="develop",
-        production_branch="production",
-        staging_url="https://staging.greenpromowear.com",
-        production_url="https://store.greenpromowear.com",
-        workflows=_gpw_workflows(),
-    ),
-}
-
 _AUTOFIX_PHASES = {"update_staging", "deploy_production"}
+
+
+def _staging_env_from_spec(key: str, spec: Dict[str, Any]) -> Optional[StagingEnv]:
+    repo = str(spec.get("repo") or "").strip()
+    if not repo:
+        return None
+    workflows = spec.get("workflows")
+    if isinstance(workflows, dict) and workflows:
+        wf = {str(k): str(v) for k, v in workflows.items() if v}
+    else:
+        wf = _gpw_workflows()
+    return StagingEnv(
+        project_key=key,
+        repo=repo,
+        candidate_branch=str(spec.get("candidate_branch") or "develop").strip() or "develop",
+        production_branch=str(spec.get("production_branch") or "production").strip()
+        or "production",
+        staging_url=str(spec.get("staging_url") or "").strip(),
+        production_url=str(spec.get("production_url") or "").strip(),
+        workflows=wf,
+    )
+
+
+def default_staging_envs() -> Dict[str, StagingEnv]:
+    from bigas.portfolio import staging_environment_specs
+
+    configured: Dict[str, StagingEnv] = {}
+    for key, spec in staging_environment_specs().items():
+        env = _staging_env_from_spec(key, spec)
+        if env:
+            configured[key] = env
+    return configured
+
+
 _VERB_TO_COMMAND = {
     "prepare staging": "prepare_staging",
     "update staging": "update_staging",
@@ -140,8 +162,8 @@ def _env_from_mapping(key: str, item: Any) -> Optional[StagingEnv]:
 
 
 def staging_envs() -> Dict[str, StagingEnv]:
-    """Built-in staging environments, plus JSON overrides from BIGAS_STAGING_ENV_MAP."""
-    out = dict(DEFAULT_STAGING_ENVS)
+    """Portfolio staging environments, plus JSON overrides from BIGAS_STAGING_ENV_MAP."""
+    out = dict(default_staging_envs())
     raw = (os.environ.get("BIGAS_STAGING_ENV_MAP") or "").strip()
     if not raw:
         return out
@@ -158,6 +180,14 @@ def staging_envs() -> Dict[str, StagingEnv]:
         if env:
             out[env.project_key] = env
     return out
+
+
+def _default_staging_project_key() -> str:
+    """The only configured project, or empty when none or several are configured."""
+    envs = staging_envs()
+    if len(envs) == 1:
+        return next(iter(envs.keys()))
+    return ""
 
 
 def _owner_name(env: StagingEnv) -> tuple:
@@ -274,7 +304,7 @@ def _post(
         role="assistant",
         content=content.strip(),
         metadata=pipeline_metadata(
-            status=status, project_key=project_key or "GPW-PROD"
+            status=status, project_key=project_key or _default_staging_project_key()
         ),
     )
 
@@ -287,7 +317,7 @@ def _complete_progress(
     from bigas.resources.devops.progress_messages import complete_pipeline_progress
 
     complete_pipeline_progress(
-        _store(), thread_id, project_key=project_key or "GPW-PROD"
+        _store(), thread_id, project_key=project_key or _default_staging_project_key()
     )
 
 
@@ -335,9 +365,6 @@ def _require_staging_env(env: Optional[StagingEnv]) -> StagingEnv:
         return next(iter(configured.values()))
     if len(configured) == 0:
         raise ValueError("No staging environments are configured.")
-    gpw = configured.get("GPW-PROD")
-    if gpw is not None:
-        return gpw
     raise ValueError(
         "Staging environment is required when multiple projects are configured."
     )
@@ -1076,9 +1103,9 @@ def _same_rehearsal(rehearsal: Dict[str, Any], env: StagingEnv) -> bool:
     stored = _normalize_key(str(rehearsal.get("project_key") or ""))
     if stored:
         return stored == env.project_key
-    if len(staging_envs()) == 1:
-        return True
-    return env.project_key == "GPW-PROD"
+    # Records saved before project_key existed match only when one environment
+    # is configured. Do not attribute them to whichever key sorts first.
+    return len(staging_envs()) == 1
 
 
 def staging_stack_answers(env: StagingEnv) -> bool:

@@ -89,7 +89,7 @@ TOOL_TIERS: Dict[str, str] = {
     "notify_pr_merged": PROPOSE,
     "preview_marketing_email": PROPOSE,
     "progress_updates": PROPOSE,
-    "publish_passorfund_case_blog": PROPOSE,  # opens reviewable VFA + PoF content PRs; Discord notify
+    "publish_passorfund_case_blog": PROPOSE,  # opens reviewable ACME + PoF content PRs; Discord notify
     "release_ticket": PROPOSE,
     "review_and_comment_pr": PROPOSE,
     "run_qa": PROPOSE,

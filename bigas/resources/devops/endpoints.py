@@ -50,7 +50,7 @@ def check_deployment_risk_endpoint():
     Request JSON (all optional except one of repo or project_key when target is not in maps):
       {
         "repo": "owner/repo",
-        "project_key": "VFA",
+        "project_key": "ACME",
         "base_ref": "v1.2.0",
         "head_ref": "main",
         "github_token": "optional override"
@@ -80,7 +80,7 @@ def trigger_deployment_endpoint():
 
     Request JSON:
       {
-        "project_key": "VFA",
+        "project_key": "ACME",
         "repo": "owner/repo",
         "workflows": ["deploy-backend.yml", "deploy-web.yml"],
         "ref": "main",
@@ -431,8 +431,37 @@ def check_website_health_endpoint():
         return jsonify({"error": sanitize_error_message(str(e))}), 500
 
 
+def _trigger_deployment_description() -> str:
+    """Describe deploy targets from the portfolio, not example repos."""
+    from bigas.portfolio import deploy_repo_map, deploy_workflow_map, portfolio_key_phrase
+
+    keys = portfolio_key_phrase()
+    parts = [
+        "Trigger GitHub Actions deployment workflow(s) via workflow_dispatch. "
+        f"Always pass the project the user named ({keys}) — never a leftover pending project. "
+        "Skips backend, web, or app workflows that have no file changes vs the current prod tag."
+    ]
+    workflows = deploy_workflow_map()
+    multi = [key for key, names in workflows.items() if len(names) > 1]
+    if multi:
+        listed = ", ".join(f"{key} ({', '.join(workflows[key])})" for key in multi)
+        parts.append(f"Projects with more than one workflow: {listed}.")
+    repos = deploy_repo_map()
+    if repos:
+        listed = ", ".join(f"{key} dispatches on {repo}" for key, repo in repos.items())
+        parts.append(
+            "These projects dispatch on the mapped infra repo when portfolio deploy_repo "
+            f"or BIGAS_DEPLOY_REPO_MAP is set: {listed}."
+        )
+    parts.append("eas-preview-ios.yml only queues an iOS preview build.")
+    return " ".join(parts)
+
+
 def get_manifest():
     """Return the DevOps tools manifest for the combined MCP manifest."""
+    from bigas.portfolio import portfolio_key_phrase
+
+    keys = portfolio_key_phrase()
     return {
         "name": "DevOps Tools",
         "description": (
@@ -457,7 +486,7 @@ def get_manifest():
                         },
                         "project_key": {
                             "type": "string",
-                            "description": "Jira project key e.g. VFA (resolves repo from BIGAS_JIRA_PROJECT_REPO_MAP)",
+                            "description": "Portfolio project key (" + keys + "). Resolves the repo from the portfolio or BIGAS_JIRA_PROJECT_REPO_MAP.",
                         },
                         "base_ref": {
                             "type": "string",
@@ -472,18 +501,7 @@ def get_manifest():
             },
             {
                 "name": "trigger_deployment",
-                "description": (
-                    "Trigger GitHub Actions deployment workflow(s) via workflow_dispatch. "
-                    "Always pass the project the user named (BIG, VFA, GPWW, …) — never a "
-                    "leftover pending project. Skips backend, web, or app workflows that "
-                    "have no file changes vs the current prod tag. VFA runs separate "
-                    "backend and web workflows. BIG dispatches deploy.yml on mckort/bigas "
-                    "(Cloud Run). AURA dispatches deploy.yml and eas-preview-ios.yml on "
-                    "mckort/auralearn (Cloud Run, default branch master). "
-                    "eas-preview-ios.yml only queues an iOS preview build. "
-                    "GPWW/FYDA/REM/MYL dispatch deploy.yml on the VM infra "
-                    "repo when BIGAS_DEPLOY_REPO_MAP is set."
-                ),
+                "description": _trigger_deployment_description(),
                 "path": "/mcp/tools/trigger_deployment",
                 "method": "POST",
                 "parameters": {
@@ -491,7 +509,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Jira project key the user named (BIG, VFA, GPWW, …). Required.",
+                            "description": "Portfolio project key the user named (" + keys + "). Required.",
                         },
                         "repo": {
                             "type": "string",

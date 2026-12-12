@@ -76,7 +76,7 @@ class HotfixService:
         """
         Cherry-pick a merged staging PR for issue_key onto main and open a hotfix PR.
 
-        Chat / MCP: `@bigas hotfix VFA-123`
+        Chat / MCP: `@bigas hotfix ACME-123`
         """
         key = _issue_key_from_input(issue_key)
         from bigas.portfolio import project_key_from_issue_key

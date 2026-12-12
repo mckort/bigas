@@ -49,6 +49,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_PROJECT_BRANCH_MAPPING` | Optional |  | `` |  |
 | `BIGAS_PROJECT_LOCAL_PATH_MAP` | Optional |  | `` |  |
 | `BIGAS_PROJECT_NAME_MAP` | Optional |  | `` |  |
+| `BIGAS_PORTFOLIO_FILE` | Optional | Path to portfolio YAML (projects, billing, usage maps). Default ./bigas.portfolio.yaml when unset. | `./bigas.portfolio.yaml` | Copy bigas.portfolio.example.yaml or run scripts/discover_portfolio.py |
 | `BIGAS_PUBLIC_URL` | Optional |  | `https://example.com/bigas_public_url` |  |
 | `BIGAS_STORAGE` | Optional | Persistence backend — sqlite (default), firestore (Cloud Run), or memory (ephemeral tests). | `sqlite` |  |
 | `BIGAS_DATA_DIR` | Optional | Local data directory: SQLite and files when BIGAS_STORAGE=sqlite, and scheduler single-run locks under locks/. | `./data` |  |
@@ -109,6 +110,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `LLM_MODEL` | Secret |  | `` |  |
 | `OPENAI_API_KEY` | Secret |  | `` |  |
 | `STORAGE_BUCKET_NAME` | Secret |  | `` |  |
+| `BIGAS_PORTFOLIO_CONFIG` | Secret | Inline portfolio YAML or JSON (Cloud Run Secret Manager). Overrides BIGAS_PORTFOLIO_FILE when set. | `` | Paste bigas.portfolio.yaml contents into Secret Manager for production |
 
 ## Development (`development`)
 
@@ -144,6 +146,10 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | Variable | Kind | Help | Example | Where to get |
 | --- | --- | --- | --- | --- |
 | `EVAL_BASELINE_MODEL` | Optional |  | `` |  |
+| `EVAL_DEFAULT_COMPANY` | Optional | Optional override for the first fixture company name in eval packs. Falls back to EVAL_VFA_DEFAULT_COMPANY when unset. | `` |  |
+| `EVAL_DEFAULT_URL` | Optional | Optional override for the first fixture URL in eval packs. Falls back to EVAL_VFA_DEFAULT_URL when unset. | `https://example.com/eval_default_url` |  |
+| `EVAL_VFA_DEFAULT_COMPANY` | Optional | Legacy alias for EVAL_DEFAULT_COMPANY. Read when the new name is unset. | `` |  |
+| `EVAL_VFA_DEFAULT_URL` | Optional | Legacy alias for EVAL_DEFAULT_URL. Read when the new name is unset. | `https://example.com/eval_vfa_default_url` |  |
 | `EVAL_MODELS_PER_PROVIDER` | Optional |  | `` |  |
 | `EVAL_PACK_DIR` | Optional |  | `` |  |
 | `EVAL_PACK_SOURCE_REF` | Optional |  | `` |  |
@@ -151,8 +157,6 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `EVAL_STEP_MAX_TOKENS` | Optional |  | `your_eval_step_max_tokens_here` |  |
 | `EVAL_STORAGE_BUCKET` | Optional |  | `` |  |
 | `EVAL_TAVILY_API_KEY` | Optional |  | `your_eval_tavily_api_key_here` |  |
-| `EVAL_VFA_DEFAULT_COMPANY` | Optional |  | `` |  |
-| `EVAL_VFA_DEFAULT_URL` | Optional |  | `https://example.com/eval_vfa_default_url` |  |
 | `MODEL_EVAL_BUDGET_USD` | Optional |  | `` |  |
 | `MODEL_EVAL_DISCORD_WEBHOOK_URL` | Optional |  | `https://example.com/model_eval_discord_webhook_url` |  |
 | `MODEL_EVAL_JUDGE_MODEL` | Optional |  | `` |  |

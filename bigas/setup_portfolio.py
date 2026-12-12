@@ -111,7 +111,7 @@ def github_repo(remote_url: str) -> str:
 def suggest_key(directory: str, repo_name: str, used: set) -> str:
     """A board key the human is expected to shorten.
 
-    An already-short folder name (``VFA``, ``GPW-PROD``, ``bigas``) is kept.
+    An already-short folder name (``ACME``, ``STORE``, ``bigas``) is kept.
     A hyphenated repo becomes initials (``green-promo-wear`` → ``GPW``).
     Anything else is the repo name, uppercased, cut to 8 characters.
     """

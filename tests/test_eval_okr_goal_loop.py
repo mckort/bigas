@@ -24,7 +24,7 @@ class OkrGoalLoopPackTests(unittest.TestCase):
     def test_fixture_is_public_snapshot(self):
         evaluator = OkrGoalLoopEvaluator()
         fixture = evaluator.default_fixture()
-        self.assertEqual(fixture.company_name, "Green Promo Wear")
+        self.assertEqual(fixture.company_name, "Acme Shop")
         self.assertIn("sessions 43", fixture.input_text)
         self.assertNotIn("workspaceId", fixture.input_text)
         self.assertNotIn("companyId", fixture.input_text)

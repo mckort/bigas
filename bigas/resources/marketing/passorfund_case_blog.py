@@ -1,14 +1,14 @@
-"""Biweekly Pass or Fund → VC Field Assistant blog/memo PR job.
+"""Biweekly Pass or Fund case blog/memo PR job.
 
 Cloud Scheduler hits ``publish_passorfund_case_blog`` every Friday. In-app
 ``every_n_weeks`` (epoch 2026-12-04) keeps the real cadence every other Friday
 before the Monday newsletter. The job:
 
-1. Finds the latest published case on passorfund.com
-2. Loads the guest deal memo via authenticated VFA MCP (Pass or Fund workspace)
-3. Opens a VFA content PR that upserts ``passOrFundCases.ts`` (full memo)
-4. Opens a companion PoF allowlist PR so the CTA does not 404
-5. Posts Discord so Marcus can review / merge / deploy VFA
+1. Finds the latest published case on the Pass or Fund site
+2. Loads the guest deal memo via the configured MCP workspace
+3. Opens a content PR that upserts ``passOrFundCases.ts`` (full memo)
+4. Opens a companion allowlist PR so the CTA does not 404
+5. Posts Discord so the owner can review, merge, and deploy
 """
 
 from __future__ import annotations
@@ -42,8 +42,6 @@ VFA_CASES_PATH = "web/src/lib/passOrFundCases.ts"
 VFA_CASE_PAGE_PATH = "web/src/pages/PassOrFundCasePage.tsx"
 POF_CONFIG_PATH = "src/config/__init__.py"
 BRANCH_PREFIX = "bigas-pof-blog/"
-VFA_TICKET_KEY = (os.environ.get("POF_BLOG_VFA_TICKET") or "VFA-359").strip()
-POF_TICKET_KEY = (os.environ.get("POF_BLOG_POF_TICKET") or "POF-52").strip()
 
 _HTTP_TIMEOUT = 45
 _USER_AGENT = "BigasPassOrFundBlogJob/1.0"
@@ -184,8 +182,55 @@ def fetch_case_meta(slug: str, *, html: Optional[str] = None) -> PofCaseMeta:
     )
 
 
+def project_key_for_github_repo(repo: str) -> str:
+    """Portfolio project whose ``repo`` matches ``VFA_GITHUB_REPO`` or ``POF_GITHUB_REPO``."""
+    wanted = (repo or "").strip().lower()
+    if not wanted or "/" not in wanted:
+        raise PassOrFundBlogError(
+            f"GitHub repo {repo or '(empty)'} is not owner/name. "
+            "Set VFA_GITHUB_REPO or POF_GITHUB_REPO to a portfolio repo."
+        )
+    from bigas.portfolio import repo_map
+
+    matches = [
+        key
+        for key, mapped in repo_map().items()
+        if (mapped or "").strip().lower() == wanted
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise PassOrFundBlogError(
+            f"No portfolio project maps to {repo}. "
+            "Set the repo in bigas.portfolio.yaml or BIGAS_JIRA_PROJECT_REPO_MAP."
+        )
+    raise PassOrFundBlogError(
+        f"Multiple portfolio projects map to {repo}: {', '.join(matches)}."
+    )
+
+
+def vfa_project_key() -> str:
+    return project_key_for_github_repo(VFA_REPO)
+
+
+def pof_project_key() -> str:
+    return project_key_for_github_repo(POF_REPO)
+
+
+def vfa_ticket_key() -> str:
+    """Board ticket for the content PR. Env wins; otherwise the mapped project key."""
+    explicit = (os.environ.get("POF_BLOG_VFA_TICKET") or "").strip()
+    return explicit or vfa_project_key()
+
+
+def pof_ticket_key() -> str:
+    """Board ticket for the allowlist PR. Env wins; otherwise the mapped project key."""
+    explicit = (os.environ.get("POF_BLOG_POF_TICKET") or "").strip()
+    return explicit or pof_project_key()
+
+
 def passorfund_mcp_configured() -> bool:
-    """True when Pass or Fund VFA MCP URL and token are both set."""
+    """True when the Pass or Fund deal-memo MCP URL and token are both set."""
     url = (os.environ.get("VFA_PASSORFUND_MCP_URL") or os.environ.get("KOF_VFA_MCP_URL") or "").strip()
     token = (os.environ.get("VFA_PASSORFUND_MCP_TOKEN") or os.environ.get("KOF_VFA_MCP_TOKEN") or "").strip()
     return bool(url and token)
@@ -203,7 +248,7 @@ def _vfa_mcp_credentials() -> Tuple[str, str]:
 
 
 def call_vfa_mcp_json(tool: str, arguments: Dict[str, Any], *, timeout: int = 90) -> Dict[str, Any]:
-    """JSON-RPC tools/call against the hosted VFA MCP endpoint (URL already ends in /mcp)."""
+    """JSON-RPC tools/call against the hosted deal-memo MCP endpoint (URL already ends in /mcp)."""
     url, token = _vfa_mcp_credentials()
     payload = {
         "jsonrpc": "2.0",
@@ -224,9 +269,9 @@ def call_vfa_mcp_json(tool: str, arguments: Dict[str, Any], *, timeout: int = 90
             timeout=timeout,
         )
     except requests.RequestException as exc:
-        raise PassOrFundBlogError(f"{tool}: could not reach VC Field Assistant ({exc.__class__.__name__})") from exc
+        raise PassOrFundBlogError(f"{tool}: could not reach the deal-memo workspace ({exc.__class__.__name__})") from exc
     if resp.status_code >= 400:
-        raise PassOrFundBlogError(f"{tool}: HTTP {resp.status_code} from VC Field Assistant")
+        raise PassOrFundBlogError(f"{tool}: HTTP {resp.status_code} from the deal-memo workspace")
     try:
         body = resp.json()
     except ValueError as exc:
@@ -288,7 +333,7 @@ def resolve_vfa_company(company_name: str) -> Tuple[str, str]:
     pick = (exact or prefix or [None])[0]
     if not pick:
         raise PassOrFundBlogError(
-            f"No VC Field Assistant company named {company_name!r} in the Pass or Fund workspace"
+            f"No company named {company_name!r} in the Pass or Fund workspace"
         )
     company_id = str(pick.get("id") or pick.get("companyId") or "").strip()
     name = str(pick.get("name") or pick.get("companyName") or company_name).strip()
@@ -344,7 +389,7 @@ def fetch_full_deal_memo(company_id: str, company_name: str) -> List[MemoSection
     )
     if not payload.get("memo") and not payload.get("sections"):
         raise PassOrFundBlogError(
-            f"No deal memo yet for {company_name!r} — guest must generate it in VC Field Assistant"
+            f"No deal memo yet for {company_name!r} — guest must generate it in the deal-memo workspace"
         )
     return memo_sections_from_payload(payload)
 
@@ -521,22 +566,29 @@ def upsert_pof_allowlist(existing: str, slug: str, utm_campaign: str) -> str:
 
 
 def resolve_vfa_pr_base() -> str:
-    lookup = lookup_board_release_defaults("VFA")
+    project_key = vfa_project_key()
+    lookup = lookup_board_release_defaults(project_key)
     pr_base = str(lookup.get("pr_base") or "").strip()
     forbidden = {str(x).strip() for x in (lookup.get("forbidden_pr_bases") or []) if str(x).strip()}
     if not pr_base:
-        raise PassOrFundBlogError("lookup_board_releases returned no pr_base for VFA")
+        raise PassOrFundBlogError(
+            f"lookup_board_releases returned no pr_base for {project_key}"
+        )
     if pr_base in forbidden:
-        raise PassOrFundBlogError(f"VFA pr_base {pr_base!r} is forbidden (released or PR-locked)")
+        raise PassOrFundBlogError(
+            f"{project_key} pr_base {pr_base!r} is forbidden (released or PR-locked)"
+        )
     if pr_base in ("main", "master"):
         raise PassOrFundBlogError(
-            f"VFA pr_base unexpectedly {pr_base!r}; refuse opening a feature content PR onto production"
+            f"{project_key} pr_base unexpectedly {pr_base!r}; "
+            "refuse opening a feature content PR onto production"
         )
     return pr_base
 
 
 def resolve_pof_pr_base(client: GitHubActionsClient) -> str:
-    lookup = lookup_board_release_defaults("POF")
+    project_key = pof_project_key()
+    lookup = lookup_board_release_defaults(project_key)
     pr_base = str(lookup.get("pr_base") or "").strip()
     forbidden = {str(x).strip() for x in (lookup.get("forbidden_pr_bases") or []) if str(x).strip()}
     if pr_base and pr_base not in forbidden:
@@ -721,10 +773,13 @@ def publish_passorfund_case_blog(
         vfa_files[VFA_CASE_PAGE_PATH] = updated_page
 
     branch = _branch_name(meta.slug)
-    vfa_title = f"{VFA_TICKET_KEY}: Publish Pass or Fund case {meta.company} ({meta.published_on})"
+    content_key = vfa_project_key()
+    content_ticket = vfa_ticket_key()
+    allow_ticket = pof_ticket_key()
+    vfa_title = f"{content_ticket}: Publish Pass or Fund case {meta.company} ({meta.published_on})"
     vfa_body = "\n".join(
         [
-            VFA_TICKET_KEY,
+            content_ticket,
             "",
             "## Summary",
             f"- Bigas biweekly job (BIG-220): add/update `/passorfund/{meta.slug}` + `/blog/{meta.slug}`",
@@ -734,7 +789,7 @@ def publish_passorfund_case_blog(
             "## Deploy",
             "1. Review + merge into staging",
             "2. Prepare-deploy / merge to main when ready",
-            "3. Deploy VC Field Assistant (Marcus)",
+            "3. Deploy the content site",
             "4. Merge the companion Pass or Fund allowlist PR before the newsletter CTA goes out",
         ]
     )
@@ -758,7 +813,7 @@ def publish_passorfund_case_blog(
 
     if dry_run:
         result["summary"] = (
-            f"Dry run: would open VFA PR for {meta.company} ({meta.slug}) "
+            f"Dry run: would open {content_key} PR for {meta.company} ({meta.slug}) "
             f"with {len(sections)} memo sections onto `{vfa_base}`."
         )
         result["preview"] = {
@@ -771,7 +826,7 @@ def publish_passorfund_case_blog(
     if updated_cases == existing_cases and VFA_CASE_PAGE_PATH not in vfa_files:
         result["status"] = "unchanged"
         result["summary"] = (
-            f"{meta.company} ({meta.slug}) already has the same content on `{vfa_base}`; no VFA PR opened."
+            f"{meta.company} ({meta.slug}) already has the same content on `{vfa_base}`; no {content_key} PR opened."
         )
         _discord_notify(
             f"Pass or Fund blog job: `{meta.slug}` already up to date on `{vfa_base}` — nothing to deploy.",
@@ -802,17 +857,17 @@ def publish_passorfund_case_blog(
                 repo=POF_REPO,
                 base_branch=pof_base,
                 new_branch_name=branch,
-                title=f"{POF_TICKET_KEY}: Allow VFA memo CTA for {meta.company}",
+                title=f"{allow_ticket}: Allow {content_key} memo CTA for {meta.company}",
                 body="\n".join(
                     [
-                        POF_TICKET_KEY,
+                        allow_ticket,
                         "",
                         "## Summary",
                         f"- Add `{meta.slug}` → `{meta.utm_campaign}` to `_VFA_MEMO_UTM_BY_SLUG`",
-                        f"- Pair with VFA PR: {vfa_pr.get('html_url') or '(pending)'}",
-                        f"- Parent automation: BIG-220 / {VFA_TICKET_KEY}",
+                        f"- Pair with {content_key} PR: {vfa_pr.get('html_url') or '(pending)'}",
+                        f"- Parent automation: BIG-220 / {content_ticket}",
                         "",
-                        "Merge **after** VC Field Assistant has deployed the case page, "
+                        "Merge **after** the content site has deployed the case page, "
                         "so the newsletter / site CTA does not 404.",
                     ]
                 ),
@@ -826,18 +881,20 @@ def publish_passorfund_case_blog(
     vfa_url = (vfa_pr or {}).get("html_url") or ""
     pof_url = (pof_pr or {}).get("html_url") if isinstance(pof_pr, dict) else ""
     lines = [
-        f"**Pass or Fund → VFA blog job** ({meta.published_on})",
+        f"**Pass or Fund → {content_key} blog job** ({meta.published_on})",
         f"Case: **{meta.company}** — `{meta.slug}` ({len(sections)} memo sections)",
-        f"VFA PR (`{vfa_base}`): {vfa_url or '(none)'}",
+        f"{content_key} PR (`{vfa_base}`): {vfa_url or '(none)'}",
     ]
     if pof_url:
         lines.append(f"PoF allowlist PR: {pof_url}")
-    lines.append("Review → merge staging → deploy VFA, then merge PoF allowlist before the newsletter.")
+    lines.append(
+        f"Review → merge staging → deploy {content_key}, then merge the allowlist before the newsletter."
+    )
     notified = _discord_notify("\n".join(lines), post=post_to_discord_flag)
     result["discord_notified"] = notified
     result["status"] = "ok"
     result["summary"] = (
-        f"Opened VFA PR for {meta.company} ({meta.slug}) onto `{vfa_base}`"
+        f"Opened {content_key} PR for {meta.company} ({meta.slug}) onto `{vfa_base}`"
         + (f"; PoF allowlist PR ready" if pof_url else "")
         + "."
     )

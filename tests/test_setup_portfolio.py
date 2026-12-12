@@ -153,9 +153,8 @@ def test_roundtrip_keeps_deploy_repo_and_release():
 def test_example_portfolio_loads():
     text = Path("docs/portfolio.example.yaml").read_text(encoding="utf-8")
     projects = load_portfolio(text)
-    assert [project.key for project in projects] == ["ACME", "AURA", "SITE", "VFA"]
+    assert [project.key for project in projects] == ["ACME", "LEARN", "SITE"]
     assert projects[2].deploy_repo == "acme/infra"
-    assert projects[3].release == "staging"
     assert projects[1].branch == "master"
 
 

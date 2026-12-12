@@ -5,7 +5,14 @@ import os
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
-from bigas.portfolio import DEFAULT_SITE_TO_PROJECT, parse_csv_map, repo_map, resolve_project
+from bigas.portfolio import (
+    deploy_repo_map,
+    deploy_workflow_map,
+    parse_csv_map,
+    repo_map,
+    resolve_project,
+    site_to_project_map,
+)
 
 
 RISKY_PATH_PATTERNS: tuple[str, ...] = (
@@ -26,22 +33,6 @@ RISKY_PATH_PATTERNS: tuple[str, ...] = (
     "poetry.lock",
 )
 
-# Used when BIGAS_DEPLOY_WORKFLOW_MAP is unset or omits a project.
-DEFAULT_WORKFLOW_MAP: Dict[str, List[str]] = {
-    "VFA": ["deploy-backend.yml", "deploy-web.yml"],
-    "BIG": ["deploy.yml"],
-    "FRI": ["deploy.yml"],
-    "AURA": ["deploy.yml", "eas-preview-ios.yml"],
-    "POF": ["deploy.yml"],
-}
-
-# VM portfolio sites dispatch deploy.yml on the shared infra repo (override via BIGAS_DEPLOY_REPO_MAP).
-DEFAULT_DEPLOY_REPO_MAP: Dict[str, str] = {
-    "FRI": "mckort/gcp-single-vm-webstack",
-    "POF": "mckort/gcp-single-vm-webstack",
-}
-
-
 @dataclass(frozen=True)
 class DeployTarget:
     project_key: str
@@ -57,7 +48,9 @@ class DeployTarget:
 
 
 def _workflow_map() -> Dict[str, List[str]]:
-    out: Dict[str, List[str]] = {key: list(names) for key, names in DEFAULT_WORKFLOW_MAP.items()}
+    out: Dict[str, List[str]] = {
+        key: list(names) for key, names in deploy_workflow_map().items()
+    }
     raw = (os.environ.get("BIGAS_DEPLOY_WORKFLOW_MAP") or "").strip()
     if not raw:
         return out
@@ -74,7 +67,7 @@ def _workflow_map() -> Dict[str, List[str]]:
 
 
 def _deploy_repo_map() -> Dict[str, str]:
-    out = dict(DEFAULT_DEPLOY_REPO_MAP)
+    out = dict(deploy_repo_map())
     parsed = parse_csv_map(os.environ.get("BIGAS_DEPLOY_REPO_MAP") or "")
     out.update({k.upper(): v.strip() for k, v in parsed.items() if (v or "").strip()})
     return out
@@ -83,7 +76,8 @@ def _deploy_repo_map() -> Dict[str, str]:
 def _site_urls_for_project(project_key: str) -> List[str]:
     key = (project_key or "").strip().upper()
     urls: List[str] = []
-    for host, mapped in DEFAULT_SITE_TO_PROJECT.items():
+    sites = site_to_project_map()
+    for host, mapped in sites.items():
         if mapped == key and not host.startswith("www."):
             urls.append(f"https://{host}")
     extra = (os.environ.get("MONITOR_URLS") or "").split(",")
@@ -92,7 +86,7 @@ def _site_urls_for_project(project_key: str) -> List[str]:
         if not u:
             continue
         host = u.lower().replace("https://", "").replace("http://", "").split("/")[0]
-        if DEFAULT_SITE_TO_PROJECT.get(host) == key or DEFAULT_SITE_TO_PROJECT.get(f"www.{host}") == key:
+        if sites.get(host) == key or sites.get(f"www.{host}") == key:
             if u not in urls:
                 urls.append(u if u.startswith("http") else f"https://{u}")
     return urls
@@ -110,7 +104,8 @@ def resolve_deploy_target(
         key = resolve_project(site_or_text) or ""
     if not key and site_or_text:
         blob = site_or_text.lower()
-        for host, mapped in DEFAULT_SITE_TO_PROJECT.items():
+        sites = site_to_project_map()
+        for host, mapped in sites.items():
             if host.replace("www.", "") in blob or host in blob:
                 key = mapped
                 break

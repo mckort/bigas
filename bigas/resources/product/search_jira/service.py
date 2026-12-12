@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Sequence
 
-from bigas.portfolio import DEFAULT_PROJECT_ALIASES, jira_project_keys, normalize_project_key
+from bigas.portfolio import jira_project_keys, normalize_project_key, project_aliases_map
 from bigas.resources.product.create_release_notes.jira_client import (
     JiraClient,
     JiraConfig,
@@ -37,7 +37,7 @@ class SearchJiraError(RuntimeError):
 
 def allowed_project_keys() -> List[str]:
     keys = list(jira_project_keys())
-    for key in DEFAULT_PROJECT_ALIASES:
+    for key in project_aliases_map():
         if key not in keys:
             keys.append(key)
     return keys

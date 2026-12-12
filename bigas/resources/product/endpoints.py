@@ -130,10 +130,10 @@ def create_release_notes():
       {
         "fix_version": "1.1.0",
         "jql_extra": "AND statusCategory = Done",
-        "project_key": "VFA",
-        "project_keys": ["VFA", "WAYW"]
+        "project_key": "ACME",
+        "project_keys": ["ACME", "WAYW"]
       }
-      (jql_extra / project_key(s) optional; default uses JIRA_PROJECT_KEY from env, supports "VFA,WAYW")
+      (jql_extra / project_key(s) optional; default uses JIRA_PROJECT_KEY from env, supports "ACME,WAYW")
     """
     data = request.json or {}
     is_valid, error_msg = validate_request_data(data, required_fields=["fix_version"])
@@ -222,14 +222,14 @@ def cherry_pick_hotfix():
 
     Request JSON:
       {
-        "issue_key": "VFA-123",
-        "repo": "mckort/vcfieldassistant",
+        "issue_key": "ACME-123",
+        "repo": "acme/shop",
         "staging_branch": "staging",
         "production_branch": "main",
         "use_workflow": true
       }
 
-    Chat: `@bigas hotfix VFA-123`
+    Chat: `@bigas hotfix ACME-123`
     """
     data = request.json or {}
     is_valid, error_msg = validate_request_data(data, required_fields=["issue_key"])
@@ -270,7 +270,7 @@ def progress_updates():
     (Jira or the internal board).
     Request JSON (optional):
       { "days": 7, "post_to_discord": true, "post_to_chat": true, "jql_extra": "...",
-        "project_keys": ["VFA","WAYW"], "group_by": "label", "ignore_labels": ["customer-request"] }
+        "project_keys": ["ACME","WAYW"], "group_by": "label", "ignore_labels": ["customer-request"] }
     Default jql_extra is "AND statusCategory = Done". Specify the period with `days` (default 7).
     group_by=label groups by remaining ticket labels (Unlabeled bucket; customer-request ignored by default).
     When chat is enabled, the same message is posted to the Product Manager thread.
@@ -569,7 +569,7 @@ def generate_weekly_x_post():
         "post_to_discord": true,
         "post_to_chat": true,
         "dry_run": false,
-        "project_keys": ["BIG", "VFA"]
+        "project_keys": ["BIG", "ACME"]
       }
     """
     data = request.json or {}
@@ -891,7 +891,7 @@ def update_ticket():
 
     Request JSON:
       {
-        "issue_key": "VFA-48",
+        "issue_key": "ACME-48",
         "status": "Final Review",
         "description": "Updated markdown body",
         "up_next": true,
@@ -1011,8 +1011,8 @@ def lookup_ticket():
     Request JSON:
       {
         "issue_key": "BIG-15 to BIG-18",
-        "issue_keys": ["GPWW-3", "GPWW-4"],
-        "project_key": "GPWW"
+        "issue_keys": ["SHOP-3", "SHOP-4"],
+        "project_key": "SHOP"
       }
 
     At least one of issue_key / issue_keys or project_key is required.
@@ -1069,7 +1069,7 @@ def lookup_board_releases():
     """
     Return board releases and the default unreleased version for a project.
 
-    Request JSON: { "project_key": "VFA" }
+    Request JSON: { "project_key": "ACME" }
     """
     data = request.json or {}
     project_key = str(data.get("project_key") or "").strip().upper()
@@ -1088,8 +1088,8 @@ def fetch_github_activity_endpoint():
     Read-only GitHub commits and merged PRs since a date. Never posts to Discord/chat.
 
     Request JSON:
-      { "project_key": "VFA", "since": "2026-08-17", "include_prs": true }
-      or { "repo": "mckort/vcfieldassistant", "days": 14 }
+      { "project_key": "ACME", "since": "2026-08-17", "include_prs": true }
+      or { "repo": "acme/shop", "days": 14 }
     """
     data = request.json or {}
     project_key = str(data.get("project_key") or "").strip() or None
@@ -1328,13 +1328,13 @@ def jira_status_automation():
 
     Body (flexible):
       {
-        "issue_key": "VFA-1",
+        "issue_key": "ACME-1",
         "to_status": "Research and describe (AI)",
         "from_status": "To Do",
         "idempotency_key": "optional-unique-id",
         "sync": true
       }
-    Or Jira-shaped: { "issue": { "key": "VFA-1", "fields": { "status": { "name": "..." } } } }
+    Or Jira-shaped: { "issue": { "key": "ACME-1", "fields": { "status": { "name": "..." } } } }
 
     Prefer "sync": true on Cloud Run (background threads are best-effort).
     Without sync, response is 202 + job_id; poll jira_status_automation_job.
@@ -1455,6 +1455,11 @@ def jira_status_automation_job():
 
 def get_manifest():
     """Returns the manifest for the product tools."""
+    from bigas.chat.jira_formatting import lookup_board_releases_tool_description
+    from bigas.portfolio import portfolio_key_phrase, versioned_release_subject
+
+    keys = portfolio_key_phrase()
+    release_subject = versioned_release_subject()
     manifest = {
         "name": "Product Tools",
         "description": "Tools for product management.",
@@ -1475,11 +1480,11 @@ def get_manifest():
                     "properties": {
                         "fix_version": {"type": "string", "description": "Jira Fix Version, e.g. 1.1.0"},
                         "jql_extra": {"type": "string", "description": "Optional extra JQL. Do not use statusCategory = Done — Final approval is part of the shipped cut."},
-                        "project_key": {"type": "string", "description": "Optional single Jira project key override (e.g. VFA)"},
+                        "project_key": {"type": "string", "description": "Optional single portfolio project key override"},
                         "project_keys": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Optional Jira project keys override (e.g. [\"VFA\",\"WAYW\"]). Defaults to JIRA_PROJECT_KEY env (supports comma-separated)."
+                            "description": "Optional portfolio project keys override. Defaults to the configured portfolio (or JIRA_PROJECT_KEY when set)."
                         },
                         "create_github_release": {
                             "type": "boolean",
@@ -1505,13 +1510,13 @@ def get_manifest():
             },
             {
                 "name": "cherry_pick_hotfix",
-                "description": "Cherry-pick a merged staging PR for a Jira issue onto main and open a hotfix PR. Chat: @bigas hotfix VFA-123",
+                "description": "Cherry-pick a merged staging PR for a Jira issue onto main and open a hotfix PR. Chat: @bigas hotfix ACME-123",
                 "path": "/mcp/tools/cherry_pick_hotfix",
                 "method": "POST",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "issue_key": {"type": "string", "description": "Jira issue key, e.g. VFA-123"},
+                        "issue_key": {"type": "string", "description": "Jira issue key, e.g. ACME-123"},
                         "repo": {"type": "string", "description": "Optional owner/repo override"},
                         "staging_branch": {"type": "string", "description": "Staging branch (default from PROJECT_BRANCH_MAPPING)"},
                         "production_branch": {"type": "string", "description": "Production branch (default main or repo map)"},
@@ -1526,7 +1531,7 @@ def get_manifest():
             },
             {
                 "name": "progress_updates",
-                "description": "Generate a team progress update from issues moved to Done in the last N days (Jira or the internal board). Optional Discord and Product Manager chat post. Set group_by=label to group by ticket labels (ignores customer-request by default, Unlabeled bucket). Do not invent product-area headings. Specify days (default 7). Uses jql_extra default AND statusCategory = Done on Jira. Supports project_keys or JIRA_PROJECT_KEY=VFA,WAYW.",
+                "description": "Generate a team progress update from issues moved to Done in the last N days (Jira or the internal board). Optional Discord and Product Manager chat post. Set group_by=label to group by ticket labels (ignores customer-request by default, Unlabeled bucket). Do not invent product-area headings. Specify days (default 7). Uses jql_extra default AND statusCategory = Done on Jira. Supports project_keys or JIRA_PROJECT_KEY=ACME,WAYW.",
                 "path": "/mcp/tools/progress_updates",
                 "method": "POST",
                 "parameters": {
@@ -1609,7 +1614,7 @@ def get_manifest():
                         "project_keys": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Optional board project keys to include (e.g. GPWW, VFA).",
+                            "description": "Optional board project keys to include (e.g. SHOP, ACME).",
                         },
                     },
                 },
@@ -1741,7 +1746,7 @@ def get_manifest():
                 "description": (
                     "List queued social posts from /social-posts (project, channel, status filters). "
                     "Does not publish. Use update_social_post to edit text/schedule or set status "
-                    "paused/cancelled. Prefer project_key=VFA or BIG when cleaning a catalog."
+                    "paused/cancelled. Prefer project_key=ACME or BIG when cleaning a catalog."
                 ),
                 "path": "/mcp/tools/list_social_posts",
                 "method": "POST",
@@ -1750,7 +1755,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Optional board project key filter (e.g. VFA, BIG)",
+                            "description": "Optional board project key filter (e.g. ACME, BIG)",
                         },
                         "channel": {
                             "type": "string",
@@ -1884,7 +1889,7 @@ def get_manifest():
                     "Optional status sets the board column (e.g. \"Final Review\" or "
                     "\"Final approval (manual)\"). "
                     "Returns fix_version when the board stamps a default release; "
-                    "use that as the VFA PR base (staging-<version>)."
+                    "use that as the PR base for " + release_subject + " (staging-<version>)."
                 ),
                 "path": "/mcp/tools/create_ticket",
                 "method": "POST",
@@ -1893,7 +1898,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Jira project key, e.g. BIG, VFA, WAYW",
+                            "description": "Portfolio project key (" + keys + ")",
                         },
                         "summary": {
                             "type": "string",
@@ -1932,7 +1937,7 @@ def get_manifest():
                         "parent_epic_key": {
                             "type": "string",
                             "description": (
-                                "Optional existing Epic key only (e.g. GPWW-2). "
+                                "Optional existing Epic key only (e.g. SHOP-2). "
                                 "Omit this field to create a standalone Task/Bug/Feature/Improvement — that is the default. "
                                 "Do not pass a Task, Bug, Feature, or Improvement key or guess a parent."
                             ),
@@ -1976,7 +1981,7 @@ def get_manifest():
                     "properties": {
                         "issue_key": {
                             "type": "string",
-                            "description": "Ticket key, e.g. VFA-48",
+                            "description": "Ticket key, e.g. ACME-48",
                         },
                         "status": {
                             "type": "string",
@@ -2140,7 +2145,7 @@ def get_manifest():
                         },
                         "project_key": {
                             "type": "string",
-                            "description": "Project whose open Epics should be listed, e.g. GPWW.",
+                            "description": "Project whose open Epics should be listed, e.g. SHOP.",
                         },
                         "include_description": {
                             "type": "boolean",
@@ -2160,17 +2165,7 @@ def get_manifest():
             },
             {
                 "name": "lookup_board_releases",
-                "description": (
-                    "Required before opening a VFA pull request. Returns pr_base "
-                    "(current unreleased staging-x.y.z), forbidden_pr_bases "
-                    "(released or PR-locked cuts — never open or push there), and "
-                    "releases[].released / releases[].pr_locked. Use pr_base. Ignore "
-                    "ticket fix_version when that version is released or pr_locked, "
-                    "unless the PR is a labeled hotfix. Do not guess from git "
-                    "staging-* branches or the current checkout. If this tool is "
-                    "unavailable, fail closed with `gh release list` instead of "
-                    "targeting a released or PR-locked branch."
-                ),
+                "description": lookup_board_releases_tool_description(),
                 "path": "/mcp/tools/lookup_board_releases",
                 "method": "POST",
                 "parameters": {
@@ -2178,7 +2173,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Board project key, e.g. VFA or BIG.",
+                            "description": "Portfolio project key (" + keys + ").",
                         },
                     },
                     "required": ["project_key"],
@@ -2189,7 +2184,7 @@ def get_manifest():
                 "description": (
                     "Read-only GitHub commits and merged PRs since a date (or last N days). "
                     "Use this to answer what launched, shipped, or changed. "
-                    "Pass project_key (e.g. VFA) or repo (owner/repo). "
+                    "Pass project_key (" + keys + ") or repo (owner/repo). "
                     "Does not post to Discord or chat."
                 ),
                 "path": "/mcp/tools/fetch_github_activity",
@@ -2199,7 +2194,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Jira/board project key, e.g. VFA. Resolves the mapped GitHub repo.",
+                            "description": "Portfolio project key (" + keys + "). Resolves the mapped GitHub repo.",
                         },
                         "repo": {
                             "type": "string",
@@ -2244,7 +2239,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Board project key, e.g. BIG or VFA.",
+                            "description": "Portfolio project key (" + keys + ").",
                         },
                         "dry_run": {
                             "type": "boolean",
@@ -2269,7 +2264,7 @@ def get_manifest():
                     "Search the internal board (or Jira) with JQL when the user described a "
                     "filter instead of issue keys (status, type, text, assignee, labels, up_next). "
                     "Write the JQL yourself. Results are limited to portfolio projects "
-                    "(VFA, BIG, AURA, WAYW, GPWW, GPW-PROD, FYDA, MYL, FRI, REM, POF, …). "
+                    "(" + keys + "). "
                     "Never use SHARED or SHARED_VM as a board project key. "
                     "Outside agents: include project_key, an issue key, or repo in the call. "
                     "Use lookup_ticket when the user named keys or a range (BIG-15 to BIG-18). "
@@ -2292,7 +2287,7 @@ def get_manifest():
                         "project_key": {
                             "type": "string",
                             "description": (
-                                "Portfolio project key (e.g. GPW-PROD, VFA). "
+                                "Portfolio project key (" + keys + "). "
                                 "Scopes search to this project when JQL has no project clause. "
                                 "Must match any project = clause in JQL."
                             ),
@@ -2337,7 +2332,7 @@ def get_manifest():
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "issue_key": {"type": "string", "description": "Jira issue key, e.g. VFA-1"},
+                            "issue_key": {"type": "string", "description": "Jira issue key, e.g. ACME-1"},
                             "to_status": {"type": "string", "description": "Status the issue was moved into"},
                             "from_status": {"type": "string"},
                             "idempotency_key": {"type": "string"},

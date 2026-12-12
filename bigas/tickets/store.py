@@ -73,9 +73,9 @@ def _apply_legacy_board_name_migrations(
     by_project: Dict[str, Dict[str, Any]],
     update_board,
 ) -> None:
-    from bigas.portfolio import board_name_migration_target, jira_project_keys
+    from bigas.portfolio import board_name_migration_target, known_project_keys
 
-    for key in jira_project_keys():
+    for key in known_project_keys():
         norm_key = (key or "").strip().upper()
         board = by_project.get(norm_key)
         if not board:
@@ -649,7 +649,7 @@ class MemoryTicketStore:
             return dict(board)
 
     def ensure_default_boards(self, user_id: str) -> List[Dict[str, Any]]:
-        from bigas.portfolio import board_name_for_project, jira_project_keys
+        from bigas.portfolio import board_name_for_project, known_project_keys
 
         existing = self.list_boards(user_id)
         by_project = {
@@ -661,7 +661,7 @@ class MemoryTicketStore:
 
         if not existing:
             self.create_board(user_id, name="Personal tasks", project_key=None)
-            for key in jira_project_keys() or ["VFA", "BIG"]:
+            for key in known_project_keys():
                 norm_key = (key or "").strip().upper()
                 if norm_key:
                     self.create_board(
@@ -674,7 +674,7 @@ class MemoryTicketStore:
         if not has_personal:
             self.create_board(user_id, name="Personal tasks", project_key=None)
 
-        for key in jira_project_keys():
+        for key in known_project_keys():
             norm_key = (key or "").strip().upper()
             if norm_key and norm_key not in by_project:
                 board = self.create_board(
@@ -1406,7 +1406,7 @@ class FirestoreTicketStore:
         return board
 
     def ensure_default_boards(self, user_id: str) -> List[Dict[str, Any]]:
-        from bigas.portfolio import board_name_for_project, jira_project_keys
+        from bigas.portfolio import board_name_for_project, known_project_keys
 
         existing = self.list_boards(user_id)
         by_project = {
@@ -1418,7 +1418,7 @@ class FirestoreTicketStore:
 
         if not existing:
             self.create_board(user_id, name="Personal tasks", project_key=None)
-            for key in jira_project_keys() or ["VFA", "BIG"]:
+            for key in known_project_keys():
                 norm_key = (key or "").strip().upper()
                 if norm_key:
                     self.create_board(
@@ -1431,7 +1431,7 @@ class FirestoreTicketStore:
         if not has_personal:
             self.create_board(user_id, name="Personal tasks", project_key=None)
 
-        for key in jira_project_keys():
+        for key in known_project_keys():
             norm_key = (key or "").strip().upper()
             if norm_key and norm_key not in by_project:
                 board = self.create_board(

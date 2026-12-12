@@ -1,4 +1,4 @@
-"""VC Field Assistant living-analysis eval via a YAML pack (no product HTTP API)."""
+"""Product living-analysis eval via a YAML pack (no product HTTP API)."""
 from __future__ import annotations
 
 import os
@@ -61,13 +61,21 @@ class PackEvaluator(BaseUseCaseEvaluator):
         if not raws and self.pack.fixture:
             raws = [self.pack.fixture]
         if not raws:
-            raws = [{"company": "VC Field Assistant", "url": "https://vcfieldassistant.com"}]
+            raws = [{"company": "Acme Product", "url": "https://product.example.com"}]
         fixtures: List[EvalFixture] = []
         for index, raw in enumerate(raws):
             data = dict(raw)
             if index == 0:
-                company = (os.environ.get("EVAL_VFA_DEFAULT_COMPANY") or "").strip()
-                url = (os.environ.get("EVAL_VFA_DEFAULT_URL") or "").strip()
+                company = (
+                    os.environ.get("EVAL_DEFAULT_COMPANY")
+                    or os.environ.get("EVAL_VFA_DEFAULT_COMPANY")
+                    or ""
+                ).strip()
+                url = (
+                    os.environ.get("EVAL_DEFAULT_URL")
+                    or os.environ.get("EVAL_VFA_DEFAULT_URL")
+                    or ""
+                ).strip()
                 if company:
                     data["company"] = company
                 if url:

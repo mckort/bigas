@@ -1,4 +1,4 @@
-# Thin caller for product repos (VFA, WAYW, GPWW, FYDA, MYL, REM, FRI / frimaninvestments, AURA / auralearn, …).
+# Thin caller for product repos (ACME, WAYW, SHOP, ADVA, DEED, REM, INVEST / frimaninvestments, LEARN / auralearn, …).
 # Copy this file to `.github/workflows/pr-review.yml` in the product repo.
 # Pin the reusable workflow to your Bigas fork at a full commit SHA — never @main.
 # scripts/connect_repo.py sets this from BIGAS_WORKFLOW_SOURCE (your clone's origin + HEAD).

@@ -17,9 +17,9 @@ a PR, deploys, tags and opens the next version.
 4. ``mode``: the same setting as ``PROJECT_BRANCH_MAPPING=KEY:staging``.
    New work targets ``staging-<version>``. Prepare deploy reviews that cut
    and merges it to the production branch. No GitHub ruleset: private repos
-   on a free account cannot have one, and VC Field Assistant does not use one.
+   on a free account cannot have one, and ACME does not use one.
 
-Projects with a staging-rehearsal environment (GPW-PROD) or a versioned
+Projects with a staging-rehearsal environment (STORE) or a versioned
 ``PROJECT_BRANCH_MAPPING`` entry in env are already in production.
 """
 from __future__ import annotations

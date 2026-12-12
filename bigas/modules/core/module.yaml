@@ -187,6 +187,10 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: BIGAS_PORTFOLIO_FILE
+    example: ./bigas.portfolio.yaml
+    help: Path to portfolio YAML (projects, billing, usage maps). Default ./bigas.portfolio.yaml when unset.
+    where_to_get: Copy bigas.portfolio.example.yaml or run scripts/discover_portfolio.py
   - name: BIGAS_PUBLIC_URL
     example: ''
     help: ''
@@ -428,6 +432,10 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: BIGAS_PORTFOLIO_CONFIG
+    example: ''
+    help: Inline portfolio YAML or JSON (Cloud Run Secret Manager). Overrides BIGAS_PORTFOLIO_FILE when set.
+    where_to_get: Paste bigas.portfolio.yaml contents into Secret Manager for production
 needs_cloud: true
 needs_public_url: false
 schedules:

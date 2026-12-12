@@ -1,109 +1,97 @@
 """Portfolio of Jira projects, GitHub repos, sites, and GA4 properties."""
 from __future__ import annotations
 
+import os
 import re
-from typing import Dict, List, Optional, Tuple
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
-DEFAULT_PROJECT_ALIASES: Dict[str, List[str]] = {
-    "VFA": ["vcfieldassistant", "vc field assistant", "vcfield"],
-    "WAYW": ["roadpal", "waywiser", "wayw"],
-    "BIG": ["bigas"],
-    "REM": ["remotebrief", "remote brief"],
-    "GPWW": ["greenpromowear", "green promo wear", "green promo", "gpww"],
-    "GPW-PROD": [
-        "gpw-prod",
-        "gpw store",
-        "green promo wear store",
-        "store.greenpromowear.com",
-    ],
-    "FYDA": ["fyda", "fulfillyourdreamadventure", "fulfill your dream adventure"],
-    "MYL": ["mylifesdeed", "my lifes deed", "my life's deed"],
-    "FRI": [
-        "friman investments",
-        "friman investment",
-        "frimaninvestments",
-        "friman-investments",
-        "friman investments board",
-    ],
-    "AURA": ["auralearn", "aura learn"],
-    "POF": [
-        "pass or fund",
-        "pass-or-fund",
-        "passorfund",
-        "pass or fund board",
-    ],
-}
+import yaml
 
-DEFAULT_BRAND_NAMES: Dict[str, str] = {
-    "VFA": "VC Field Assistant",
-    "WAYW": "RoadPal",
-    "BIG": "Bigas",
-    "REM": "RemoteBrief",
-    "GPWW": "Green Promo Wear",
-    "GPW-PROD": "Green Promo Wear Store",
-    "FYDA": "Fulfill Your Dream Adventure",
-    "MYL": "My Life's Deed",
-    "FRI": "Friman investments",
-    "AURA": "AuraLearn",
-    "POF": "Pass or Fund",
-}
+# Ticket keys: SIMPLE-12 or HYPHEN-PROD-12 (no hard-coded project prefixes).
+ISSUE_KEY_PATTERN = r"(?:[A-Z][A-Z0-9]+(?:-[A-Z][A-Z0-9]+)*)-\d+(?!\.\d)"
+ISSUE_KEY_RE = re.compile(rf"^{ISSUE_KEY_PATTERN}$")
+ISSUE_KEY_SEARCH_RE = re.compile(rf"\b({ISSUE_KEY_PATTERN})\b", re.IGNORECASE)
 
-# Retired internal board titles → migrate to ``board_name_for_project`` on /api/boards load.
-LEGACY_BOARD_DISPLAY_NAMES: Dict[str, str] = {
-    "FRI": "Friman investments",
-}
 
-# Jira project key → GitHub owner/repo (override via BIGAS_JIRA_PROJECT_REPO_MAP).
-DEFAULT_PROJECT_REPOS: Dict[str, str] = {
-    "VFA": "mckort/vcfieldassistant",
-    "WAYW": "mckort/roadpal",
-    "BIG": "mckort/bigas",
-    "REM": "mckort/remotebrief",
-    "GPWW": "Green-Promo-Wear-Global/greenpromowear-website",
-    "GPW-PROD": "Green-Promo-Wear-Global/GPW",
-    "FYDA": "mckort/fulfillyourdreamadventure",
-    "MYL": "mckort/mylifesdeed",
-    "FRI": "mckort/frimaninvestments",
-    "AURA": "mckort/auralearn",
-    "POF": "mckort/pass-or-fund",
-}
+def reload_portfolio_config() -> None:
+    """Clear cached portfolio document (tests)."""
+    _load_portfolio_document.cache_clear()
 
-# owner/repo → default branch for Cursor implement / deploy refs
-DEFAULT_REPO_BASE_BRANCHES: Dict[str, str] = {
-    "mckort/vcfieldassistant": "main",
-    "mckort/roadpal": "main",
-    "mckort/bigas": "main",
-    "mckort/remotebrief": "main",
-    "Green-Promo-Wear-Global/greenpromowear-website": "main",
-    "Green-Promo-Wear-Global/GPW": "develop",
-    "mckort/fulfillyourdreamadventure": "master",
-    "mckort/mylifesdeed": "main",
-    "mckort/frimaninvestments": "main",
-    "mckort/auralearn": "master",
-    "mckort/pass-or-fund": "main",
-}
 
-DEFAULT_SITE_TO_PROJECT: Dict[str, str] = {
-    "greenpromowear.com": "GPWW",
-    "www.greenpromowear.com": "GPWW",
-    "store.greenpromowear.com": "GPW-PROD",
-    "staging.greenpromowear.com": "GPW-PROD",
-    "vcfieldassistant.com": "VFA",
-    "www.vcfieldassistant.com": "VFA",
-    "fyda.today": "FYDA",
-    "www.fyda.today": "FYDA",
-    "remotebrief.com": "REM",
-    "www.remotebrief.com": "REM",
-    "mylifesdeed.com": "MYL",
-    "www.mylifesdeed.com": "MYL",
-    "bigas.me": "BIG",
-    "www.bigas.me": "BIG",
-    "frimaninvestments.com": "FRI",
-    "www.frimaninvestments.com": "FRI",
-    "passorfund.com": "POF",
-    "www.passorfund.com": "POF",
-}
+@lru_cache(maxsize=4)
+def _load_portfolio_document(config_inline: str, config_file: str) -> Dict[str, Any]:
+    inline = (config_inline or "").strip()
+    if inline:
+        try:
+            data = yaml.safe_load(inline)
+        except yaml.YAMLError:
+            return {}
+        return data if isinstance(data, dict) else {}
+    path_str = (config_file or "bigas.portfolio.yaml").strip()
+    path = Path(path_str)
+    if not path.is_file():
+        return {}
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _portfolio_document() -> Dict[str, Any]:
+    return _load_portfolio_document(
+        os.environ.get("BIGAS_PORTFOLIO_CONFIG") or "",
+        os.environ.get("BIGAS_PORTFOLIO_FILE") or "bigas.portfolio.yaml",
+    )
+
+
+def _usage_section() -> Dict[str, Any]:
+    raw = _portfolio_document().get("usage")
+    return raw if isinstance(raw, dict) else {}
+
+
+def _billing_section() -> Dict[str, Any]:
+    raw = _portfolio_document().get("billing")
+    return raw if isinstance(raw, dict) else {}
+
+
+def _projects_raw() -> List[Dict[str, Any]]:
+    rows = _portfolio_document().get("projects") or []
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _projects_by_key() -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    for row in _projects_raw():
+        key = str(row.get("key") or "").strip().upper()
+        if key:
+            out[key] = row
+    return out
+
+
+def legacy_board_display_names() -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for key, row in _projects_by_key().items():
+        legacy = str(row.get("legacy_board_name") or "").strip()
+        if legacy:
+            out[key] = legacy
+    return out
+
+
+def hyphenated_project_keys() -> List[str]:
+    keys: List[str] = []
+    for key in _projects_by_key():
+        if "-" in key:
+            keys.append(key)
+    for key in jira_project_keys():
+        if "-" in key and key not in keys:
+            keys.append(key)
+    return sorted(keys, key=len, reverse=True)
 
 
 def normalize_project_key(value: Optional[object]) -> str:
@@ -113,27 +101,293 @@ def normalize_project_key(value: Optional[object]) -> str:
     return str(value or "").strip().upper()
 
 
-# Project keys that themselves contain a hyphen. Ticket keys are ``GPW-PROD-12``,
-# so splitting on the first hyphen would read the project as ``GPW``.
-HYPHENATED_PROJECT_KEYS: Tuple[str, ...] = ("GPW-PROD",)
+def parse_csv_map(raw: str) -> Dict[str, str]:
+    """Parse ``KEY:value,KEY2:value2`` into a dict (keys uppercased when they look like Jira keys)."""
+    from bigas.core.config_utils import parse_mapping_env
 
-# ``GPW-PROD`` is listed first so ``GPW-PROD-12`` is one key, not ``PROD-12``.
-# ``(?!\.\d)`` keeps ``staging-0.71.0`` from matching as ticket ``staging-0``.
-ISSUE_KEY_PATTERN = r"(?:GPW-PROD|[A-Z][A-Z0-9]+)-\d+(?!\.\d)"
-ISSUE_KEY_RE = re.compile(rf"^{ISSUE_KEY_PATTERN}$")
-ISSUE_KEY_SEARCH_RE = re.compile(rf"\b({ISSUE_KEY_PATTERN})\b", re.IGNORECASE)
+    return parse_mapping_env(raw, strict=False)
 
 
-def hyphenated_project_keys() -> List[str]:
-    keys = list(HYPHENATED_PROJECT_KEYS)
-    for key in list(DEFAULT_PROJECT_REPOS) + jira_project_keys():
-        if "-" in key and key not in keys:
+def jira_project_keys() -> List[str]:
+    from bigas.core.settings import get_core_config
+
+    cfg = get_core_config()
+    raw = (
+        cfg.jira_project_keys
+        or cfg.jira_project_key
+        or cfg.jira_automation_allowed_projects
+        or ""
+    )
+    keys: List[str] = []
+    for part in raw.split(","):
+        key = part.strip().upper()
+        if key and key not in keys:
             keys.append(key)
-    return sorted(keys, key=len, reverse=True)
+    return keys
+
+
+def repo_map() -> Dict[str, str]:
+    """Jira key → owner/repo."""
+    from bigas.core.settings import get_core_config
+
+    out: Dict[str, str] = {}
+    for key, row in _projects_by_key().items():
+        repo = str(row.get("repo") or "").strip()
+        if repo:
+            out[key] = repo
+    parsed = get_core_config().jira_project_repo_map
+    out.update({k.strip().upper(): v.strip() for k, v in parsed.items()})
+    return out
+
+
+def repo_base_branch_map() -> Dict[str, str]:
+    """owner/repo → default branch."""
+    out: Dict[str, str] = {}
+    for row in _projects_raw():
+        repo = str(row.get("repo") or "").strip()
+        branch = str(row.get("branch") or "main").strip() or "main"
+        if repo and "/" in repo:
+            out[repo] = branch
+    raw = (os.environ.get("BIGAS_JIRA_REPO_BASE_BRANCH_MAP") or "").strip()
+    if raw:
+        for part in raw.split(","):
+            part = part.strip()
+            if not part or ":" not in part:
+                continue
+            repo, branch = part.rsplit(":", 1)
+            r = repo.strip()
+            b = branch.strip()
+            if r and b and "/" in r:
+                out[r] = b
+    return out
+
+
+def local_path_map() -> Dict[str, str]:
+    """Optional Jira key → local checkout path (for operator docs / future local tooling)."""
+    from bigas.core.settings import get_core_config
+
+    parsed = get_core_config().project_local_path_map
+    return {k.upper(): v for k, v in parsed.items()}
+
+
+def local_path_for_project(project_key: Optional[str]) -> Optional[str]:
+    key = (project_key or "").strip().upper()
+    if not key:
+        return None
+    path = (local_path_map().get(key) or "").strip()
+    if path:
+        return path or None
+    row = _projects_by_key().get(key)
+    if row:
+        p = str(row.get("path") or "").strip()
+        return p or None
+    return None
+
+
+def board_name_for_project(project_key: str) -> str:
+    key = (project_key or "").strip().upper()
+    if not key:
+        return ""
+    return f"{key} Board"
+
+
+def board_name_migration_target(
+    project_key: str, current_name: Optional[str]
+) -> Optional[str]:
+    """Return canonical board name when ``current_name`` is a retired default."""
+    key = (project_key or "").strip().upper()
+    legacy = legacy_board_display_names().get(key)
+    if not legacy or (current_name or "").strip() != legacy:
+        return None
+    return board_name_for_project(key)
+
+
+def _aliases_for_project(key: str, row: Dict[str, Any]) -> List[str]:
+    aliases = [key.lower(), key]
+    for item in row.get("aliases") or []:
+        text = str(item).strip()
+        if text:
+            aliases.append(text.lower())
+    name = str(row.get("name") or "").strip()
+    if name and name.upper() != key:
+        aliases.append(name.lower())
+    repo = str(row.get("repo") or "").strip()
+    if repo:
+        aliases.append(repo.lower())
+        aliases.append(repo.split("/")[-1].lower())
+    return aliases
+
+
+def project_aliases_map() -> Dict[str, List[str]]:
+    """Project key → alias strings (from portfolio file)."""
+    out: Dict[str, List[str]] = {}
+    for key, row in _projects_by_key().items():
+        out[key] = _aliases_for_project(key, row)
+    return out
+
+
+def site_to_project_map() -> Dict[str, str]:
+    from bigas.core.settings import get_core_config
+
+    mapping: Dict[str, str] = {}
+    for key, row in _projects_by_key().items():
+        for site in row.get("sites") or []:
+            host = str(site).strip().lower()
+            host = re.sub(r"^https?://", "", host).split("/")[0]
+            if host:
+                mapping[host] = key
+                if not host.startswith("www."):
+                    mapping[f"www.{host}"] = key
+    for url in get_core_config().monitor_urls.split(","):
+        host = url.strip().lower()
+        host = re.sub(r"^https?://", "", host).split("/")[0]
+        if not host or host in mapping:
+            continue
+        for project_key, aliases in project_aliases_map().items():
+            if any(
+                alias.replace(" ", "") in host.replace(".", "") or alias in host
+                for alias in aliases
+                if len(alias) >= 3
+            ):
+                mapping[host] = project_key
+                break
+    return mapping
+
+
+def ga4_property_map() -> Dict[str, str]:
+    """Jira key or hostname → GA4 property ID.
+
+    Portfolio ``ga4_property`` is the base. ``BIGAS_GA4_PROPERTY_MAP`` overrides
+    those entries. ``GA4_PROPERTY_ID`` is always ``DEFAULT`` when set, so
+    unmapped projects still have a fallback.
+    """
+    from bigas.core.settings import get_core_config
+
+    out: Dict[str, str] = {}
+    for key, row in _projects_by_key().items():
+        prop = str(row.get("ga4_property") or "").replace("properties/", "").strip()
+        if prop:
+            out[key] = prop
+            out[key.lower()] = prop
+    parsed = get_core_config().ga4_property_map
+    for key, value in parsed.items():
+        prop = value.replace("properties/", "").strip()
+        if not prop:
+            continue
+        out[key.upper()] = prop
+        out[key.lower()] = prop
+    default = get_core_config().ga4_property_id.replace("properties/", "").strip()
+    if default:
+        out["DEFAULT"] = default
+    return out
+
+
+def project_name_map() -> Dict[str, str]:
+    """Project key → display name. ``BIGAS_PROJECT_NAME_MAP=ACME:Acme Shop`` overlays."""
+    from bigas.core.settings import get_core_config
+
+    out: Dict[str, str] = {}
+    for key, row in _projects_by_key().items():
+        name = str(row.get("name") or "").strip()
+        if name:
+            out[key] = name
+    parsed = get_core_config().project_name_map
+    out.update({k.strip().upper(): v.strip() for k, v in parsed.items() if v.strip()})
+    return out
+
+
+def brand_name(project_key: Optional[str]) -> str:
+    key = (project_key or "").strip().upper()
+    if not key:
+        return "Unknown brand"
+    return project_name_map().get(key) or key
+
+
+def site_urls_for_project(project_key: Optional[str]) -> List[str]:
+    key = (project_key or "").strip().upper()
+    if not key:
+        return []
+    urls: List[str] = []
+    sites = site_to_project_map()
+    for host, mapped in sites.items():
+        if mapped == key and not host.startswith("www."):
+            urls.append(f"https://{host}")
+    return urls
+
+
+def project_aliases(project_key: str) -> List[str]:
+    key = (project_key or "").strip().upper()
+    aliases = list(project_aliases_map().get(key, []))
+    if not aliases:
+        aliases = [key.lower(), key]
+    custom_name = project_name_map().get(key)
+    if custom_name and custom_name.upper() != key:
+        aliases.append(custom_name.lower())
+    repo = repo_map().get(key) or ""
+    if repo:
+        aliases.append(repo.lower())
+        aliases.append(repo.split("/")[-1].lower())
+    for host, mapped in site_to_project_map().items():
+        if mapped == key:
+            aliases.append(host)
+            aliases.append(host.split(":")[0])
+    return sorted({a.strip().lower() for a in aliases if a.strip()}, key=len, reverse=True)
+
+
+def known_project_keys() -> List[str]:
+    keys = list(jira_project_keys())
+    for key in _projects_by_key():
+        if key not in keys:
+            keys.append(key)
+    return keys
+
+
+def portfolio_key_phrase() -> str:
+    """Comma-separated portfolio keys for prompts. Generic when none are configured."""
+    keys = known_project_keys()
+    if not keys:
+        return "configured portfolio keys"
+    if len(keys) > 16:
+        return ", ".join(keys[:16]) + ", …"
+    return ", ".join(keys)
+
+
+def versioned_release_project_keys() -> List[str]:
+    """Projects whose feature PRs target a versioned release branch (``release: staging``)."""
+    keys: List[str] = []
+    for key, row in _projects_by_key().items():
+        release = str(row.get("release") or "").strip()
+        if not release or release.lower() in {"main", "master", "development"}:
+            continue
+        keys.append(key)
+    try:
+        from bigas.resources.product.release_workflow import (
+            project_branch_mapping_from_env,
+            uses_versioned_feature_branches,
+        )
+
+        for key, mapped in project_branch_mapping_from_env().items():
+            if not key or key == "DEFAULT" or key in keys:
+                continue
+            if uses_versioned_feature_branches(mapped):
+                keys.append(key)
+    except Exception:
+        pass
+    return keys
+
+
+def versioned_release_subject() -> str:
+    """Noun phrase for the project or projects that use versioned staging PRs."""
+    keys = versioned_release_project_keys()
+    if len(keys) == 1:
+        return f"a {keys[0]}"
+    if keys:
+        return "a versioned-release project (" + ", ".join(keys) + ")"
+    return "a versioned-release project"
 
 
 def project_key_from_issue_key(issue_key: Optional[str]) -> str:
-    """Project key for ``VFA-12`` or ``GPW-PROD-12``."""
+    """Project key for ``ACME-12`` or ``STORE-PROD-12``."""
     raw = (issue_key or "").strip().upper()
     if not raw:
         return ""
@@ -157,173 +411,12 @@ def issue_number_from_key(issue_key: Optional[str], prefix: str) -> Optional[int
     return None
 
 
-def known_project_keys() -> List[str]:
-    """Env portfolio plus built-in keys, so GPW-PROD resolves before the secret is updated."""
-    keys = list(jira_project_keys())
-    for key in DEFAULT_PROJECT_ALIASES:
-        if key not in keys:
-            keys.append(key)
-    return keys
-
-
-def parse_csv_map(raw: str) -> Dict[str, str]:
-    """Parse ``KEY:value,KEY2:value2`` into a dict (keys uppercased when they look like Jira keys)."""
-    from bigas.core.config_utils import parse_mapping_env
-
-    return parse_mapping_env(raw, strict=False)
-
-
-def jira_project_keys() -> List[str]:
-    from bigas.core.settings import get_core_config
-
-    cfg = get_core_config()
-    raw = (
-        cfg.jira_project_keys
-        or cfg.jira_project_key
-        or cfg.jira_automation_allowed_projects
-        or ""
-    )
-    keys = []
-    for part in raw.split(","):
-        key = part.strip().upper()
-        if key and key not in keys:
-            keys.append(key)
-    return keys
-
-
-def repo_map() -> Dict[str, str]:
-    """Jira key → owner/repo."""
-    from bigas.core.settings import get_core_config
-
-    out = dict(DEFAULT_PROJECT_REPOS)
-    parsed = get_core_config().jira_project_repo_map
-    out.update({k.strip().upper(): v.strip() for k, v in parsed.items()})
-    return out
-
-
-def local_path_map() -> Dict[str, str]:
-    """Optional Jira key → local checkout path (for operator docs / future local tooling)."""
-    from bigas.core.settings import get_core_config
-
-    parsed = get_core_config().project_local_path_map
-    return {k.upper(): v for k, v in parsed.items()}
-
-
-def local_path_for_project(project_key: Optional[str]) -> Optional[str]:
-    key = (project_key or "").strip().upper()
-    if not key:
-        return None
-    path = (local_path_map().get(key) or "").strip()
-    return path or None
-
-
-def board_name_for_project(project_key: str) -> str:
-    key = (project_key or "").strip().upper()
-    if not key:
-        return ""
-    return f"{key} Board"
-
-
-def board_name_migration_target(
-    project_key: str, current_name: Optional[str]
-) -> Optional[str]:
-    """Return canonical board name when ``current_name`` is a retired default."""
-    key = (project_key or "").strip().upper()
-    legacy = LEGACY_BOARD_DISPLAY_NAMES.get(key)
-    if not legacy or (current_name or "").strip() != legacy:
-        return None
-    return board_name_for_project(key)
-
-
-def ga4_property_map() -> Dict[str, str]:
-    """Jira key or hostname → GA4 property ID."""
-    from bigas.core.settings import get_core_config
-
-    parsed = get_core_config().ga4_property_map
-    out: Dict[str, str] = {}
-    for key, value in parsed.items():
-        prop = value.replace("properties/", "").strip()
-        if not prop:
-            continue
-        out[key.upper()] = prop
-        out[key.lower()] = prop
-    default = get_core_config().ga4_property_id.replace("properties/", "").strip()
-    if default and "GPWW" not in out:
-        out["GPWW"] = default
-    return out
-
-
-def _site_to_project() -> Dict[str, str]:
-    from bigas.core.settings import get_core_config
-
-    mapping = dict(DEFAULT_SITE_TO_PROJECT)
-    for url in get_core_config().monitor_urls.split(","):
-        host = url.strip().lower()
-        host = re.sub(r"^https?://", "", host).split("/")[0]
-        if not host:
-            continue
-        if host not in mapping:
-            for project, aliases in DEFAULT_PROJECT_ALIASES.items():
-                if any(alias.replace(" ", "") in host.replace(".", "") or alias in host for alias in aliases):
-                    mapping[host] = project
-                    break
-    return mapping
-
-
-def project_name_map() -> Dict[str, str]:
-    """Project key → display name. ``BIGAS_PROJECT_NAME_MAP=ACME:Acme Shop,DOCS:Docs site``."""
-    from bigas.core.settings import get_core_config
-
-    out = dict(DEFAULT_BRAND_NAMES)
-    parsed = get_core_config().project_name_map
-    out.update({k.strip().upper(): v.strip() for k, v in parsed.items() if v.strip()})
-    return out
-
-
-def brand_name(project_key: Optional[str]) -> str:
-    key = (project_key or "").strip().upper()
-    if not key:
-        return "Unknown brand"
-    return project_name_map().get(key) or key
-
-
-def site_urls_for_project(project_key: Optional[str]) -> List[str]:
-    key = (project_key or "").strip().upper()
-    if not key:
-        return []
-    urls: List[str] = []
-    for host, mapped in DEFAULT_SITE_TO_PROJECT.items():
-        if mapped == key and not host.startswith("www."):
-            urls.append(f"https://{host}")
-    return urls
-
-
-def project_aliases(project_key: str) -> List[str]:
-    key = (project_key or "").strip().upper()
-    aliases = [key.lower(), key]
-    aliases.extend(DEFAULT_PROJECT_ALIASES.get(key, []))
-    custom_name = project_name_map().get(key)
-    if custom_name and custom_name != key:
-        aliases.append(custom_name.lower())
-    repo = repo_map().get(key) or ""
-    if repo:
-        aliases.append(repo.lower())
-        aliases.append(repo.split("/")[-1].lower())
-    for host, mapped in _site_to_project().items():
-        if mapped == key:
-            aliases.append(host)
-            aliases.append(host.split(":")[0])
-    # longest first so "green promo wear" matches before "green"
-    return sorted({a.strip().lower() for a in aliases if a.strip()}, key=len, reverse=True)
-
-
 def resolve_project(text: str) -> Optional[str]:
     """Return a Jira project key mentioned in free text, or None."""
     blob = (text or "").lower()
     if not blob:
         return None
     keys = known_project_keys()
-    # Explicit Jira key as a token (VFA, GPWW-12, etc.)
     for key in keys:
         if re.search(rf"\b{re.escape(key.lower())}(?:-\d+)?\b", blob):
             return key
@@ -341,18 +434,17 @@ def resolve_project(text: str) -> Optional[str]:
 
 
 def ga4_hostname_constraint(project_key: Optional[str]) -> Optional[str]:
-    """Apex hostname when several brands share one GA4 property, else None.
-
-    A dedicated property (VC Field Assistant, Green Promo Wear) needs no host
-    filter. Pass or Fund and the other sites on the shared portfolio property do.
-    """
     key = (project_key or "").strip().upper()
     if not key:
         return None
     prop = ga4_property_for_project(key)
     if not prop:
         return None
-    sharers = [name for name, value in ga4_property_map().items() if name.isupper() and value == prop]
+    sharers = [
+        name
+        for name, value in ga4_property_map().items()
+        if name.isupper() and name != "DEFAULT" and value == prop
+    ]
     if len(sharers) < 2:
         return None
     urls = site_urls_for_project(key)
@@ -361,7 +453,6 @@ def ga4_hostname_constraint(project_key: Optional[str]) -> Optional[str]:
     raw = (urls[0] or "").strip()
     if not raw:
         return None
-    # hostName is the hostname only: no scheme, port, path, or slash.
     parsed = urlsplit(raw if "://" in raw else f"https://{raw}")
     return parsed.hostname or None
 
@@ -374,7 +465,10 @@ def ga4_property_for_project(project_key: Optional[str]) -> Optional[str]:
         return default or None
     mapping = ga4_property_map()
     key = project_key.strip().upper()
-    return mapping.get(key) or mapping.get(project_key.strip().lower())
+    explicit = mapping.get(key) or mapping.get(project_key.strip().lower())
+    if explicit:
+        return explicit
+    return mapping.get("DEFAULT") or None
 
 
 def resolve_ga4_property(
@@ -393,7 +487,9 @@ def resolve_ga4_property(
     if key:
         prop = ga4_property_for_project(key)
         if not prop:
-            configured = sorted({k for k in ga4_property_map() if k.isupper()})
+            configured = sorted(
+                k for k in ga4_property_map() if k.isupper() and k != "DEFAULT"
+            )
             return (
                 None,
                 key,
@@ -410,7 +506,6 @@ def resolve_ga4_property(
 
 
 def scrub_analytics_question(question: str, project_key: Optional[str] = None) -> str:
-    """Remove brand/site names so GA4 parse_query does not treat them as hostname filters."""
     text = question or ""
     key = (project_key or resolve_project(text) or "").upper()
     if not key:
@@ -425,11 +520,10 @@ def scrub_analytics_question(question: str, project_key: Optional[str] = None) -
 
 
 def prompt_block() -> str:
-    """Human-readable catalog injected into chat agent system prompts."""
     keys = known_project_keys() or list(repo_map().keys())
     repos = repo_map()
     ga4 = ga4_property_map()
-    sites = _site_to_project()
+    sites = site_to_project_map()
     lines = [
         "You work across ALL of these projects — not a single company.",
         "",
@@ -438,7 +532,10 @@ def prompt_block() -> str:
     ]
     for key in keys:
         repo = repos.get(key, "—")
-        site = next((host for host, mapped in sites.items() if mapped == key and not host.startswith("www.")), "—")
+        site = next(
+            (host for host, mapped in sites.items() if mapped == key and not host.startswith("www.")),
+            "—",
+        )
         prop = ga4.get(key) or "not configured"
         lines.append(f"| {key} | {repo} | {site} | {prop} |")
     lines.extend(
@@ -454,3 +551,118 @@ def prompt_block() -> str:
         ]
     )
     return "\n".join(lines)
+
+
+def billing_gcp_export_projects() -> List[str]:
+    section = _billing_section()
+    raw = section.get("gcp_billing_export_projects")
+    if isinstance(raw, list):
+        return [str(p).strip() for p in raw if str(p).strip()]
+    return []
+
+
+def usage_gcp_project_to_board() -> Dict[str, str]:
+    section = _usage_section()
+    raw = section.get("gcp_project_map")
+    out: Dict[str, str] = {}
+    if isinstance(raw, dict):
+        for gcp_id, board in raw.items():
+            pid = str(gcp_id or "").strip()
+            key = str(board or "").strip().upper()
+            if pid and key:
+                out[pid] = key
+    return out
+
+
+def usage_infra_repo_to_board() -> Dict[str, str]:
+    section = _usage_section()
+    raw = section.get("infra_repo_map")
+    out: Dict[str, str] = {}
+    if isinstance(raw, dict):
+        for repo, board in raw.items():
+            r = str(repo or "").strip().lower()
+            key = str(board or "").strip().upper()
+            if r and key:
+                out[r] = key
+    return out
+
+
+def usage_llm_gcp_projects() -> List[str]:
+    section = _usage_section()
+    raw = section.get("llm_usage_gcp_projects")
+    if isinstance(raw, list):
+        return [str(p).strip() for p in raw if str(p).strip()]
+    return []
+
+
+def usage_shared_vm_board_key() -> str:
+    section = _usage_section()
+    return str(section.get("shared_vm_board_key") or "SHARED_VM").strip().upper() or "SHARED_VM"
+
+
+def usage_app_to_project() -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for key, row in _projects_by_key().items():
+        for app in row.get("usage_apps") or []:
+            app_id = str(app).strip().lower()
+            if app_id:
+                out[app_id] = key
+    return out
+
+
+def usage_feature_prefixes() -> List[Tuple[str, str]]:
+    pairs: List[Tuple[str, str]] = []
+    for key, row in _projects_by_key().items():
+        for prefix in row.get("feature_prefixes") or []:
+            p = str(prefix).strip().lower()
+            if p:
+                pairs.append((p, key))
+    return pairs
+
+
+def deploy_workflow_map() -> Dict[str, List[str]]:
+    out: Dict[str, List[str]] = {}
+    for key, row in _projects_by_key().items():
+        deploy = row.get("deploy")
+        if isinstance(deploy, list):
+            names = [str(w).strip() for w in deploy if str(w).strip()]
+            if names:
+                out[key] = names
+    return out
+
+
+def deploy_repo_map() -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for key, row in _projects_by_key().items():
+        deploy_repo = str(row.get("deploy_repo") or "").strip()
+        if deploy_repo:
+            out[key] = deploy_repo
+    return out
+
+
+def integration_config(name: str) -> Dict[str, Any]:
+    raw = _portfolio_document().get("integrations")
+    if not isinstance(raw, dict):
+        return {}
+    block = raw.get(name)
+    return block if isinstance(block, dict) else {}
+
+
+def pr_review_invite_rules_repo() -> str:
+    """owner/repo (lower) that gets workspace-invite PR review false-positive rules."""
+    for key, row in _projects_by_key().items():
+        if row.get("pr_review_invite_rules"):
+            return (repo_map().get(key) or "").strip().lower()
+    return ""
+
+
+def staging_environment_specs() -> Dict[str, Dict[str, Any]]:
+    raw = _portfolio_document().get("staging_environments")
+    if not isinstance(raw, dict):
+        return {}
+    out: Dict[str, Dict[str, Any]] = {}
+    for key, value in raw.items():
+        norm = str(key or "").strip().upper()
+        if norm and isinstance(value, dict):
+            out[norm] = value
+    return out

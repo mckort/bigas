@@ -60,10 +60,6 @@ _SERVICE_FEATURES: Tuple[Tuple[str, str], ...] = (
 )
 
 
-# Shared VM / AuraLearn bill here; export lands in this project's BigQuery.
-_SHARED_VM_BILLING_EXPORT_PROJECT = "multiple-websites-491407"
-
-
 def _dataset_id() -> str:
     from bigas.modules.finance.settings import get_finance_config
 
@@ -73,11 +69,11 @@ def _dataset_id() -> str:
 def _billing_export_projects(home_project: str) -> List[str]:
     """GCP projects whose ``gcp_billing`` datasets may hold export tables.
 
-    Default: home project (Firebase Payment export) + ``multiple-websites-491407``
-    (My Billing Account / Shared VM export). Override with
-    ``BIGAS_GCP_BILLING_PROJECTS`` (CSV).
+    Default: home GCP project plus ``billing.gcp_billing_export_projects`` from
+  the portfolio file. Override with ``BIGAS_GCP_BILLING_PROJECTS`` (CSV).
     """
     from bigas.modules.finance.settings import get_finance_config
+    from bigas.portfolio import billing_gcp_export_projects
 
     raw = (get_finance_config().bigas_gcp_billing_projects or "").strip()
     if raw:
@@ -88,7 +84,10 @@ def _billing_export_projects(home_project: str) -> List[str]:
                 out.append(pid)
         return out
     out = []
-    for pid in (home_project, _SHARED_VM_BILLING_EXPORT_PROJECT):
+    home = (home_project or "").strip()
+    if home:
+        out.append(home)
+    for pid in billing_gcp_export_projects():
         p = (pid or "").strip()
         if p and p not in out:
             out.append(p)
@@ -125,11 +124,9 @@ def _billing_account_table_suffixes() -> List[str]:
     (standard ``gcp_billing_export_v1_*`` preferred).
 
     One account filters only the home project's export (see
-    ``_suffixes_for_export_project``). Shared VM and AuraLearn still bill
-    on ``015106-B9A502-8317B4`` in ``multiple-websites-491407.gcp_billing``.
+    ``_suffixes_for_export_project``).     Extra billing-export GCP projects come from the portfolio config.
 
-    Two or more distinct accounts filter every scanned project. Include
-    ``015106-B9A502-8317B4`` in that CSV or the Shared VM export is skipped.
+    Two or more distinct accounts filter every scanned project.
     """
     from bigas.modules.finance.settings import get_finance_config
 
@@ -156,7 +153,7 @@ def _suffixes_for_export_project(
 
     A single ``BIGAS_BILLING_ACCOUNT`` is the historical home-export filter
     (Firebase Payment). Applying that one suffix to every scanned project
-    drops Shared VM (``015106-B9A502-8317B4``) and raises no error, because
+    drops secondary export projects and raises no error, because
     the home project still resolves. Two or more accounts are an explicit
     filter for every project. Unset means one table per account found.
     """
@@ -170,12 +167,16 @@ def _suffixes_for_export_project(
 def shared_vm_billing_monitored(home_project: str = "") -> bool:
     """True when this install reads the multi-site VM billing export.
 
-    The default host list includes ``multiple-websites-491407``. An explicit
+    The default host list includes portfolio ``billing.gcp_billing_export_projects``.
+    An explicit
     ``BIGAS_GCP_BILLING_PROJECTS`` value that omits it means this deployment
     does not run that infrastructure.
     """
     home = (home_project or _project_id()).strip()
-    return _SHARED_VM_BILLING_EXPORT_PROJECT in _billing_export_projects(home)
+    from bigas.portfolio import billing_gcp_export_projects
+
+    extras = set(billing_gcp_export_projects())
+    return any(p in extras for p in _billing_export_projects(home) if p != home)
 
 
 def _billing_account_table_suffix() -> Optional[str]:
@@ -273,7 +274,7 @@ def _rows_to_events(
                 est_cost_usd=round(cost, 6),
                 cost_estimate=False,
                 meta={
-                    "app": "vcfieldassistant" if project == "vcfieldassistant" else "bigas",
+                    "app": project.lower() if project else "bigas",
                     "gcp_project": project,
                     "gcp_service": service,
                     "gcp_sku": sku,
@@ -419,9 +420,8 @@ class GcpBillingUsageProvider(UsageProvider):
             f"Cloud Billing export table not found in "
             f"{', '.join(_billing_export_projects(self._project))} "
             f"(dataset {dataset}). Enable Standard usage cost export in Cloud "
-            "Console (Billing → Billing export). Shared VM / AuraLearn use "
-            "billing account 015106-B9A502-8317B4 → "
-            f"{_SHARED_VM_BILLING_EXPORT_PROJECT}.{dataset}. First rows can take "
+            "Console (Billing → Billing export). Configure extra export projects in "
+            f"the portfolio file (dataset {dataset}). First rows can take "
             "a few hours; EU datasets backfill the current and previous month."
         )
 

@@ -82,7 +82,7 @@ Dead / unused code (classify as Important, not Minor):
   this PR removed on purpose.
 """.strip()
 
-# Appended only when the review target is the VFA repository. The shared
+# Appended only when the review target is the ACME repository. The shared
 # prompt strings stay generic so other products do not inherit this flow.
 _VFA_INVITE_FALSE_POSITIVES = """
 Invite and shared-company false blockers (do not report these):
@@ -240,12 +240,14 @@ Guidelines:
 
 
 def _false_positive_rules_for_repo(repo: Optional[str], phase: ReviewPhase) -> str:
-    """Repo-specific false-positive rules. Empty for every repository except VFA."""
+    """Repo-specific false-positive rules. Empty for every repository except ACME."""
     target = (repo or "").strip().lower()
     if not target:
         return ""
-    vfa = (repo_map().get("VFA") or "").strip().lower()
-    if not vfa or target != vfa:
+    from bigas.portfolio import pr_review_invite_rules_repo
+
+    product_repo = pr_review_invite_rules_repo()
+    if not product_repo or target != product_repo:
         return ""
     if phase == "post_autofix":
         return f"{_VFA_INVITE_FALSE_POSITIVES}\n\n{_VFA_INVITE_POST_AUTOFIX}"

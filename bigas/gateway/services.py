@@ -10,12 +10,12 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from bigas.gateway.tiers import LOOK, NEVER, tool_tier
 from bigas.portfolio import (
-    DEFAULT_PROJECT_REPOS,
-    DEFAULT_SITE_TO_PROJECT,
     ISSUE_KEY_SEARCH_RE,
     known_project_keys,
     normalize_project_key,
     project_key_from_issue_key,
+    repo_map,
+    site_to_project_map,
 )
 
 SERVICE_OFF = "off"
@@ -218,7 +218,7 @@ CATALOG: Dict[str, ServiceDefinition] = {
     ),
     "passorfund": ServiceDefinition(
         "passorfund",
-        "Pass or Fund / VFA content",
+        "Pass or Fund / ACME content",
         "project",
         _s(),
         _s("publish_passorfund_case_blog"),
@@ -309,7 +309,7 @@ def catalog_for_api() -> List[Dict[str, Any]]:
 
 def portfolio_keys_for_ui() -> List[str]:
     keys = set(known_project_keys())
-    for key in DEFAULT_PROJECT_REPOS:
+    for key in repo_map():
         keys.add(key)
     return sorted(keys)
 
@@ -452,7 +452,7 @@ def _repo_to_project(value: str) -> str:
     if not raw:
         return ""
     low = raw.lower()
-    for pk, repo in DEFAULT_PROJECT_REPOS.items():
+    for pk, repo in repo_map().items():
         if low == repo.lower() or low.endswith("/" + repo.split("/")[-1].lower()):
             return pk
     if "/" in raw:
@@ -465,9 +465,10 @@ def _site_to_project(value: str) -> str:
     if not text:
         return ""
     text = text.replace("https://", "").replace("http://", "").split("/")[0]
-    if text in DEFAULT_SITE_TO_PROJECT:
-        return DEFAULT_SITE_TO_PROJECT[text]
-    for domain, pk in DEFAULT_SITE_TO_PROJECT.items():
+    sites = site_to_project_map()
+    if text in sites:
+        return sites[text]
+    for domain, pk in sites.items():
         if text == domain or text.endswith("." + domain):
             return pk
     return ""
@@ -503,7 +504,7 @@ def extract_project_keys(tool: str, arguments: Optional[Dict[str, Any]]) -> Tupl
             continue
         # Scan for full issue keys inside the arg. Calling
         # project_key_from_issue_key on the raw range string
-        # "GPW-PROD-134 to GPW-PROD-136" would split on the first hyphen
+        # "STORE-134 to STORE-136" would split on the first hyphen
         # and invent project "GPW".
         texts: List[str] = []
         val = args.get(key)

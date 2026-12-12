@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from bigas.portfolio import DEFAULT_PROJECT_ALIASES
+from bigas.portfolio import project_aliases_map
 from bigas.resources.product.x_posts.accounts import parse_account_project_map
 
 
@@ -16,7 +16,7 @@ def account_for_project(project_key: str) -> Optional[str]:
     for account, keys in env_map.items():
         if key in [k.upper() for k in keys]:
             return account
-    for proj, aliases in DEFAULT_PROJECT_ALIASES.items():
+    for proj, aliases in project_aliases_map().items():
         if proj != key:
             continue
         needles = [str(a).lower().replace(" ", "") for a in aliases if str(a).strip()]

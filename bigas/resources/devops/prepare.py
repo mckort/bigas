@@ -2259,12 +2259,12 @@ def run_prepare_deploy(
             return {"status": "complete", "summary": str(exc)}
 
     if not key:
-        keys = ", ".join(jira_project_keys() or ["VFA", "BIG"])
+        keys = ", ".join(jira_project_keys() or ["ACME", "BIG"])
         _complete_pipeline_progress(thread_id)
         _post(
             thread_id,
             f"Which project should I prepare? Use **prepare deploy PROJECT VERSION** "
-            f"(e.g. `prepare deploy VFA 0.1.0`). Known projects: {keys}.",
+            f"(e.g. `prepare deploy ACME 0.1.0`). Known projects: {keys}.",
         )
         return {"status": "complete", "summary": "Project not specified."}
     if not ver:
@@ -2536,10 +2536,10 @@ def handle_release_notes_reply(
 
 
 def list_shortcut_projects() -> List[Dict[str, str]]:
-    from bigas.portfolio import DEFAULT_BRAND_NAMES
+    from bigas.portfolio import brand_name, jira_project_keys, project_name_map
     from bigas.resources.devops.config import resolve_deploy_target
 
-    keys = jira_project_keys() or list(DEFAULT_BRAND_NAMES.keys())
+    keys = jira_project_keys() or list(project_name_map().keys())
 
     return [
         {"key": key, "name": brand_name(key)}

@@ -1,0 +1,153 @@
+# Synthetic portfolio for pytest (tests/ is not scanned by the leak guard).
+billing:
+  gcp_billing_account_ids:
+    - "000000-000000-000000"
+  gcp_billing_export_projects:
+    - billing-export-proj
+    - shared-vm-proj
+    - multiple-websites-491407
+usage:
+  gcp_project_map:
+    vcfieldassistant: VFA
+    bigas-503008: BIG
+    auralearn-491309: AURA
+    multiple-websites-491407: SHARED_VM
+    product-a-gcp: VFA
+    learn-gcp: AURA
+    shared-vm-proj: SHARED_VM
+  infra_repo_map:
+    mckort/gcp-single-vm-webstack: SHARED_VM
+    acme/infra-stack: SHARED_VM
+  llm_usage_gcp_projects:
+    - vcfieldassistant
+    - auralearn-491309
+    - multiple-websites-491407
+  shared_vm_board_key: SHARED_VM
+staging_environments:
+  GPW-PROD:
+    repo: Green-Promo-Wear-Global/GPW
+    candidate_branch: develop
+    production_branch: production
+    staging_url: https://staging.greenpromowear.com
+    production_url: https://store.greenpromowear.com
+projects:
+  - key: VFA
+    repo: mckort/vcfieldassistant
+    branch: main
+    name: VC Field Assistant
+    pr_review_invite_rules: true
+    aliases:
+      - vcfieldassistant
+      - vcfield
+      - vc field assistant
+    sites:
+      - vcfieldassistant.com
+    usage_apps:
+      - vcfieldassistant
+    feature_prefixes:
+      - tavily
+      - llm.living_analysis
+      - llm.analysis
+      - exit_scenario
+      - deal_memo
+      - mote.
+      - workspace_chat
+    deploy:
+      - deploy-backend.yml
+      - deploy-web.yml
+  - key: WAYW
+    repo: mckort/roadpal
+    branch: main
+    name: RoadPal
+    aliases:
+      - roadpal
+  - key: BIG
+    repo: mckort/bigas
+    branch: main
+    name: Bigas
+    aliases:
+      - bigas
+    sites:
+      - bigas.me
+    deploy:
+      - deploy.yml
+  - key: REM
+    repo: mckort/remotebrief
+    branch: main
+    name: RemoteBrief
+    aliases:
+      - remotebrief
+    sites:
+      - remotebrief.com
+  - key: GPWW
+    repo: Green-Promo-Wear-Global/greenpromowear-website
+    branch: main
+    name: Green Promo Wear
+    aliases:
+      - greenpromowear
+      - green promo wear
+    sites:
+      - greenpromowear.com
+    ga4_property: "473559548"
+    deploy:
+      - deploy.yml
+  - key: GPW-PROD
+    repo: Green-Promo-Wear-Global/GPW
+    branch: develop
+    name: Green Promo Wear Store
+    aliases:
+      - gpw store
+    sites:
+      - store.greenpromowear.com
+      - staging.greenpromowear.com
+    release: staging
+  - key: FYDA
+    repo: mckort/fulfillyourdreamadventure
+    branch: master
+    name: Fulfill Your Dream Adventure
+    aliases:
+      - fyda
+    sites:
+      - fyda.today
+  - key: MYL
+    repo: mckort/mylifesdeed
+    branch: main
+    name: My Life's Deed
+    aliases:
+      - mylifesdeed
+    sites:
+      - mylifesdeed.com
+  - key: FRI
+    repo: mckort/frimaninvestments
+    branch: main
+    name: Friman investments
+    aliases:
+      - friman investments
+      - frimaninvestments
+    sites:
+      - frimaninvestments.com
+    legacy_board_name: Friman investments
+    deploy:
+      - deploy.yml
+    deploy_repo: mckort/gcp-single-vm-webstack
+  - key: AURA
+    repo: mckort/auralearn
+    branch: master
+    name: AuraLearn
+    aliases:
+      - auralearn
+    deploy:
+      - deploy.yml
+      - eas-preview-ios.yml
+  - key: POF
+    repo: mckort/pass-or-fund
+    branch: main
+    name: Pass or Fund
+    aliases:
+      - pass or fund
+      - pass-or-fund
+    sites:
+      - passorfund.com
+    deploy:
+      - deploy.yml
+    deploy_repo: mckort/gcp-single-vm-webstack

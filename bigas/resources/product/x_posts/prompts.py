@@ -11,7 +11,7 @@ Do this in order:
 1. Read the shipped tickets and the entire commit list. Do not judge the week from volume, from Fix/Harden/Align prefixes, or from the first few lines.
 2. Extract customer-relevant product improvements: a change a customer would notice in the product itself (new capability, new or improved workflow, analysis quality, signup/billing they use, visible product UI). Paraphrase each in plain language.
 3. Ignore internals even if they are numerous: CI, lockfiles, type pins, review tooling, layout spacing, copy nits, refactors with no user impact, comments about omitted autofix.
-4. Tickets moved to Done and commits whose subject contains this product's issue key (for example VFA-32) are shipped features. Always treat those as newsworthy.
+4. Tickets moved to Done and commits whose subject contains this product's issue key (for example ACME-32) are shipped features. Always treat those as newsworthy.
 5. If the extracted list is empty and there are no shipped tickets or Jira-key feature commits, skip. If either has items, draft tweets about those. A mixed week of chores plus real product changes is still a draft week.
 6. Do not invent features or metrics. Do not include Jira keys, commit SHAs, PR numbers, or personal names in the tweets.
 7. Name the product in the tweet when it is provided. Write only for this product's community — do not mention other brands.
@@ -19,18 +19,8 @@ Do this in order:
 9. Return ONLY valid JSON matching the requested schema.
 """
 
-_PRODUCT_NAMES = {
-    "VFA": "VC Field Assistant",
-    "BIG": "Bigas",
-    "WAYW": "Roadpal",
-    "REM": "Remotebrief",
-    "GPWW": "Green Promo Wear",
-    "FYDA": "Fulfil Your Dream Adventure",
-    "MYL": "My Life's Deed",
-}
-
-
 def product_label_for_project_keys(project_keys: Optional[Sequence[str]] = None) -> str:
+    from bigas.portfolio import brand_name
     if project_keys is None:
         project_keys = []
     elif isinstance(project_keys, str):
@@ -42,7 +32,7 @@ def product_label_for_project_keys(project_keys: Optional[Sequence[str]] = None)
             if k is not None and str(k).strip()
         )
     )
-    labels = [_PRODUCT_NAMES.get(k, k) for k in keys]
+    labels = [brand_name(k) for k in keys]
     if not labels:
         return "the product"
     if len(labels) == 1:
@@ -74,7 +64,7 @@ Shipped tickets from the internal board and Jira (deduped). Treat every item as 
 """
     if jira_text:
         extra_sections += f"""
-Shipped Jira features (commit subject contains this product's issue key, e.g. VFA-12). These were created as Jira features, then developed and merged. Treat every item as newsworthy. Do not skip.
+Shipped Jira features (commit subject contains this product's issue key, e.g. ACME-12). These were created as Jira features, then developed and merged. Treat every item as newsworthy. Do not skip.
 {jira_text}
 """
     if has_shipped:

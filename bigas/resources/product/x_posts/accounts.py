@@ -5,11 +5,11 @@ import os
 import re
 from typing import Dict, List, Optional, Sequence
 
-from bigas.portfolio import DEFAULT_PROJECT_ALIASES
+from bigas.portfolio import project_aliases_map
 
 
 def parse_account_project_map(raw: Optional[str] = None) -> Dict[str, List[str]]:
-    """Parse ``X_ACCOUNT_PROJECT_MAP=bigasmyaiteam:BIG,vcfieldassistan:VFA``."""
+    """Parse ``X_ACCOUNT_PROJECT_MAP=bigasmyaiteam:BIG,vcfieldassistan:ACME``."""
     value = (raw if raw is not None else os.environ.get("X_ACCOUNT_PROJECT_MAP") or "").strip()
     out: Dict[str, List[str]] = {}
     if not value:
@@ -34,7 +34,7 @@ def project_keys_for_x_account(account: str) -> List[str]:
     """Return Jira project keys owned by this X handle.
 
     Env ``X_ACCOUNT_PROJECT_MAP`` wins. Otherwise the handle is matched against
-    portfolio aliases (``bigasmyaiteam`` → BIG, ``vcfieldassistan`` → VFA).
+    portfolio aliases (``bigasmyaiteam`` → BIG, ``vcfieldassistan`` → ACME).
     Unmapped accounts get no draft.
     """
     name = (account or "").strip().lstrip("@")
@@ -46,7 +46,7 @@ def project_keys_for_x_account(account: str) -> List[str]:
         return list(env_map[folded])
 
     matches: List[str] = []
-    for key, aliases in DEFAULT_PROJECT_ALIASES.items():
+    for key, aliases in project_aliases_map().items():
         needles = [str(a).lower().replace(" ", "") for a in aliases if str(a).strip()]
         if any(n and n in folded for n in needles):
             matches.append(key)

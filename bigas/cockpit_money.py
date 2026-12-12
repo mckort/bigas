@@ -49,22 +49,24 @@ _PROVIDER_LABELS = {
     "tavily": "Tavily",
     "gcp_billing": "Google Cloud",
 }
-_APP_LABELS = {
-    "bigas": "Bigas",
-    "vcfieldassistant": "VC Field Assistant",
-}
-_PROJECT_LABELS = {
-    "BIG": "BIG",
-    "VFA": "VFA",
-    "AURA": "AURA",
-    "SHARED_VM": "Shared VM (multi-site)",
-    "MYL": "MYL",
-    "FYDA": "FYDA",
-    "FRI": "FRI",
-    "REM": "REM",
-    "GPWW": "GPWW",
-    "POF": "POF",
-}
+def _app_labels() -> Dict[str, str]:
+    from bigas.portfolio import brand_name, usage_app_to_project
+
+    labels: Dict[str, str] = {"bigas": "Bigas"}
+    for app_id, project_key in usage_app_to_project().items():
+        labels[app_id] = brand_name(project_key)
+    return labels
+
+
+def _project_labels() -> Dict[str, str]:
+    from bigas.portfolio import brand_name, known_project_keys, usage_shared_vm_board_key
+
+    labels: Dict[str, str] = {}
+    shared = usage_shared_vm_board_key()
+    labels[shared] = "Shared VM (multi-site)"
+    for key in known_project_keys():
+        labels[key] = brand_name(key)
+    return labels
 _TIER_LABELS = {
     "judgment": "Pro",
     "helper": "Flash",
@@ -80,13 +82,13 @@ _FEATURE_LABELS = {
 }
 _AREA_LABELS = {
     "Engineering (PR + autofix)": "Engineering (PR + autofix)",
-    "VCFA analysis": "VCFA analysis",
+    "Product analysis": "Product analysis",
     "Search (Tavily)": "Search (Tavily)",
     "Ops / chat / other": "Ops / chat / other",
 }
 _FEATURE_BUCKET_RULES = (
     ("Engineering (PR + autofix)", ("cto_pr_review", "cto_autofix")),
-    ("VCFA analysis", ("llm.living_analysis", "llm.analysis")),
+    ("Product analysis", ("llm.living_analysis", "llm.analysis")),
 )
 _TAVILY_BUCKET = "Search (Tavily)"
 _OTHER_BUCKET = "Ops / chat / other"
@@ -406,9 +408,9 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(list_providers, dict) or isinstance(list_features, dict):
         providers, _ = _rows(list_providers, known=_PROVIDER_LABELS)
         features, more = _rows(list_features, known=_FEATURE_LABELS, calls=calls, limit=_FEATURE_LIMIT)
-        apps, _ = _rows(list_apps or {}, known=_APP_LABELS)
+        apps, _ = _rows(list_apps or {}, known=_app_labels())
         tiers, _ = _rows(list_tiers or {}, known=_TIER_LABELS)
-        projects, _ = _rows(list_projects or {}, known=_PROJECT_LABELS, calls=project_calls)
+        projects, _ = _rows(list_projects or {}, known=_project_labels(), calls=project_calls)
         areas, _ = _rows(list_areas or {}, known=_AREA_LABELS)
         if isinstance(daily, list):
             series = {
@@ -452,37 +454,37 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
         lines = _invoice_lines(events) if events else []
         invoice_projects, _ = _rows(
             totals.get("invoice_by_project") or {},
-            known=_PROJECT_LABELS,
+            known=_project_labels(),
         )
         if not invoice_projects and events:
             inv_grouped = _sum_events(events, invoice=True)
             invoice_projects, _ = _rows(
                 inv_grouped.get("projects") or {},
-                known=_PROJECT_LABELS,
+                known=_project_labels(),
             )
     elif events:
         grouped = _sum_events(events, invoice=False)
         providers, _ = _rows(grouped["providers"], known=_PROVIDER_LABELS)
         features, more = _rows(grouped["features"], known=_FEATURE_LABELS, calls=calls, limit=_FEATURE_LIMIT)
-        apps, _ = _rows(grouped["apps"], known=_APP_LABELS)
+        apps, _ = _rows(grouped["apps"], known=_app_labels())
         tiers, _ = _rows(grouped["tiers"], known=_TIER_LABELS)
-        projects, _ = _rows(grouped["projects"], known=_PROJECT_LABELS, calls=project_calls)
+        projects, _ = _rows(grouped["projects"], known=_project_labels(), calls=project_calls)
         areas, _ = _rows(grouped["areas"], known=_AREA_LABELS)
         lines = _invoice_lines(events)
         series = _daily_series(events)
         inv_grouped = _sum_events(events, invoice=True)
         invoice_projects, _ = _rows(
             inv_grouped.get("projects") or {},
-            known=_PROJECT_LABELS,
+            known=_project_labels(),
         )
     else:
         providers, _ = _rows(totals.get("by_provider"), known=_PROVIDER_LABELS)
         features, more = _rows(
             totals.get("by_feature"), known=_FEATURE_LABELS, calls=calls, limit=_FEATURE_LIMIT
         )
-        apps, _ = _rows(totals.get("by_app"), known=_APP_LABELS)
+        apps, _ = _rows(totals.get("by_app"), known=_app_labels())
         tiers, _ = _rows(totals.get("by_model_tier"), known=_TIER_LABELS)
-        projects, _ = _rows(totals.get("by_project"), known=_PROJECT_LABELS, calls=project_calls)
+        projects, _ = _rows(totals.get("by_project"), known=_project_labels(), calls=project_calls)
         area_map: Dict[str, float] = {}
         raw_features = totals.get("by_feature")
         feature_totals = raw_features if isinstance(raw_features, dict) else {}
@@ -497,7 +499,7 @@ def _spend_breakdown(report: Dict[str, Any]) -> Dict[str, Any]:
         series = {"days": []}
         invoice_projects, _ = _rows(
             totals.get("invoice_by_project") or {},
-            known=_PROJECT_LABELS,
+            known=_project_labels(),
         )
     invoice_gcp = totals.get("invoice_by_gcp_project")
     if not isinstance(invoice_gcp, dict) or not invoice_gcp:
