@@ -420,7 +420,7 @@ class FileStoreAttachmentBlobStore:
         self._files = files
 
     def put(self, path: str, data: bytes, content_type: str) -> str:
-        self._files.write(path, data)
+        self._files.write(path, data, content_type=content_type or None)
         return path
 
     def get(self, path: str) -> Optional[bytes]:

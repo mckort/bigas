@@ -27,9 +27,10 @@ class GcsFileStore(FileStore):
             logger.warning("Failed to read GCS object %s", path, exc_info=True)
             return None
 
-    def write(self, path: str, data: bytes) -> None:
+    def write(self, path: str, data: bytes, content_type: Optional[str] = None) -> None:
         blob = self._bucket.blob(_norm(path))
-        blob.upload_from_string(data, content_type="application/octet-stream")
+        mime = (content_type or "").strip() or "application/octet-stream"
+        blob.upload_from_string(data, content_type=mime)
 
     def delete(self, path: str) -> bool:
         blob = self._bucket.blob(_norm(path))
@@ -47,7 +48,12 @@ class GcsFileStore(FileStore):
 
     def list(self, prefix: str = "") -> List[str]:
         norm = _norm(prefix)
-        return sorted(blob.name for blob in self._bucket.list_blobs(prefix=norm))
+        names = [
+            blob.name
+            for blob in self._bucket.list_blobs(prefix=norm)
+            if blob.name and not str(blob.name).endswith("/")
+        ]
+        return sorted(names)
 
 
 def _norm(path: str) -> str:

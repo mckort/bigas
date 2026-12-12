@@ -102,7 +102,7 @@ def main() -> int:
         print(f"documents total: {total}")
 
     if sync_files and src_files and dst_files:
-        paths = src_files.list()
+        paths = [path for path in src_files.list() if path and not path.endswith("/")]
         print(f"files: {len(paths)}")
         if args.dry_run:
             prefixes: dict[str, int] = {}

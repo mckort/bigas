@@ -55,7 +55,7 @@ class FileStore(ABC):
         ...
 
     @abstractmethod
-    def write(self, path: str, data: bytes) -> None:
+    def write(self, path: str, data: bytes, content_type: Optional[str] = None) -> None:
         ...
 
     @abstractmethod

@@ -43,10 +43,7 @@ class MemoryDocumentStore(DocumentStore):
             rows = [copy.deepcopy(d) for d in self._docs.get(collection, {}).values()]
         rows = _apply_filters(rows, filters)
         if order_by:
-            rows.sort(
-                key=lambda r: (_field_value(r, order_by) is None, _field_value(r, order_by)),
-                reverse=order_desc,
-            )
+            rows = _sort_rows(rows, order_by, order_desc=order_desc)
         if limit is not None:
             rows = rows[: max(0, int(limit))]
         return rows
@@ -76,7 +73,8 @@ class MemoryFileStore(FileStore):
             data = self._files.get(key)
             return bytes(data) if data is not None else None
 
-    def write(self, path: str, data: bytes) -> None:
+    def write(self, path: str, data: bytes, content_type: Optional[str] = None) -> None:
+        del content_type
         key = _norm_path(path)
         with self._lock:
             self._files[key] = bytes(data)
@@ -116,6 +114,35 @@ def _field_value(doc: dict, path: str) -> Any:
             return None
         cur = cur.get(part)
     return cur
+
+
+def _order_key(value: Any) -> tuple:
+    """Comparable key for mixed field types. Homogeneous values use natural order."""
+    if isinstance(value, (int, float)):
+        return (0, value)
+    if isinstance(value, str):
+        return (1, value)
+    return (2, str(value))
+
+
+def _sort_rows(rows: List[dict], order_by: str, *, order_desc: bool) -> List[dict]:
+    """Sort with missing values last in both directions.
+
+    Reversing ``(is None, value)`` puts nulls first and raises TypeError when
+    a field mixes types (for example a number and a string).
+    """
+    keyed = [(_field_value(row, order_by), row) for row in rows]
+    present = [(value, row) for value, row in keyed if value is not None]
+    missing = [row for value, row in keyed if value is None]
+
+    def _natural(pair: tuple) -> Any:
+        return pair[0]
+
+    try:
+        present.sort(key=_natural, reverse=order_desc)
+    except TypeError:
+        present.sort(key=lambda pair: _order_key(pair[0]), reverse=order_desc)
+    return [row for _value, row in present] + missing
 
 
 def _apply_filters(rows: List[dict], filters: Optional[Sequence[Filter]]) -> List[dict]:
