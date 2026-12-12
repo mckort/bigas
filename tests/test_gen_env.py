@@ -38,6 +38,8 @@ def test_secret_names_match_manifests():
     text = (REPO_ROOT / "scripts" / "deploy_vars.sh").read_text(encoding="utf-8")
     assert "CLOUD_RUN_SECRET_NAMES=(" in text
     assert "SECRET_MANAGER_SECRET_NAMES=(" not in text
+    assert "CLOUD_RUN_OMIT_WHEN_SECRET_MANAGER" not in text
+    assert "OMIT_FROM_CLOUD_RUN_WHEN_SECRET_MANAGER" not in gen_env.__dict__
     for name in expected:
         assert f'"{name}"' in text
     quoted = text.split("CLOUD_RUN_YAML_SINGLE_QUOTED=", 1)[1]

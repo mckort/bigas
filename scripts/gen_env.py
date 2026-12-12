@@ -51,13 +51,6 @@ NOT_CLOUD_RUN = frozenset(
     }
 )
 
-# When SECRET_MANAGER=true, values for these are loaded from Secret Manager instead.
-OMIT_FROM_CLOUD_RUN_WHEN_SECRET_MANAGER = (
-    "GITHUB_TOKEN",
-    "CURSOR_API_KEY",
-    "JIRA_AUTOMATION_WEBHOOK_SECRET",
-)
-
 # Sensitive keys not yet under env.secrets in manifests; still mounted via --set-secrets on Cloud Run.
 INTERIM_SECRET_NAMES = (
     "BIGAS_ACCESS_KEYS",
@@ -283,10 +276,6 @@ def render_deploy_vars(modules: Mapping[str, ModuleManifest]) -> str:
         _GENERATED_NOTE.rstrip(),
         bash_array("CLOUD_RUN_SECRET_NAMES", secret_names),
         bash_array("CLOUD_RUN_ENV_VAR_NAMES", cloud_run),
-        bash_array(
-            "CLOUD_RUN_OMIT_WHEN_SECRET_MANAGER",
-            list(OMIT_FROM_CLOUD_RUN_WHEN_SECRET_MANAGER),
-        ),
         bash_array(
             "CLOUD_RUN_ALWAYS_EMIT",
             list(CLOUD_RUN_ALWAYS_EMIT),
