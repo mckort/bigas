@@ -476,13 +476,23 @@ def get_attachment_blob_store() -> Any:
     with _blob_lock:
         if _blob_store is not None:
             return _blob_store
-        from bigas.storage import get_storage
         from bigas.storage_mode import resolved_storage_backend
 
         backend = resolved_storage_backend()
         if backend == "memory":
             _blob_store = InMemoryAttachmentBlobStore()
+        elif backend == "firestore":
+            # Files live in GCS. Opening the full storage backend would also
+            # construct an unused Firestore document client.
+            from bigas.storage.gcs import GcsFileStore
+
+            bucket = (os.environ.get("STORAGE_BUCKET_NAME") or "").strip()
+            if not bucket:
+                raise RuntimeError("STORAGE_BUCKET_NAME is required to store ticket attachments")
+            _blob_store = FileStoreAttachmentBlobStore(GcsFileStore(bucket))
         else:
+            from bigas.storage import get_storage
+
             _blob_store = FileStoreAttachmentBlobStore(get_storage().files)
         return _blob_store
 

@@ -114,3 +114,36 @@ def test_ticket_store_roundtrip(storage: str, tmp_path: Path, monkeypatch) -> No
 
     direct = MemoryTicketStore()
     assert direct is not None
+
+
+def test_firestore_attachment_store_skips_document_client(monkeypatch) -> None:
+    from bigas.core.settings import reset_core_config_for_tests
+    from bigas.tickets.attachments import (
+        get_attachment_blob_store,
+        reset_attachment_blob_store_for_tests,
+    )
+
+    monkeypatch.setenv("BIGAS_STORAGE", "firestore")
+    monkeypatch.setenv("STORAGE_BUCKET_NAME", "attach-bucket")
+    monkeypatch.delenv("BIGAS_STORAGE_MODE", raising=False)
+    reset_core_config_for_tests()
+
+    created: dict[str, str] = {}
+
+    class _Gcs:
+        def __init__(self, bucket_name: str) -> None:
+            created["bucket"] = bucket_name
+
+    monkeypatch.setattr("bigas.storage.gcs.GcsFileStore", _Gcs)
+
+    def _boom():
+        raise AssertionError("get_storage should not run")
+
+    monkeypatch.setattr("bigas.storage.factory.get_storage", _boom)
+    monkeypatch.setattr("bigas.storage.get_storage", _boom)
+    reset_attachment_blob_store_for_tests()
+    store = get_attachment_blob_store()
+    assert created["bucket"] == "attach-bucket"
+    assert store is not None
+    reset_attachment_blob_store_for_tests()
+    reset_core_config_for_tests()
