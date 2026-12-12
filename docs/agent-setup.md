@@ -99,7 +99,7 @@ Set these in `.env` (the human supplies the values). `BIGAS_PUBLIC_URL` is the U
 | `CURSOR_API_KEY` | Cards → pull requests, and review autofix. Cursor dashboard → Integrations. |
 | `GITHUB_WEBHOOK_SECRET` | Random string. Signs the `workflow_run` webhook (self-healing CI, deploy post-checks). |
 
-Then deploy. `./deploy.sh` needs one of `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` (`GA4_PROPERTY_ID` is optional until you use marketing analytics). With `SECRET_MANAGER=true`, the script syncs Secret Manager first (those values win over Cloud Run env at startup).
+Then deploy. `./deploy.sh` needs one of `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` (`GA4_PROPERTY_ID` is optional until you use marketing analytics). Sync credentials to Secret Manager first (`python scripts/sync_env_to_secret_manager.py`); `deploy.sh` mounts them with `--set-secrets`, not plain Cloud Run env vars. `python scripts/setup_cloud.py --apply --deploy` runs the sync step before `./deploy.sh`.
 
 ```bash
 python scripts/setup_cloud.py --project acme-bigas --apply --deploy
@@ -218,7 +218,7 @@ Use this when the human says "add my repo X" or "set up project Y". Steps 1 and 
 python scripts/connect_repo.py --key ACME --repo owner/repo --branch main \
   --name "Acme Shop" --deploy deploy.yml --webhook            # plan; show the human
 python scripts/connect_repo.py ... --apply                    # same flags + --apply
-# then: merge the bigas-setup PR, sync secrets if SECRET_MANAGER=true, ./deploy.sh
+# then: merge the bigas-setup PR, python scripts/sync_env_to_secret_manager.py, ./deploy.sh
 python scripts/bigas_doctor.py --json                         # fix every "fail"
 ```
 
@@ -243,5 +243,5 @@ Finish with the smoke test in step 5.
 | Dragging to an AI column does nothing | Doctor `ai_allowed`; `CURSOR_API_KEY`; Bigas logs for `jira_status_automation` |
 | PR gets no review | Doctor `gh_pr_review`, `gh_var`, `gh_secret`; the workflow must be on the base branch; the Actions run log shows the HTTP call to `BIGAS_URL` |
 | Ship card missing | Doctor `deploy_mapped`; the project must be on the board list; the workflow needs `workflow_dispatch` |
-| Env change has no effect on Cloud Run | `SECRET_MANAGER=true`: sync the secret. Otherwise check the variable is passed in `deploy.sh` |
+| Env change has no effect on Cloud Run | Re-sync the secret (`python scripts/sync_env_to_secret_manager.py`) and redeploy (`./deploy.sh`). Plain config must stay in `deploy.sh`'s env-vars file; sensitive keys mount via `--set-secrets`. |
 | `gh: HTTP 403` from `connect_repo.py` | `gh auth status`; the account needs admin on the repo to set secrets and webhooks |

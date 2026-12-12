@@ -51,11 +51,11 @@ NOT_CLOUD_RUN = frozenset(
     }
 )
 
-# When SECRET_MANAGER=true, values for these are loaded from Secret Manager instead.
-OMIT_FROM_CLOUD_RUN_WHEN_SECRET_MANAGER = (
-    "GITHUB_TOKEN",
-    "CURSOR_API_KEY",
-    "JIRA_AUTOMATION_WEBHOOK_SECRET",
+# Sensitive keys not yet under env.secrets in manifests; still mounted via --set-secrets on Cloud Run.
+INTERIM_SECRET_NAMES = (
+    "BIGAS_ACCESS_KEYS",
+    "CHAT_DEV_TOKEN",
+    "GITHUB_WEBHOOK_SECRET",
 )
 
 # YAML uses single-quoted values (JSON payloads with double quotes).
@@ -67,12 +67,10 @@ CLOUD_RUN_YAML_SINGLE_QUOTED = frozenset(
     }
 )
 
-# Always written to the Cloud Run env file (defaults apply when unset in .env).
+# Always written to the Cloud Run plain env file (defaults apply when unset in .env).
 CLOUD_RUN_ALWAYS_EMIT = (
     "DEPLOYMENT_MODE",
-    "OPENAI_API_KEY",
     "BIGAS_ACCESS_MODE",
-    "BIGAS_ACCESS_KEYS",
     "BIGAS_ACCESS_HEADER",
     "BIGAS_AGENT_GATEWAY",
     "ENABLE_OUTBOUND_EMAIL",
@@ -153,8 +151,8 @@ def _env_comment_lines(tag: TaggedEnvVar) -> List[str]:
     return lines
 
 
-def _secret_names(modules: Mapping[str, ModuleManifest]) -> List[str]:
-    """Sorted secret names, once each even if two modules declare the same name."""
+def _manifest_secret_names(modules: Mapping[str, ModuleManifest]) -> List[str]:
+    """Sorted manifest secret names, once each even if two modules declare the same name."""
     return sorted(
         {
             tag.decl.name
@@ -162,6 +160,11 @@ def _secret_names(modules: Mapping[str, ModuleManifest]) -> List[str]:
             if tag.section == "secrets"
         }
     )
+
+
+def _secret_names(modules: Mapping[str, ModuleManifest]) -> List[str]:
+    """Manifest secrets plus interim deploy secrets (deduped, sorted)."""
+    return sorted(set(_manifest_secret_names(modules)) | set(INTERIM_SECRET_NAMES))
 
 
 def render_env_example(modules: Mapping[str, ModuleManifest]) -> str:
@@ -239,16 +242,17 @@ def render_env_reference(modules: Mapping[str, ModuleManifest]) -> str:
 
 
 def _cloud_run_var_names(modules: Mapping[str, ModuleManifest]) -> List[str]:
+    secret_set = frozenset(_secret_names(modules))
     names: List[str] = []
     seen: set[str] = set()
     for tag in _iter_tagged_vars(modules):
         name = tag.decl.name
-        if name in NOT_CLOUD_RUN or name in seen:
+        if name in NOT_CLOUD_RUN or name in seen or name in secret_set:
             continue
         seen.add(name)
         names.append(name)
     for name in CLOUD_RUN_ALWAYS_EMIT:
-        if name not in seen and name not in NOT_CLOUD_RUN:
+        if name not in seen and name not in NOT_CLOUD_RUN and name not in secret_set:
             seen.add(name)
             names.append(name)
     return names
@@ -272,10 +276,6 @@ def render_deploy_vars(modules: Mapping[str, ModuleManifest]) -> str:
         _GENERATED_NOTE.rstrip(),
         bash_array("CLOUD_RUN_SECRET_NAMES", secret_names),
         bash_array("CLOUD_RUN_ENV_VAR_NAMES", cloud_run),
-        bash_array(
-            "CLOUD_RUN_OMIT_WHEN_SECRET_MANAGER",
-            list(OMIT_FROM_CLOUD_RUN_WHEN_SECRET_MANAGER),
-        ),
         bash_array(
             "CLOUD_RUN_ALWAYS_EMIT",
             list(CLOUD_RUN_ALWAYS_EMIT),

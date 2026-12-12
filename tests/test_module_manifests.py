@@ -39,6 +39,8 @@ PLATFORM_ENV_VARS = frozenset(
         "PYTHONPATH",
         "ENVIRONMENT",
         "VITE_FIREBASE_AUTH_DOMAIN",
+        "CLOUD_RUN_REGION",
+        "CLOUD_RUN_SERVICE",
     }
 )
 

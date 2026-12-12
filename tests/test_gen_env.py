@@ -38,6 +38,8 @@ def test_secret_names_match_manifests():
     text = (REPO_ROOT / "scripts" / "deploy_vars.sh").read_text(encoding="utf-8")
     assert "CLOUD_RUN_SECRET_NAMES=(" in text
     assert "SECRET_MANAGER_SECRET_NAMES=(" not in text
+    assert "CLOUD_RUN_OMIT_WHEN_SECRET_MANAGER" not in text
+    assert "OMIT_FROM_CLOUD_RUN_WHEN_SECRET_MANAGER" not in gen_env.__dict__
     for name in expected:
         assert f'"{name}"' in text
     quoted = text.split("CLOUD_RUN_YAML_SINGLE_QUOTED=", 1)[1]
@@ -87,9 +89,12 @@ def test_secret_names_are_deduped():
         "a": ModuleManifest(name="a", title="A", summary="A", env=env),
         "b": ModuleManifest(name="b", title="B", summary="B", env=env),
     }
-    assert gen_env.secret_manager_secret_names(modules) == ["SHARED_SECRET"]
+    assert gen_env.secret_manager_secret_names(modules) == sorted(
+        {"SHARED_SECRET", *gen_env.INTERIM_SECRET_NAMES}
+    )
     example = gen_env.render_env_example(modules)
-    assert "SECRET_MANAGER_SECRET_NAMES=SHARED_SECRET\n" in example
+    assert "SECRET_MANAGER_SECRET_NAMES=" in example
+    assert "SHARED_SECRET" in example.split("SECRET_MANAGER_SECRET_NAMES=", 1)[1].split("\n", 1)[0]
     assert "SHARED_SECRET,SHARED_SECRET" not in example
 
 

@@ -15,6 +15,7 @@ INSTANCE_MODULE = {
     "agent_gateway": "gateway",
     "features": "core",
     "github": "development",
+    "cloud_run_secrets": "devops",
 }
 
 PROJECT_MODULE = {

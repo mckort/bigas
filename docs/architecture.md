@@ -251,7 +251,7 @@ Reports are cached in GCS by a SHA-256 hash of request parameters. Use `"force_r
 
 ## Secret Manager (optional)
 
-When `SECRET_MANAGER=true`, the app loads env vars listed in `SECRET_MANAGER_SECRET_NAMES` from Google Secret Manager at startup (one secret per name; payload = plain value). Bootstrap vars (e.g. `GOOGLE_PROJECT_ID`, `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `SECRET_MANAGER`, `SECRET_MANAGER_SECRET_NAMES`) stay in `.env`. The Cloud Run service account needs `roles/secretmanager.secretAccessor`. You can sync from `.env` once with `python scripts/sync_env_to_secret_manager.py`. To trim unused version storage (dry-run by default), run `python scripts/prune_secret_versions.py --project PROJECT_ID`; pass `--execute` only after reviewing the planned destroys.
+On Cloud Run, `deploy.sh` mounts manifest secrets with `--set-secrets NAME=NAME:latest` (not plain env vars). Sync values and per-secret IAM with `python scripts/sync_env_to_secret_manager.py` before deploy. When `SECRET_MANAGER=true` on other hosts, the app loads env vars listed in `SECRET_MANAGER_SECRET_NAMES` from Google Secret Manager at startup (one secret per name; payload = plain value). Bootstrap vars (e.g. `GOOGLE_PROJECT_ID`, `GOOGLE_SERVICE_ACCOUNT_EMAIL`) stay in `.env`. To trim unused version storage (dry-run by default), run `python scripts/prune_secret_versions.py --project PROJECT_ID`; pass `--execute` only after reviewing the planned destroys.
 
 Env declarations live in `bigas/modules/*/module.yaml`. `python scripts/gen_env.py` regenerates `env.example`, `docs/reference/env.md`, and `scripts/deploy_vars.sh` (sourced by `deploy.sh` for Cloud Run env var names and secret lists). CI runs `python scripts/gen_env.py --check` so manifests and generated files stay aligned.
 
