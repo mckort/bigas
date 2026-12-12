@@ -5,7 +5,9 @@ import json
 import sqlite3
 import threading
 import time
+import weakref
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator, List, Optional, Sequence, Tuple
 
@@ -31,6 +33,11 @@ class SQLiteDocumentStore(DocumentStore):
             conn.execute("PRAGMA foreign_keys=ON")
             self._local.conn = conn
             self._local.txn_depth = 0
+            # The sentinel is dropped when this thread's local state is cleared,
+            # which closes the connection after a short-lived worker exits.
+            sentinel = _ThreadSentinel()
+            self._local.sentinel = sentinel
+            self._local.finalizer = weakref.finalize(sentinel, _close_sqlite, conn)
         return conn
 
     def _txn_depth(self) -> int:
@@ -71,7 +78,7 @@ class SQLiteDocumentStore(DocumentStore):
 
     def put(self, collection: str, doc_id: str, data: dict) -> None:
         now = time.time()
-        payload = json.dumps(data, separators=(",", ":"), default=str)
+        payload = json.dumps(data, separators=(",", ":"), default=_json_default)
         conn = self._connect()
         conn.execute(
             """
@@ -162,6 +169,25 @@ class SQLiteDocumentStore(DocumentStore):
             setattr(self._local, "txn_depth", depth)
 
 
+class _ThreadSentinel:
+    """Weakref target stored in thread-local state."""
+
+
+def _close_sqlite(conn: sqlite3.Connection) -> None:
+    try:
+        conn.close()
+    except Exception:
+        pass
+
+
+def _json_default(value: Any) -> str:
+    # Firestore DatetimeWithNanoseconds is a datetime. str() uses a space
+    # ("2026-04-01 12:00:00+00:00"), which sorts before ISO-8601 "T".
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
+
+
 def _json_path(field: str) -> str:
     parts = [p for p in (field or "").split(".") if p]
     if not parts:
@@ -191,7 +217,9 @@ def _build_sql_filters(
                 clauses.append(" AND json_extract(data, ?) IS NOT NULL")
                 params.append(path)
             else:
-                clauses.append(" AND json_extract(data, ?) != ?")
+                # `!=` is unknown when the field is missing (SQL NULL). `IS NOT`
+                # keeps those rows, matching MemoryDocumentStore (`None != value`).
+                clauses.append(" AND json_extract(data, ?) IS NOT ?")
                 params.extend([path, value])
         elif op in ("<", "<=", ">", ">="):
             clauses.append(f" AND json_extract(data, ?) {op} ?")
