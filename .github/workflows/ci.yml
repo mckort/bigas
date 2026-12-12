@@ -39,6 +39,9 @@ jobs:
       - name: Check env generator drift
         run: python scripts/gen_env.py --check
 
+      - name: Portfolio leak guard
+        run: python scripts/check_portfolio_leak.py
+
       - name: pip-audit
         run: pip-audit -r requirements.txt
 

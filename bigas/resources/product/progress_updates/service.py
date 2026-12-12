@@ -37,7 +37,7 @@ class ProgressUpdatesError(RuntimeError):
 
 
 def _project_key_from_issue_key(issue_key: str) -> str:
-    """Return Jira project key from an issue key like VFA-12."""
+    """Return Jira project key from an issue key like ACME-12."""
     raw = (issue_key or "").strip()
     if "-" not in raw:
         return raw or "UNKNOWN"

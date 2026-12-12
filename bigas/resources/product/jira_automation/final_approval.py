@@ -334,7 +334,7 @@ def ensure_board_ticket_for_pr(
 ) -> Dict[str, Any]:
     """
     Create an internal-board ticket when a PR has no key, and optionally
-    prefix the PR title so squash-merge carries ``VFA-51: …``.
+    prefix the PR title so squash-merge carries ``ACME-51: …``.
     """
     if not isinstance(pr, dict) or not pr:
         return {"skipped": True, "reason": "no_pr"}

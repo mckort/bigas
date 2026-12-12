@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from typing import Dict, Iterable, Optional
 
-from bigas.portfolio import DEFAULT_PROJECT_REPOS, DEFAULT_REPO_BASE_BRANCHES
+from bigas.portfolio import repo_base_branch_map, repo_map
 from bigas.resources.product.release_workflow import (
     project_branch_mapping_from_env,
     resolve_automerge_branch,
@@ -41,8 +41,8 @@ def _parse_csv_upper(raw: Optional[str]) -> tuple[str, ...]:
 
 
 def _parse_project_repo_map(raw: Optional[str]) -> Dict[str, str]:
-    """Parse `VFA:mckort/vcfieldassistant,WAYW:mckort/roadpal`."""
-    out = dict(DEFAULT_PROJECT_REPOS)
+    """Parse `ACME:mckort/vcfieldassistant,WAYW:mckort/roadpal`."""
+    out = dict(repo_map())
     if not (raw or "").strip():
         return out
     for part in raw.split(","):
@@ -59,7 +59,7 @@ def _parse_project_repo_map(raw: Optional[str]) -> Dict[str, str]:
 
 def _parse_repo_base_branch_map(raw: Optional[str]) -> Dict[str, str]:
     """Parse `mckort/fulfillyourdreamadventure:master,mckort/vcfieldassistant:main`."""
-    out = dict(DEFAULT_REPO_BASE_BRANCHES)
+    out = dict(repo_base_branch_map())
     if not (raw or "").strip():
         return out
     for part in raw.split(","):
@@ -120,7 +120,7 @@ class JiraAutomationConfig:
         allowed = _parse_csv_upper(
             os.environ.get("BIGAS_JIRA_AUTOMATION_ALLOWED_PROJECTS")
             or ",".join(jira_project_keys())
-            or "VFA,WAYW,BIG,REM,GPWW,GPW-PROD,FYDA,MYL,FRI,AURA,POF"
+            or ",".join(jira_project_keys())
         )
         daily_raw = (os.environ.get("BIGAS_JIRA_AI_DAILY_QUOTA") or "50").strip()
         try:
@@ -130,7 +130,7 @@ class JiraAutomationConfig:
 
         return JiraAutomationConfig(
             webhook_secret=secret,
-            allowed_projects=allowed or ("VFA",),
+            allowed_projects=allowed or tuple(jira_project_keys()[:1] or ("BIG",)),
             project_repos=_parse_project_repo_map(
                 os.environ.get("BIGAS_JIRA_PROJECT_REPO_MAP")
             ),

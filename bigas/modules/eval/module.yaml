@@ -14,6 +14,14 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: EVAL_DEFAULT_COMPANY
+    example: ''
+    help: Optional override for the first fixture company name in eval packs
+    where_to_get: ''
+  - name: EVAL_DEFAULT_URL
+    example: ''
+    help: Optional override for the first fixture URL in eval packs
+    where_to_get: ''
   - name: EVAL_MODELS_PER_PROVIDER
     example: ''
     help: ''
@@ -39,14 +47,6 @@ env:
     help: ''
     where_to_get: ''
   - name: EVAL_TAVILY_API_KEY
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: EVAL_VFA_DEFAULT_COMPANY
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: EVAL_VFA_DEFAULT_URL
     example: ''
     help: ''
     where_to_get: ''

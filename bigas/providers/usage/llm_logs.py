@@ -31,27 +31,18 @@ def _project_id() -> str:
     )
 
 
-# Extra GCP projects scanned when ``BIGAS_LLM_USAGE_PROJECTS`` is unset.
-# Runtime SA needs logging.viewer (and BigQuery read for billing) on each.
-SHARED_VM_GCP_PROJECT = "multiple-websites-491407"
-_DEFAULT_EXTRA_USAGE_PROJECTS = (
-    "vcfieldassistant",
-    "auralearn-491309",
-    SHARED_VM_GCP_PROJECT,
-)
+def _portfolio_extra_usage_projects() -> tuple[str, ...]:
+    from bigas.portfolio import usage_llm_gcp_projects
 
-# Always scanned for Cloud Billing / logs even when BIGAS_LLM_USAGE_PROJECTS
-# overrides the default list (VFA, AURA, SHARED_VM).
-_ALWAYS_USAGE_PROJECTS = _DEFAULT_EXTRA_USAGE_PROJECTS
+    return tuple(usage_llm_gcp_projects())
 
 
 def _usage_project_ids(home_project: str) -> List[str]:
     """Projects whose Cloud Logging llm_usage / GCP billing rows we scan.
 
     ``BIGAS_LLM_USAGE_PROJECTS`` is a comma-separated override for the base
-    list. Default is the home GCP project plus VFA, AURA, and the shared
-    multi-site VM. Portfolio extras (``vcfieldassistant``, ``auralearn-491309``,
-    ``multiple-websites-491407``) are always appended so invoice/list-price
+    list. Default is the home GCP project plus ``usage.llm_usage_gcp_projects``
+    from the portfolio file. Those extras are always appended so invoice/list-price
     lines are not dropped by an incomplete override.
     """
     from bigas.modules.finance.settings import get_finance_config
@@ -61,10 +52,10 @@ def _usage_project_ids(home_project: str) -> List[str]:
         ids = [p.strip() for p in raw.split(",") if p.strip()]
     else:
         ids = [home_project] if home_project else []
-        for extra in _DEFAULT_EXTRA_USAGE_PROJECTS:
+        for extra in _portfolio_extra_usage_projects():
             if extra and extra != home_project:
                 ids.append(extra)
-    for required in _ALWAYS_USAGE_PROJECTS:
+    for required in _portfolio_extra_usage_projects():
         if required and required not in ids:
             ids.append(required)
     seen = set()

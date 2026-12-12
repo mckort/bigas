@@ -50,7 +50,7 @@ def check_deployment_risk_endpoint():
     Request JSON (all optional except one of repo or project_key when target is not in maps):
       {
         "repo": "owner/repo",
-        "project_key": "VFA",
+        "project_key": "ACME",
         "base_ref": "v1.2.0",
         "head_ref": "main",
         "github_token": "optional override"
@@ -80,7 +80,7 @@ def trigger_deployment_endpoint():
 
     Request JSON:
       {
-        "project_key": "VFA",
+        "project_key": "ACME",
         "repo": "owner/repo",
         "workflows": ["deploy-backend.yml", "deploy-web.yml"],
         "ref": "main",
@@ -457,7 +457,7 @@ def get_manifest():
                         },
                         "project_key": {
                             "type": "string",
-                            "description": "Jira project key e.g. VFA (resolves repo from BIGAS_JIRA_PROJECT_REPO_MAP)",
+                            "description": "Jira project key e.g. ACME (resolves repo from BIGAS_JIRA_PROJECT_REPO_MAP)",
                         },
                         "base_ref": {
                             "type": "string",
@@ -474,14 +474,14 @@ def get_manifest():
                 "name": "trigger_deployment",
                 "description": (
                     "Trigger GitHub Actions deployment workflow(s) via workflow_dispatch. "
-                    "Always pass the project the user named (BIG, VFA, GPWW, …) — never a "
+                    "Always pass the project the user named (BIG, ACME, SHOP, …) — never a "
                     "leftover pending project. Skips backend, web, or app workflows that "
-                    "have no file changes vs the current prod tag. VFA runs separate "
+                    "have no file changes vs the current prod tag. ACME runs separate "
                     "backend and web workflows. BIG dispatches deploy.yml on mckort/bigas "
-                    "(Cloud Run). AURA dispatches deploy.yml and eas-preview-ios.yml on "
+                    "(Cloud Run). LEARN dispatches deploy.yml and eas-preview-ios.yml on "
                     "mckort/auralearn (Cloud Run, default branch master). "
                     "eas-preview-ios.yml only queues an iOS preview build. "
-                    "GPWW/FYDA/REM/MYL dispatch deploy.yml on the VM infra "
+                    "SHOP/ADVA/REM/DEED dispatch deploy.yml on the VM infra "
                     "repo when BIGAS_DEPLOY_REPO_MAP is set."
                 ),
                 "path": "/mcp/tools/trigger_deployment",
@@ -491,7 +491,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Jira project key the user named (BIG, VFA, GPWW, …). Required.",
+                            "description": "Jira project key the user named (BIG, ACME, SHOP, …). Required.",
                         },
                         "repo": {
                             "type": "string",

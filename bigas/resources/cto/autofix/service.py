@@ -56,8 +56,8 @@ def _commit_message_rule(issue_key: str = "", *, nits_only: bool = False) -> str
         )
     return (
         f"5. Every commit message you create MUST include the exact marker `{marker}`. "
-        "If the PR title has a ticket key (e.g. VFA-53), start the subject with that "
-        f"key before the marker: `VFA-53: {marker} …`."
+        "If the PR title has a ticket key (e.g. ACME-53), start the subject with that "
+        f"key before the marker: `ACME-53: {marker} …`."
     )
 
 

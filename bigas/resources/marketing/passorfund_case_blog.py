@@ -5,10 +5,10 @@ Cloud Scheduler hits ``publish_passorfund_case_blog`` every Friday. In-app
 before the Monday newsletter. The job:
 
 1. Finds the latest published case on passorfund.com
-2. Loads the guest deal memo via authenticated VFA MCP (Pass or Fund workspace)
-3. Opens a VFA content PR that upserts ``passOrFundCases.ts`` (full memo)
+2. Loads the guest deal memo via authenticated ACME MCP (Pass or Fund workspace)
+3. Opens a ACME content PR that upserts ``passOrFundCases.ts`` (full memo)
 4. Opens a companion PoF allowlist PR so the CTA does not 404
-5. Posts Discord so Marcus can review / merge / deploy VFA
+5. Posts Discord so Marcus can review / merge / deploy ACME
 """
 
 from __future__ import annotations
@@ -42,8 +42,8 @@ VFA_CASES_PATH = "web/src/lib/passOrFundCases.ts"
 VFA_CASE_PAGE_PATH = "web/src/pages/PassOrFundCasePage.tsx"
 POF_CONFIG_PATH = "src/config/__init__.py"
 BRANCH_PREFIX = "bigas-pof-blog/"
-VFA_TICKET_KEY = (os.environ.get("POF_BLOG_VFA_TICKET") or "VFA-359").strip()
-POF_TICKET_KEY = (os.environ.get("POF_BLOG_POF_TICKET") or "POF-52").strip()
+VFA_TICKET_KEY = (os.environ.get("POF_BLOG_VFA_TICKET") or "ACME-359").strip()
+POF_TICKET_KEY = (os.environ.get("POF_BLOG_POF_TICKET") or "FUND-52").strip()
 
 _HTTP_TIMEOUT = 45
 _USER_AGENT = "BigasPassOrFundBlogJob/1.0"
@@ -185,7 +185,7 @@ def fetch_case_meta(slug: str, *, html: Optional[str] = None) -> PofCaseMeta:
 
 
 def passorfund_mcp_configured() -> bool:
-    """True when Pass or Fund VFA MCP URL and token are both set."""
+    """True when Pass or Fund ACME MCP URL and token are both set."""
     url = (os.environ.get("VFA_PASSORFUND_MCP_URL") or os.environ.get("KOF_VFA_MCP_URL") or "").strip()
     token = (os.environ.get("VFA_PASSORFUND_MCP_TOKEN") or os.environ.get("KOF_VFA_MCP_TOKEN") or "").strip()
     return bool(url and token)
@@ -203,7 +203,7 @@ def _vfa_mcp_credentials() -> Tuple[str, str]:
 
 
 def call_vfa_mcp_json(tool: str, arguments: Dict[str, Any], *, timeout: int = 90) -> Dict[str, Any]:
-    """JSON-RPC tools/call against the hosted VFA MCP endpoint (URL already ends in /mcp)."""
+    """JSON-RPC tools/call against the hosted ACME MCP endpoint (URL already ends in /mcp)."""
     url, token = _vfa_mcp_credentials()
     payload = {
         "jsonrpc": "2.0",
@@ -521,22 +521,22 @@ def upsert_pof_allowlist(existing: str, slug: str, utm_campaign: str) -> str:
 
 
 def resolve_vfa_pr_base() -> str:
-    lookup = lookup_board_release_defaults("VFA")
+    lookup = lookup_board_release_defaults("ACME")
     pr_base = str(lookup.get("pr_base") or "").strip()
     forbidden = {str(x).strip() for x in (lookup.get("forbidden_pr_bases") or []) if str(x).strip()}
     if not pr_base:
-        raise PassOrFundBlogError("lookup_board_releases returned no pr_base for VFA")
+        raise PassOrFundBlogError("lookup_board_releases returned no pr_base for ACME")
     if pr_base in forbidden:
-        raise PassOrFundBlogError(f"VFA pr_base {pr_base!r} is forbidden (released or PR-locked)")
+        raise PassOrFundBlogError(f"ACME pr_base {pr_base!r} is forbidden (released or PR-locked)")
     if pr_base in ("main", "master"):
         raise PassOrFundBlogError(
-            f"VFA pr_base unexpectedly {pr_base!r}; refuse opening a feature content PR onto production"
+            f"ACME pr_base unexpectedly {pr_base!r}; refuse opening a feature content PR onto production"
         )
     return pr_base
 
 
 def resolve_pof_pr_base(client: GitHubActionsClient) -> str:
-    lookup = lookup_board_release_defaults("POF")
+    lookup = lookup_board_release_defaults("FUND")
     pr_base = str(lookup.get("pr_base") or "").strip()
     forbidden = {str(x).strip() for x in (lookup.get("forbidden_pr_bases") or []) if str(x).strip()}
     if pr_base and pr_base not in forbidden:
@@ -758,7 +758,7 @@ def publish_passorfund_case_blog(
 
     if dry_run:
         result["summary"] = (
-            f"Dry run: would open VFA PR for {meta.company} ({meta.slug}) "
+            f"Dry run: would open ACME PR for {meta.company} ({meta.slug}) "
             f"with {len(sections)} memo sections onto `{vfa_base}`."
         )
         result["preview"] = {
@@ -771,7 +771,7 @@ def publish_passorfund_case_blog(
     if updated_cases == existing_cases and VFA_CASE_PAGE_PATH not in vfa_files:
         result["status"] = "unchanged"
         result["summary"] = (
-            f"{meta.company} ({meta.slug}) already has the same content on `{vfa_base}`; no VFA PR opened."
+            f"{meta.company} ({meta.slug}) already has the same content on `{vfa_base}`; no ACME PR opened."
         )
         _discord_notify(
             f"Pass or Fund blog job: `{meta.slug}` already up to date on `{vfa_base}` — nothing to deploy.",
@@ -802,14 +802,14 @@ def publish_passorfund_case_blog(
                 repo=POF_REPO,
                 base_branch=pof_base,
                 new_branch_name=branch,
-                title=f"{POF_TICKET_KEY}: Allow VFA memo CTA for {meta.company}",
+                title=f"{POF_TICKET_KEY}: Allow ACME memo CTA for {meta.company}",
                 body="\n".join(
                     [
                         POF_TICKET_KEY,
                         "",
                         "## Summary",
                         f"- Add `{meta.slug}` → `{meta.utm_campaign}` to `_VFA_MEMO_UTM_BY_SLUG`",
-                        f"- Pair with VFA PR: {vfa_pr.get('html_url') or '(pending)'}",
+                        f"- Pair with ACME PR: {vfa_pr.get('html_url') or '(pending)'}",
                         f"- Parent automation: BIG-220 / {VFA_TICKET_KEY}",
                         "",
                         "Merge **after** VC Field Assistant has deployed the case page, "
@@ -826,18 +826,18 @@ def publish_passorfund_case_blog(
     vfa_url = (vfa_pr or {}).get("html_url") or ""
     pof_url = (pof_pr or {}).get("html_url") if isinstance(pof_pr, dict) else ""
     lines = [
-        f"**Pass or Fund → VFA blog job** ({meta.published_on})",
+        f"**Pass or Fund → ACME blog job** ({meta.published_on})",
         f"Case: **{meta.company}** — `{meta.slug}` ({len(sections)} memo sections)",
-        f"VFA PR (`{vfa_base}`): {vfa_url or '(none)'}",
+        f"ACME PR (`{vfa_base}`): {vfa_url or '(none)'}",
     ]
     if pof_url:
         lines.append(f"PoF allowlist PR: {pof_url}")
-    lines.append("Review → merge staging → deploy VFA, then merge PoF allowlist before the newsletter.")
+    lines.append("Review → merge staging → deploy ACME, then merge PoF allowlist before the newsletter.")
     notified = _discord_notify("\n".join(lines), post=post_to_discord_flag)
     result["discord_notified"] = notified
     result["status"] = "ok"
     result["summary"] = (
-        f"Opened VFA PR for {meta.company} ({meta.slug}) onto `{vfa_base}`"
+        f"Opened ACME PR for {meta.company} ({meta.slug}) onto `{vfa_base}`"
         + (f"; PoF allowlist PR ready" if pof_url else "")
         + "."
     )

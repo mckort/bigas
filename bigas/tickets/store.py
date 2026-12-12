@@ -661,7 +661,7 @@ class MemoryTicketStore:
 
         if not existing:
             self.create_board(user_id, name="Personal tasks", project_key=None)
-            for key in jira_project_keys() or ["VFA", "BIG"]:
+            for key in jira_project_keys() or ["ACME", "BIG"]:
                 norm_key = (key or "").strip().upper()
                 if norm_key:
                     self.create_board(
@@ -1418,7 +1418,7 @@ class FirestoreTicketStore:
 
         if not existing:
             self.create_board(user_id, name="Personal tasks", project_key=None)
-            for key in jira_project_keys() or ["VFA", "BIG"]:
+            for key in jira_project_keys() or ["ACME", "BIG"]:
                 norm_key = (key or "").strip().upper()
                 if norm_key:
                     self.create_board(

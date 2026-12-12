@@ -1761,7 +1761,7 @@ def test_money_summary_builds_daily_series_for_spend_dashboard(monkeypatch):
             "list_price_by_project": {"BIG": 6.0, "VFA": 4.0},
             "list_price_by_area": {
                 "Engineering (PR + autofix)": 6.0,
-                "VCFA analysis": 4.0,
+                "Product analysis": 4.0,
             },
             "invoice_by_project": {"VFA": 4.0, "SHARED_VM": 3.0},
             "invoice_by_gcp_project": {
@@ -1784,7 +1784,7 @@ def test_money_summary_builds_daily_series_for_spend_dashboard(monkeypatch):
                     "list_price": 4.0,
                     "invoice": 7.0,
                     "by_project": {"VFA": 4.0},
-                    "by_area": {"VCFA analysis": 4.0},
+                    "by_area": {"Product analysis": 4.0},
                     "by_feature": {"llm.living_analysis": 4.0},
                     "by_app": {"vcfieldassistant": 4.0},
                     "invoice_by_project": {"VFA": 4.0, "SHARED_VM": 3.0},
@@ -1836,7 +1836,7 @@ def test_money_summary_builds_daily_series_for_spend_dashboard(monkeypatch):
     assert {row["name"]: row["amount"] for row in ai["breakdown"]["projects"]} == {"BIG": 6.0, "VFA": 4.0}
     assert {row["name"]: row["amount"] for row in ai["breakdown"]["areas"]} == {
         "Engineering (PR + autofix)": 6.0,
-        "VCFA analysis": 4.0,
+        "Product analysis": 4.0,
     }
     days = {row["date"]: row for row in ai["breakdown"]["series"]["days"]}
     assert days["2026-12-01"]["list_price"] == 6.0
@@ -1844,7 +1844,7 @@ def test_money_summary_builds_daily_series_for_spend_dashboard(monkeypatch):
     assert days["2026-12-01"]["by_project"] == {"BIG": 6.0}
     assert days["2026-12-02"]["list_price"] == 4.0
     assert days["2026-12-02"]["invoice"] == 7.0
-    assert days["2026-12-02"]["by_area"]["VCFA analysis"] == 4.0
+    assert days["2026-12-02"]["by_area"]["Product analysis"] == 4.0
     assert days["2026-12-02"]["invoice_by_project"] == {"VFA": 4.0, "SHARED_VM": 3.0}
     assert {row["name"]: row["amount"] for row in ai["breakdown"]["invoice"]["projects"]} == {
         "VFA": 4.0,
@@ -1858,6 +1858,7 @@ def test_money_summary_builds_daily_series_for_spend_dashboard(monkeypatch):
     }
     assert ai["breakdown"]["invoice"]["projects"][0]["label"] in {
         "VFA",
+        "VC Field Assistant",
         "Shared VM (multi-site)",
     }
     cockpit_money.reset_cache_for_tests()

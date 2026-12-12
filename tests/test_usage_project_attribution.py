@@ -1,14 +1,19 @@
 """Unit tests for board-project cost attribution."""
 from __future__ import annotations
 
+import os
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+from bigas.portfolio import reload_portfolio_config
 from bigas.providers.usage.base import UsageEvent
 from bigas.resources.cto.usage.project_attribution import (
     board_project_for_event,
     gcp_project_to_board_map,
 )
+
+_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "portfolio_test.yaml"
 
 
 def _ev(**kwargs) -> UsageEvent:
@@ -25,6 +30,13 @@ def _ev(**kwargs) -> UsageEvent:
 
 
 class ProjectAttributionTests(unittest.TestCase):
+    def setUp(self):
+        os.environ["BIGAS_PORTFOLIO_FILE"] = str(_FIXTURE)
+        reload_portfolio_config()
+
+    def tearDown(self):
+        reload_portfolio_config()
+
     def test_repo_maps_to_board(self):
         self.assertEqual(
             board_project_for_event(
@@ -145,6 +157,7 @@ class ProjectAttributionTests(unittest.TestCase):
         clear=False,
     )
     def test_env_overlay(self):
+        reload_portfolio_config()
         self.assertEqual(gcp_project_to_board_map().get("custom-proj"), "FRI")
         self.assertEqual(
             board_project_for_event(_ev(meta={"gcp_project": "custom-proj"})),

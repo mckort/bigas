@@ -266,6 +266,7 @@ The agent reads [AGENTS.md](AGENTS.md) and follows [docs/agent-setup.md](docs/ag
 |---|---|
 | `python scripts/setup.py --noninteractive` | Writes a local `.env` from an LLM key already in the environment. No prompts |
 | `python scripts/discover_portfolio.py` | Drafts `bigas.portfolio.yaml` from a folder of clones. Default folder: the parent of this repo |
+| `bigas.portfolio.example.yaml` | Checked-in schema sample (synthetic keys). Copy to `bigas.portfolio.yaml` or set `BIGAS_PORTFOLIO_CONFIG` on Cloud Run |
 | `python scripts/apply_portfolio.py` | Plans, then with `--apply` connects every project in that file |
 | `python scripts/connect_repo.py` | The same plan or apply for one repo |
 | `python scripts/setup_cloud.py --project PROJECT_ID` | Plans the Cloud Run plumbing. `--apply` creates it. `--deploy` runs `./deploy.sh` |

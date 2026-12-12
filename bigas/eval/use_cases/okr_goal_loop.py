@@ -115,7 +115,7 @@ class OkrGoalLoopEvaluator(BaseUseCaseEvaluator):
             llm,
             snapshot=snapshot_from_okr(
                 {
-                    "key": payload.get("key") or "GPWW-15",
+                    "key": payload.get("key") or "SHOP-15",
                     "title": payload.get("title") or fixture.company_name,
                     "description": payload.get("description") or "",
                     "okr_cycle": payload.get("cycle") or "",
@@ -131,7 +131,7 @@ class OkrGoalLoopEvaluator(BaseUseCaseEvaluator):
             llm,
             snapshot=snapshot_from_okr(
                 {
-                    "key": payload.get("key") or "GPWW-15",
+                    "key": payload.get("key") or "SHOP-15",
                     "title": payload.get("title") or fixture.company_name,
                     "description": payload.get("description") or "",
                     "key_results": [
@@ -157,7 +157,7 @@ class OkrGoalLoopEvaluator(BaseUseCaseEvaluator):
             llm,
             snapshot=snapshot_from_okr(
                 {
-                    "key": payload.get("key") or "GPWW-15",
+                    "key": payload.get("key") or "SHOP-15",
                     "title": payload.get("title") or fixture.company_name,
                     "description": payload.get("description") or "",
                     "okr_cycle": payload.get("cycle") or "",

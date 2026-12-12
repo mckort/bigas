@@ -150,8 +150,8 @@ def fetch_commits_for_projects(
 
     Returns:
       {
-        "by_project": { "VFA": [commit, ...], ... },
-        "stats": { "VFA": {"total": n, "autofix": m, "repo": "..."}, ... },
+        "by_project": { "ACME": [commit, ...], ... },
+        "stats": { "ACME": {"total": n, "autofix": m, "repo": "..."}, ... },
         "errors": [{"project_key", "repo", "error"}, ...],
       }
     """

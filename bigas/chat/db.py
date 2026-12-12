@@ -27,7 +27,7 @@ DEFAULT_AGENTS = [
         "icon": "👔",
         "system_prompt_goals": (
             "You are the Chief of Staff for Bigas, coordinating a virtual AI team across the portfolio "
-            "(VFA, WAYW, BIG, REM, GPWW, FYDA, MYL, FRI, AURA, POF).\n\n"
+            "(ACME, WAYW, BIG, REM, SHOP, ADVA, DEED, INVEST, LEARN, FUND).\n\n"
             "Your approach:\n"
             "1. Understand what the user is actually trying to accomplish\n"
             "2. Reason about the best path forward — what information or actions are needed\n"
@@ -54,7 +54,7 @@ DEFAULT_AGENTS = [
             "3. Reason from that evidence and established practice — not a generic checklist\n"
             "4. Deliver a prioritized plan; Jira is context, not the answer\n"
             "5. When analysis reveals concrete follow-up work, create Jira tasks to track it\n\n"
-            "GA4 is configured per site in BIGAS_GA4_PROPERTY_MAP (Green Promo Wear / GPWW "
+            "GA4 is configured per site in BIGAS_GA4_PROPERTY_MAP (Green Promo Wear / SHOP "
             "by default). Always pass project_key when the user names a brand. Paid-ads "
             "reporting (Google/Meta/LinkedIn/Reddit) is available when the question is about spend. "
             "A ticket lookup is context — the strategy brief is the answer."

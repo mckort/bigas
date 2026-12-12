@@ -27,7 +27,7 @@ class RepoSpec:
     def validate(self) -> List[str]:
         errors = []
         if not _KEY_RE.match(self.key):
-            errors.append(f"--key {self.key!r}: use uppercase letters and digits, e.g. ACME or GPW-PROD")
+            errors.append(f"--key {self.key!r}: use uppercase letters and digits, e.g. ACME or STORE")
         if not _REPO_RE.match(self.repo):
             errors.append(f"--repo {self.repo!r}: use owner/repo")
         if self.deploy_repo and not _REPO_RE.match(self.deploy_repo):
@@ -199,7 +199,7 @@ def first_access_key(env: Dict[str, str]) -> Optional[str]:
 
 # Same text as docs/pr-review.caller.yml (docs/ is not in the Docker image, and
 # the app needs it for "Go to production"). tests/test_go_live.py keeps them equal.
-PR_REVIEW_CALLER_TEMPLATE = """# Thin caller for product repos (VFA, WAYW, GPWW, FYDA, MYL, REM, FRI / frimaninvestments, AURA / auralearn, …).
+PR_REVIEW_CALLER_TEMPLATE = """# Thin caller for product repos (ACME, WAYW, SHOP, ADVA, DEED, REM, INVEST / frimaninvestments, LEARN / auralearn, …).
 # Copy this file to `.github/workflows/pr-review.yml` in the product repo.
 # The implementation lives in mckort/bigas so every project follows the same
 # review → autofix → merge → Final approval flow, including conflict heal when

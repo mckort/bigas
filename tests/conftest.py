@@ -1,7 +1,28 @@
 """Shared pytest defaults for the Bigas test suite."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
+
+_PORTFOLIO_FIXTURE = (
+    Path(__file__).resolve().parent / "fixtures" / "portfolio_test.yaml"
+)
+
+
+@pytest.fixture(autouse=True)
+def _portfolio_config_for_tests(monkeypatch):
+    monkeypatch.delenv("BIGAS_PORTFOLIO_CONFIG", raising=False)
+    monkeypatch.setenv("BIGAS_PORTFOLIO_FILE", str(_PORTFOLIO_FIXTURE))
+    monkeypatch.setenv(
+        "JIRA_PROJECT_KEY",
+        "VFA,WAYW,BIG,REM,GPWW,GPW-PROD,FYDA,MYL,FRI,AURA,POF",
+    )
+    from bigas.portfolio import reload_portfolio_config
+
+    reload_portfolio_config()
+    yield
+    reload_portfolio_config()
 
 
 @pytest.fixture(autouse=True)

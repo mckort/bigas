@@ -268,7 +268,7 @@ only, never a reason to rank lower.
 
 - ai_doable=true when an AI agent can do the first pass. Open a new To Do (title, description, kr_id).
 - Human gates (approvals, manual columns): set ai_doable=false and existing_key to the open ticket
-  key (e.g. GPWW-36). Do not clone that gate into a new card.
+  key (e.g. SHOP-36). Do not clone that gate into a new card.
 - Skip open duplicates, KR clones, analytics-wiring tickets, and work already live in evidence.
 
 Update KR currents from evidence when numbers are present. Never auto-start cards. Call done when
@@ -347,7 +347,7 @@ JSON shape:
       "effort": 3,
       "execution_mode": "{founder_label}",
       "ai_doable": false,
-      "existing_key": "GPWW-36"
+      "existing_key": "SHOP-36"
     }}
   ]
 }}

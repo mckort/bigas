@@ -188,7 +188,7 @@ def task_item_schema() -> Dict[str, Any]:
                 "type": "string",
                 "description": (
                     "When the next step is a human gate already on the board, set this to that "
-                    "ticket key (e.g. GPWW-36) instead of opening a clone."
+                    "ticket key (e.g. SHOP-36) instead of opening a clone."
                 ),
             },
         },

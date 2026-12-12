@@ -9,7 +9,7 @@ Today: the release mode set by the cockpit's "Go to production" button.
     "Prepare deploy" reviews the cut and merges it to the production branch.
 
 Env ``PROJECT_BRANCH_MAPPING`` still wins for non-production values
-(``VFA:staging``, ``GPW-PROD:develop``). Cockpit production overrides env when
+(``ACME:staging``, ``STORE:develop``). Cockpit production overrides env when
 the env value is still ``main``/``master``. Stored in Firestore collection
 ``bigas_project_settings`` (memory store in local mode). Reads are cached for
 ``CACHE_SECONDS`` because branch resolution runs on every automation step.

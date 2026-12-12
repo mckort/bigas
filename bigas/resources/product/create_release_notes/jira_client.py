@@ -25,7 +25,7 @@ from bigas.jira_exceptions import JiraError
 def parse_project_keys(raw: Optional[str]) -> List[str]:
     """
     Parse one or more Jira project keys from env/request strings.
-    Accepts comma / semicolon / whitespace separators, e.g. "VFA,WAYW" or "VFA WAYW".
+    Accepts comma / semicolon / whitespace separators, e.g. "ACME,WAYW" or "ACME WAYW".
     """
     if not raw:
         return []
@@ -70,7 +70,7 @@ def is_invalid_parent_error(exc: BaseException) -> bool:
 
 
 def normalize_issue_key(raw: Optional[str]) -> Optional[str]:
-    """Return a canonical Jira issue key (e.g. GPWW-3) or None."""
+    """Return a canonical Jira issue key (e.g. SHOP-3) or None."""
     key = (raw or "").strip().upper()
     if not key or not _ISSUE_KEY_RE.match(key):
         return None
@@ -221,7 +221,7 @@ class JiraConfig:
         base_url = (os.environ.get("JIRA_BASE_URL") or "").strip().rstrip("/")
         email = (os.environ.get("JIRA_EMAIL") or "").strip()
         api_token = (os.environ.get("JIRA_API_TOKEN") or "").strip()
-        # Prefer JIRA_PROJECT_KEYS; fall back to JIRA_PROJECT_KEY (supports "VFA,WAYW").
+        # Prefer JIRA_PROJECT_KEYS; fall back to JIRA_PROJECT_KEY (supports "ACME,WAYW").
         raw_keys = (
             os.environ.get("JIRA_PROJECT_KEYS")
             or os.environ.get("JIRA_PROJECT_KEY")

@@ -34,7 +34,7 @@ def _parse_key_value_map(raw: Optional[str]) -> Dict[str, str]:
 
 def parse_project_branch_mapping(raw: Optional[str]) -> Dict[str, str]:
     """
-    Parse PROJECT_BRANCH_MAPPING, e.g. `VFA:staging,DEFAULT:main`.
+    Parse PROJECT_BRANCH_MAPPING, e.g. `ACME:staging,DEFAULT:main`.
 
     Keys are uppercased project keys; values are git branch names.
     """
@@ -45,7 +45,7 @@ def parse_project_active_fix_version(raw: Optional[str]) -> Dict[str, str]:
     """
     Parse BIGAS_PROJECT_ACTIVE_FIX_VERSION for internal boards without Jira.
 
-    Example: `VFA:0.9.0,BIG:1.0.0`
+    Example: `ACME:0.9.0,BIG:1.0.0`
     """
     return _parse_key_value_map(raw)
 
@@ -79,9 +79,9 @@ def _env_maps_to_production_branch(mapped: str) -> bool:
 def project_branch_mapping_from_env() -> Dict[str, str]:
     """PROJECT_BRANCH_MAPPING plus projects switched to production in the app.
 
-    Explicit non-production env values win (``VFA:staging``, ``GPW-PROD:develop``).
+    Explicit non-production env values win (``ACME:staging``, ``STORE:develop``).
     Cockpit *Go to production* overrides env when the env value is still a
-    production branch (``main`` / ``master``), so ``AURA:master`` cannot block
+    production branch (``main`` / ``master``), so ``LEARN:master`` cannot block
     versioned ``staging-x.y.z`` after the app flip. A project with no env key
     still gets the override via setdefault.
     """

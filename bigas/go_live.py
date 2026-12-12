@@ -19,7 +19,7 @@ a PR, deploys, tags and opens the next version.
    and merges it to the production branch. No GitHub ruleset: private repos
    on a free account cannot have one, and VC Field Assistant does not use one.
 
-Projects with a staging-rehearsal environment (GPW-PROD) or a versioned
+Projects with a staging-rehearsal environment (STORE) or a versioned
 ``PROJECT_BRANCH_MAPPING`` entry in env are already in production.
 """
 from __future__ import annotations

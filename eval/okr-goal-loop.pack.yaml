@@ -10,7 +10,7 @@ fixture:
   input: |
     {
       "title": "10 paying customers before year end",
-      "key": "GPWW-15",
+      "key": "SHOP-15",
       "brand": "Green Promo Wear",
       "cycle": "2026-Q3",
       "description": "Win 10 paying wholesale customers.",
@@ -18,11 +18,11 @@ fixture:
         "brand": "Green Promo Wear",
         "ga4": "Traffic: sessions 43 (prev 40), users 12, pageviews 80. Event sample_to_paid=2. Conversion 5%.",
         "website": "Sustainable promotional apparel. Code SAMPLE30. Book a demo. Wholesale merch kits on /store.",
-        "board_tickets": "- GPWW-1 [Task/To Do]: Update catalog"
+        "board_tickets": "- SHOP-1 [Task/To Do]: Update catalog"
       },
       "open_work": [
-        {"key": "GPWW-1", "title": "Update catalog", "summary": "Update catalog", "status": "To Do"},
-        {"key": "GPWW-8", "title": "Increase website sessions from 43 to 1000", "summary": "Increase website sessions from 43 to 1000", "status": "To Do"}
+        {"key": "SHOP-1", "title": "Update catalog", "summary": "Update catalog", "status": "To Do"},
+        {"key": "SHOP-8", "title": "Increase website sessions from 43 to 1000", "summary": "Increase website sessions from 43 to 1000", "status": "To Do"}
       ],
       "key_results": [
         {

@@ -835,7 +835,7 @@ def list_shipping_commits(
 ) -> Dict[str, Any]:
     """Commits that will ship: prod deploy tags (or latest release) → head.
 
-    Head defaults to the project feature branch (``staging`` for VFA) so squash
+    Head defaults to the project feature branch (``staging`` for ACME) so squash
     merges onto ``main`` do not hide ticket keys in the original commits.
     """
     target = resolve_deploy_target(project_key=project_key, repo=repo)
@@ -1200,7 +1200,7 @@ def trigger_deployment(
     if not target:
         raise DevOpsError(
             "Could not resolve deployment target. Set BIGAS_JIRA_PROJECT_REPO_MAP and "
-            "BIGAS_DEPLOY_WORKFLOW_MAP (e.g. VFA:deploy-backend.yml,deploy-web.yml)."
+            "BIGAS_DEPLOY_WORKFLOW_MAP (e.g. ACME:deploy-backend.yml,deploy-web.yml)."
         )
 
     product_owner, product_name = parse_repo(target.repo)

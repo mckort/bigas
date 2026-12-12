@@ -3,12 +3,12 @@
 # Bigas runs the models. This is not an API and never writes to a customer workspace.
 #
 # Scores this prompt suite plus Bigas-side web research on the landscape step.
-# It does not invoke VFA's Tavily citation chain, competitor-homepage pipeline,
+# It does not invoke ACME's Tavily citation chain, competitor-homepage pipeline,
 # or any backend endpoint.
 #
 id: vfa-living-analysis
-name: VC Field Assistant living analysis
-source: https://github.com/mckort/vcfieldassistant
+name: Acme Product living analysis
+source: https://github.com/acme/product
 # Always compared, even if discovery would skip it. Override with EVAL_BASELINE_MODEL.
 baseline_model: gemini:gemini-3.1-pro-preview
 # Pinned challengers for this pack only. Not VC Field Assistant product models.
@@ -17,11 +17,11 @@ extra_models:
   - gemini:gemini-4-argon
   - gemini:gemini-4-carbon
 fixture:
-  company: VC Field Assistant
-  url: https://vcfieldassistant.com
+  company: Acme Product
+  url: https://product.example.com
 fixtures:
-  - company: VC Field Assistant
-    url: https://vcfieldassistant.com
+  - company: Acme Product
+    url: https://product.example.com
   - company: Stripe
     url: https://stripe.com
 steps:
@@ -217,4 +217,4 @@ rubric: |
   No invented figures. Landscape names must appear in the fixture page or research snippets.
   Three competitive buckets (overlapping, ad-hoc substitutes, complementary).
   Structured sections: overview, market, strengths/risks, landscape, moats, thesis.
-  This scores the prompt suite + Bigas web research, not VFA's full citation pipeline.
+  This scores the prompt suite + Bigas web research, not ACME's full citation pipeline.

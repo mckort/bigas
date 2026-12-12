@@ -470,15 +470,15 @@ def test_pr_review_prompts_respect_project_helpers():
     assert "small mobile screens" in PR_REVIEW_SYSTEM_PROMPT
 
 
-def test_invite_false_positives_apply_only_to_vfa():
-    from bigas.portfolio import DEFAULT_PROJECT_REPOS
+def test_invite_false_positives_apply_only_to_acme_product():
+    from bigas.portfolio import repo_map
     from bigas.resources.cto.pr_review.prompts import (
         PR_REVIEW_PREPARE_STAGING_SYSTEM_PROMPT,
         PR_REVIEW_SYSTEM_PROMPT,
         system_prompt_for_phase,
     )
 
-    vfa = DEFAULT_PROJECT_REPOS["VFA"]
+    product_repo = repo_map()["VFA"]
     for text in (
         PR_REVIEW_SYSTEM_PROMPT,
         PR_REVIEW_PREPARE_STAGING_SYSTEM_PROMPT,
@@ -492,17 +492,17 @@ def test_invite_false_positives_apply_only_to_vfa():
         assert "PendingWorkspaceInvitesPanel" not in text
 
     for phase in ("initial", "post_autofix", "prepare_staging", "prepare_staging_post"):
-        text = system_prompt_for_phase(phase, repo=vfa)
+        text = system_prompt_for_phase(phase, repo=product_repo)
         assert "listSharedCompanies()" in text
         assert "PENDING_WORKSPACE_INVITES" in text
         assert "PendingWorkspaceInvitesPanel" in text
 
-    assert "listSharedCompanies()" in system_prompt_for_phase("initial", repo=vfa.upper())
-    post = system_prompt_for_phase("post_autofix", repo=vfa)
+    assert "listSharedCompanies()" in system_prompt_for_phase("initial", repo=product_repo.upper())
+    post = system_prompt_for_phase("post_autofix", repo=product_repo)
     assert "leaves the user with no accept UI" in post
-    assert "leaves the user with no accept UI" not in system_prompt_for_phase("initial", repo=vfa)
+    assert "leaves the user with no accept UI" not in system_prompt_for_phase("initial", repo=product_repo)
     assert "leaves the user with no accept UI" not in system_prompt_for_phase(
-        "prepare_staging_post", repo=vfa
+        "prepare_staging_post", repo=product_repo
     )
 
 

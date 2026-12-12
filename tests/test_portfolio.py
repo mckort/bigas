@@ -59,9 +59,16 @@ def test_resolve_project_from_brand_and_repo(portfolio_env):
 
 
 def test_resolve_project_prefers_longer_alias_over_short_substring(portfolio_env, monkeypatch):
-    import bigas.portfolio as portfolio
+    from bigas.portfolio import project_aliases_map
 
-    monkeypatch.setitem(portfolio.DEFAULT_PROJECT_ALIASES, "VFA", ["road"])
+    base = dict(project_aliases_map())
+
+    def _aliases():
+        merged = dict(base)
+        merged["VFA"] = ["road"]
+        return merged
+
+    monkeypatch.setattr("bigas.portfolio.project_aliases_map", _aliases)
     assert resolve_project("review the roadpal PR") == "WAYW"
 
 

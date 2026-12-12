@@ -629,7 +629,7 @@ class XPostsService:
         if not mapped:
             raise XPostsError(
                 "No X accounts mapped to a product. Set X_ACCOUNT_PROJECT_MAP "
-                "(e.g. bigasmyaiteam:BIG,vcfieldassistan:VFA) or use handles that "
+                "(e.g. bigasmyaiteam:BIG,vcfieldassistan:ACME) or use handles that "
                 "match a product. Unmapped: "
                 + ", ".join(unmapped or target_accounts)
             )

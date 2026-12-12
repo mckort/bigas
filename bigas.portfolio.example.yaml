@@ -1,0 +1,48 @@
+# Example portfolio config (checked in). Copy to bigas.portfolio.yaml or inject
+# the same YAML via BIGAS_PORTFOLIO_CONFIG on Cloud Run (inline wins over file).
+#
+# scripts/discover_portfolio.py drafts bigas.portfolio.yaml from local clones.
+#
+# Optional top-level sections:
+#   billing — GCP billing export scan list and account ids
+#   usage — LLM log / invoice project attribution overlays
+#   integrations — owner-specific automation (omit on a fresh fork)
+#
+billing:
+  gcp_billing_account_ids:
+    - "000000-000000-000000"
+  gcp_billing_export_projects: []
+usage:
+  gcp_project_map: {}
+  infra_repo_map: {}
+  llm_usage_gcp_projects: []
+  shared_vm_board_key: SHARED_VM
+projects:
+  - key: ACME
+    repo: acme/shop
+    branch: main
+    name: Acme Shop
+    path: shop
+    aliases:
+      - acme shop
+    sites:
+      - shop.example.com
+    deploy:
+      - deploy.yml
+  - key: LEARN
+    repo: acme/learn
+    branch: master
+    name: Acme Learn
+    path: learn
+    aliases:
+      - acme learn
+    deploy:
+      - deploy.yml
+  - key: SITE
+    repo: acme/marketing
+    branch: main
+    name: Acme Marketing
+    path: marketing
+    deploy:
+      - deploy.yml
+    deploy_repo: acme/infra

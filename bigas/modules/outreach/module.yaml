@@ -44,4 +44,4 @@ needs_cloud: false
 needs_public_url: false
 schedules: []
 try: 'With ENABLE_OUTBOUND_EMAIL on: "Draft a short update email for board recipients
-  on VFA."'
+  on ACME."'
