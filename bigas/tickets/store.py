@@ -835,7 +835,7 @@ class MemoryTicketStore:
             updates = _apply_ticket_field_updates(ticket, fields, project_key=proj)
             if updates:
                 ticket.update(updates)
-            if "updated_at" not in fields:
+            if "updated_at" not in fields or not str(fields.get("updated_at") or "").strip():
                 ticket["updated_at"] = _utcnow_iso()
             self._s.ticket_put(ticket_id, ticket)
             return _public_ticket(dict(ticket))

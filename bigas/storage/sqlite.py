@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Iterator, List, Optional, Sequence, Tuple
 
 from bigas.storage.base import DocumentStore, Filter
-from bigas.storage.memory import _apply_filters, _field_value
+from bigas.storage.memory import _apply_filters
 
 
 class SQLiteDocumentStore(DocumentStore):
@@ -30,7 +30,15 @@ class SQLiteDocumentStore(DocumentStore):
             conn.execute("PRAGMA busy_timeout=5000")
             conn.execute("PRAGMA foreign_keys=ON")
             self._local.conn = conn
+            self._local.txn_depth = 0
         return conn
+
+    def _txn_depth(self) -> int:
+        return int(getattr(self._local, "txn_depth", 0) or 0)
+
+    def _commit_if_top_level(self, conn: sqlite3.Connection) -> None:
+        if self._txn_depth() == 0:
+            conn.commit()
 
     def _ensure_schema(self) -> None:
         with self._init_lock:
@@ -50,7 +58,7 @@ class SQLiteDocumentStore(DocumentStore):
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_documents_collection ON documents(collection)"
             )
-            conn.commit()
+            self._commit_if_top_level(conn)
 
     def get(self, collection: str, doc_id: str) -> Optional[dict]:
         row = self._connect().execute(
@@ -75,14 +83,15 @@ class SQLiteDocumentStore(DocumentStore):
             """,
             (collection, doc_id, payload, now, now),
         )
-        conn.commit()
+        self._commit_if_top_level(conn)
 
     def delete(self, collection: str, doc_id: str) -> bool:
-        cur = self._connect().execute(
+        conn = self._connect()
+        cur = conn.execute(
             "DELETE FROM documents WHERE collection = ? AND doc_id = ?",
             (collection, doc_id),
         )
-        self._connect().commit()
+        self._commit_if_top_level(conn)
         return cur.rowcount > 0
 
     def query(
@@ -94,7 +103,9 @@ class SQLiteDocumentStore(DocumentStore):
         order_desc: bool = False,
         limit: Optional[int] = None,
     ) -> List[dict]:
-        sql_filters: List[Filter] = list(filters or [])
+        all_filters = list(filters or [])
+        post_filters = [f for f in all_filters if f[1] == "in"]
+        sql_filters = [f for f in all_filters if f[1] != "in"]
         sql, params = _build_sql_filters(collection, sql_filters)
         order_sql = ""
         if order_by:
@@ -103,18 +114,19 @@ class SQLiteDocumentStore(DocumentStore):
             order_sql = f" ORDER BY json_extract(data, ?) {direction}"
             params.append(path)
         limit_sql = ""
-        if limit is not None:
+        capped_limit = max(0, int(limit)) if limit is not None else None
+        if capped_limit is not None and not post_filters:
             limit_sql = " LIMIT ?"
-            params.append(int(limit))
+            params.append(capped_limit)
         rows = self._connect().execute(
             f"SELECT data FROM documents WHERE collection = ?{sql}{order_sql}{limit_sql}",
             [collection, *params],
         ).fetchall()
         docs = [json.loads(r["data"]) for r in rows]
-        # Post-filter for operators SQLite json_extract does not handle (e.g. `in`)
-        post = [f for f in (filters or []) if f[1] == "in"]
-        if post:
-            docs = _apply_filters(docs, post)
+        if post_filters:
+            docs = _apply_filters(docs, post_filters)
+        if capped_limit is not None and post_filters:
+            docs = docs[:capped_limit]
         return docs
 
     def list_collections(self) -> List[str]:
@@ -134,13 +146,20 @@ class SQLiteDocumentStore(DocumentStore):
     @contextmanager
     def transaction(self) -> Iterator[None]:
         conn = self._connect()
-        conn.execute("BEGIN IMMEDIATE")
+        depth = self._txn_depth()
+        setattr(self._local, "txn_depth", depth + 1)
+        if depth == 0:
+            conn.execute("BEGIN IMMEDIATE")
         try:
             yield
-            conn.commit()
+            if depth == 0:
+                conn.commit()
         except Exception:
-            conn.rollback()
+            if depth == 0:
+                conn.rollback()
             raise
+        finally:
+            setattr(self._local, "txn_depth", depth)
 
 
 def _json_path(field: str) -> str:
@@ -161,11 +180,19 @@ def _build_sql_filters(
             continue
         path = _json_path(field)
         if op == "==":
-            clauses.append(f" AND json_extract(data, ?) = ?")
-            params.extend([path, value])
+            if value is None:
+                clauses.append(" AND json_extract(data, ?) IS NULL")
+                params.append(path)
+            else:
+                clauses.append(" AND json_extract(data, ?) = ?")
+                params.extend([path, value])
         elif op == "!=":
-            clauses.append(f" AND json_extract(data, ?) != ?")
-            params.extend([path, value])
+            if value is None:
+                clauses.append(" AND json_extract(data, ?) IS NOT NULL")
+                params.append(path)
+            else:
+                clauses.append(" AND json_extract(data, ?) != ?")
+                params.extend([path, value])
         elif op in ("<", "<=", ">", ">="):
             clauses.append(f" AND json_extract(data, ?) {op} ?")
             params.extend([path, value])

@@ -6,6 +6,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
+from typing import Any, Iterator, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -25,6 +26,19 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--files-only", action="store_true", help="Sync file blobs only")
     parser.add_argument("--dry-run", action="store_true", help="Print counts only; do not write")
     return parser.parse_args()
+
+
+def _sqlite_iter(sqlite_docs: Any) -> Iterator[Tuple[str, str, dict]]:
+    for coll in sqlite_docs.list_collections():
+        for doc_id, data in sqlite_docs.iter_collection(coll):
+            yield coll, doc_id, data
+
+
+def _put_doc(dst: Any, coll: str, doc_id: str, data: dict) -> None:
+    if hasattr(dst, "put_migration_document"):
+        dst.put_migration_document(coll, doc_id, data)
+    else:
+        dst.put(coll, doc_id, data)
 
 
 def main() -> int:
@@ -69,16 +83,22 @@ def main() -> int:
         src_files, dst_files = disk_files, gcs_files
 
     if sync_docs:
-        collections = src_docs.list_collections()
+        counts: dict[str, int] = {}
         total = 0
-        for coll in collections:
-            count = sum(1 for _ in src_docs.iter_collection(coll))
-            total += count
-            print(f"documents {coll}: {count}")
-            if args.dry_run:
-                continue
-            for doc_id, data in src_docs.iter_collection(coll):
-                dst_docs.put(coll, doc_id, data)
+
+        def _iter_docs() -> Iterator[Tuple[str, str, dict]]:
+            if hasattr(src_docs, "iter_migration_documents"):
+                yield from src_docs.iter_migration_documents()
+            else:
+                yield from _sqlite_iter(src_docs)
+
+        for coll, doc_id, data in _iter_docs():
+            counts[coll] = counts.get(coll, 0) + 1
+            if not args.dry_run:
+                _put_doc(dst_docs, coll, doc_id, data)
+        for coll in sorted(counts):
+            print(f"documents {coll}: {counts[coll]}")
+        total = sum(counts.values())
         print(f"documents total: {total}")
 
     if sync_files and src_files and dst_files:

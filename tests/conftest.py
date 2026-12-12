@@ -22,6 +22,7 @@ def _ephemeral_storage_for_tests(monkeypatch):
     """Default tests to ephemeral memory storage unless they opt into sqlite."""
     monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
     monkeypatch.delenv("BIGAS_STORAGE", raising=False)
+    monkeypatch.delenv("BIGAS_STORAGE_MODE", raising=False)
     from bigas.chat.db import reset_chat_store_for_tests
     from bigas.gateway.store import reset_gateway_store_for_tests
     from bigas.storage import reset_storage_for_tests

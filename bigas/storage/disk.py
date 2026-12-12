@@ -46,12 +46,22 @@ class DiskFileStore(FileStore):
 
     def list(self, prefix: str = "") -> List[str]:
         norm = (prefix or "").strip().lstrip("/").replace("\\", "/")
-        base = self._root / norm if norm else self._root
-        if not base.exists():
-            return []
+        if norm:
+            if ".." in norm.split("/"):
+                raise ValueError(f"invalid file prefix {prefix!r}")
+            probe = (self._root / norm).resolve()
+            if os.path.commonpath([str(self._root), str(probe)]) != str(self._root):
+                raise ValueError(f"file prefix escapes storage root: {prefix!r}")
         out: List[str] = []
-        for path in base.rglob("*"):
-            if path.is_file():
-                rel = path.relative_to(self._root).as_posix()
-                out.append(rel)
+        if norm:
+            for child in self._root.rglob("*"):
+                if not child.is_file():
+                    continue
+                rel = child.relative_to(self._root).as_posix()
+                if rel.startswith(norm):
+                    out.append(rel)
+        else:
+            for child in self._root.rglob("*"):
+                if child.is_file():
+                    out.append(child.relative_to(self._root).as_posix())
         return sorted(out)

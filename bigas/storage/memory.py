@@ -43,7 +43,10 @@ class MemoryDocumentStore(DocumentStore):
             rows = [copy.deepcopy(d) for d in self._docs.get(collection, {}).values()]
         rows = _apply_filters(rows, filters)
         if order_by:
-            rows.sort(key=lambda r: _field_value(r, order_by), reverse=order_desc)
+            rows.sort(
+                key=lambda r: (_field_value(r, order_by) is None, _field_value(r, order_by)),
+                reverse=order_desc,
+            )
         if limit is not None:
             rows = rows[: max(0, int(limit))]
         return rows

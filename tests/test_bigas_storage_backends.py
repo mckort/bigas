@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from bigas.storage.disk import DiskFileStore
-from bigas.storage.memory import MemoryDocumentStore, MemoryFileStore
 from bigas.storage.sqlite import SQLiteDocumentStore
 from bigas.storage_mode import StorageInitializationError, resolved_storage_backend
 from bigas.storage import reset_storage_for_tests
@@ -31,6 +30,32 @@ def test_disk_file_store_blocks_traversal(tmp_path: Path) -> None:
     assert files.read("attachments/a.txt") == b"hello"
     with pytest.raises(ValueError):
         files.read("../../etc/passwd")
+
+
+def test_sqlite_query_in_filter_with_limit(tmp_path: Path) -> None:
+    store = SQLiteDocumentStore(tmp_path / "in-limit.db")
+    for i in range(5):
+        store.put("items", f"x{i}", {"group": "a" if i % 2 == 0 else "b", "n": i})
+    rows = store.query(
+        "items",
+        filters=[("group", "in", ("a",))],
+        limit=2,
+    )
+    assert len(rows) == 2
+    assert all(r["group"] == "a" for r in rows)
+
+
+def test_sqlite_transaction_rolls_back(tmp_path: Path) -> None:
+    store = SQLiteDocumentStore(tmp_path / "txn.db")
+    store.put("c", "1", {"v": 1})
+    try:
+        with store.transaction():
+            store.put("c", "2", {"v": 2})
+            raise RuntimeError("boom")
+    except RuntimeError:
+        pass
+    assert store.get("c", "2") is None
+    assert store.get("c", "1")["v"] == 1
 
 
 def test_sqlite_concurrent_writes(tmp_path: Path) -> None:

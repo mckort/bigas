@@ -412,7 +412,10 @@ def test_learnings_list_hides_empty_keys_and_matches_case(api_client):
     board = store.create_board("dev-user", name="OKR", project_key="BIG")
     owned = store.create_ticket(board["board_id"], title="Owned", key="BIG-9")
     blank = store.create_ticket(board["board_id"], title="Blank")
-    store.update_ticket(blank["ticket_id"], key="")
+    blank_row = store.get_ticket(blank["ticket_id"]) or blank
+    blank_row = dict(blank_row)
+    blank_row["key"] = ""
+    store._s.ticket_put(blank["ticket_id"], blank_row)
     learning_store = get_learning_store()
     learning_store._entries["mixed"] = {
         "id": "mixed",

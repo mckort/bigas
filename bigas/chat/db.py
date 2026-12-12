@@ -468,11 +468,15 @@ class MemoryChatStore:
         return dict(event)
 
     def list_activity(self, *, since: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+        cap = max(0, int(limit))
         with self._lock:
             events = list(self._s.activity_values())
         if since:
             events = [e for e in events if e.get("created_at", "") > since]
-        return list(reversed(events[-limit:]))
+        events.sort(key=lambda e: e.get("created_at") or "")
+        if cap == 0:
+            return []
+        return list(reversed(events[-cap:]))
 
     def delete_old_activity(
         self,
