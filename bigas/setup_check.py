@@ -21,6 +21,7 @@ VERSIONED_WORKFLOWS = ("cherry_pick.yml", "rebase_release.yml")
 WEBHOOK_PATH = "/mcp/tools/github_workflow_run"
 _PLACEHOLDER_MARKERS = ("your_", "_here", "changeme")
 UNREADABLE = "\x00unreadable\x00"  # _file() result for a file GitHub returned but we could not decode
+_GCLOUD_DESCRIBE_TIMEOUT_SECONDS = 60
 
 
 @dataclass
@@ -598,21 +599,32 @@ def cloud_run_secret_mount_checks() -> List[Check]:
 
     service = (os.environ.get("CLOUD_RUN_SERVICE") or CLOUD_RUN_SERVICE).strip()
     region = (os.environ.get("CLOUD_RUN_REGION") or CLOUD_RUN_REGION).strip()
-    proc = subprocess.run(
-        [
-            "gcloud",
-            "run",
-            "services",
-            "describe",
-            service,
-            f"--project={project}",
-            f"--region={region}",
-            "--format=json",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            [
+                "gcloud",
+                "run",
+                "services",
+                "describe",
+                service,
+                f"--project={project}",
+                f"--region={region}",
+                "--format=json",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_GCLOUD_DESCRIBE_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return [
+            Check(
+                "cloud_run_secrets",
+                "info",
+                "Cloud Run secret mount check skipped: "
+                f"gcloud describe timed out after {_GCLOUD_DESCRIBE_TIMEOUT_SECONDS}s.",
+            )
+        ]
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip().splitlines()
         tail = detail[-1] if detail else f"exit {proc.returncode}"

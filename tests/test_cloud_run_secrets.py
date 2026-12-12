@@ -46,6 +46,23 @@ def test_filter_plain_env_yaml_line_keys():
     assert out == ['DEPLOYMENT_MODE: "standalone"\n']
 
 
+def test_explicit_empty_secret_names_do_not_fall_back():
+    assert build_set_secrets_pairs({"GEMINI_API_KEY": "g"}, secret_names=[]) == []
+    assert plain_secret_env_violations(
+        [{"name": "GEMINI_API_KEY", "value": "plain"}],
+        secret_names=[],
+    ) == []
+    assert filter_plain_env_yaml_line_keys(
+        ['GEMINI_API_KEY: "g"\n'],
+        secret_names=set(),
+    ) == ['GEMINI_API_KEY: "g"\n']
+
+
+def test_container_env_from_service_describe_ignores_null_container():
+    payload = {"spec": {"template": {"spec": {"containers": [None]}}}}
+    assert container_env_from_service_describe(payload) == []
+
+
 def test_container_env_from_service_describe():
     payload = {
         "spec": {
@@ -59,6 +76,49 @@ def test_container_env_from_service_describe():
         }
     }
     assert container_env_from_service_describe(payload) == [{"name": "A", "value": "1"}]
+
+
+def test_deploy_sh_legacy_cleanup_follows_the_service_being_deployed():
+    text = (REPO_ROOT / "deploy.sh").read_text(encoding="utf-8")
+    assert "service = '${CLOUD_RUN_SERVICE}'" in text
+    assert "region = '${CLOUD_RUN_REGION}'" in text
+    assert "CLOUD_RUN_SERVICE," not in text
+    assert "--no-traffic" in text
+    assert "_deploy_skip_when_secret_manager" not in text
+
+
+def test_doctor_cloud_run_secrets_bounds_gcloud(monkeypatch):
+    import shutil
+    import subprocess
+
+    captured = {}
+
+    def fake_run(args, **kwargs):
+        captured["kwargs"] = kwargs
+        return subprocess.CompletedProcess(args, 1, "", "denied")
+
+    monkeypatch.setenv("GOOGLE_PROJECT_ID", "acme")
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/gcloud")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    checks = cloud_run_secret_mount_checks()
+    assert captured["kwargs"]["timeout"] == 60
+    assert checks[0].status == "info"
+    assert "denied" in checks[0].message
+
+
+def test_doctor_cloud_run_secrets_timeout_is_a_skip(monkeypatch):
+    import shutil
+    import subprocess
+
+    def fake_run(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs.get("timeout", 60))
+
+    monkeypatch.setenv("GOOGLE_PROJECT_ID", "acme")
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/gcloud")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    checks = cloud_run_secret_mount_checks()
+    assert checks[0].status == "info"
+    assert "timed out" in checks[0].message
 
 
 def test_doctor_cloud_run_secrets_skips_without_gcloud(monkeypatch):

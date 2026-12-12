@@ -25,7 +25,9 @@ def plain_secret_env_violations(
     secret_names: Iterable[str] | None = None,
 ) -> List[str]:
     """Names that are configured as plain ``value`` instead of Secret Manager refs."""
-    allowed = set(secret_names or secret_env_names())
+    if secret_names is None:
+        secret_names = secret_env_names()
+    allowed = set(secret_names)
     bad: List[str] = []
     for item in container_env or ():
         name = (item.get("name") or "").strip()
@@ -41,8 +43,11 @@ def plain_secret_env_violations(
 def container_env_from_service_describe(payload: Mapping[str, Any]) -> List[Dict[str, Any]]:
     try:
         containers = payload["spec"]["template"]["spec"]["containers"]
-        env_list = containers[0].get("env") or []
-    except (KeyError, IndexError, TypeError):
+        container = containers[0]
+        if not isinstance(container, Mapping):
+            return []
+        env_list = container.get("env") or []
+    except (KeyError, IndexError, TypeError, AttributeError):
         return []
     return list(env_list)
 
@@ -52,7 +57,9 @@ def build_set_secrets_pairs(
     secret_names: Iterable[str] | None = None,
 ) -> List[str]:
     """Return ``NAME=NAME:latest`` entries for secrets with non-empty values in *env*."""
-    names = secret_names or secret_env_names()
+    if secret_names is None:
+        secret_names = secret_env_names()
+    names = secret_names
     pairs: List[str] = []
     for name in names:
         val = (env.get(name) or "").strip()
@@ -66,7 +73,9 @@ def filter_plain_env_yaml_line_keys(
     secret_names: Set[str] | None = None,
 ) -> List[str]:
     """Drop YAML ``KEY: ...`` lines whose keys are Cloud Run secrets."""
-    secrets = secret_names or set(secret_env_names())
+    if secret_names is None:
+        secret_names = set(secret_env_names())
+    secrets = secret_names
     kept: List[str] = []
     for line in lines:
         stripped = line.strip()
