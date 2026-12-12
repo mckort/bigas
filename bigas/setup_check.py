@@ -563,9 +563,108 @@ def _actions_settings_checks(p: Project, fetch: Fetcher, connect: str, bigas_url
     return checks
 
 
+def cloud_run_secret_mount_checks() -> List[Check]:
+    """Warn when Cloud Run still exposes manifest secrets as plain env values."""
+    import json
+    import shutil
+    import subprocess
+
+    from bigas.cloud_run_secrets import (
+        CLOUD_RUN_REGION,
+        CLOUD_RUN_SERVICE,
+        container_env_from_service_describe,
+        plain_secret_env_violations,
+        secret_env_names,
+    )
+
+    if not shutil.which("gcloud"):
+        return [
+            Check(
+                "cloud_run_secrets",
+                "info",
+                "Cloud Run secret mount check skipped: gcloud not on PATH.",
+            )
+        ]
+
+    project = (os.environ.get("GOOGLE_PROJECT_ID") or "").strip()
+    if not project:
+        return [
+            Check(
+                "cloud_run_secrets",
+                "info",
+                "Cloud Run secret mount check skipped: GOOGLE_PROJECT_ID unset.",
+            )
+        ]
+
+    service = (os.environ.get("CLOUD_RUN_SERVICE") or CLOUD_RUN_SERVICE).strip()
+    region = (os.environ.get("CLOUD_RUN_REGION") or CLOUD_RUN_REGION).strip()
+    proc = subprocess.run(
+        [
+            "gcloud",
+            "run",
+            "services",
+            "describe",
+            service,
+            f"--project={project}",
+            f"--region={region}",
+            "--format=json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        tail = detail[-1] if detail else f"exit {proc.returncode}"
+        return [
+            Check(
+                "cloud_run_secrets",
+                "info",
+                f"Cloud Run secret mount check skipped: could not describe {service} ({tail}).",
+            )
+        ]
+
+    try:
+        payload = json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError:
+        return [
+            Check(
+                "cloud_run_secrets",
+                "warn",
+                f"Cloud Run secret mount check failed: invalid JSON from gcloud for {service}.",
+            )
+        ]
+
+    violations = plain_secret_env_violations(container_env_from_service_describe(payload))
+    if violations:
+        sample = ", ".join(violations[:8])
+        extra = f" (+{len(violations) - 8} more)" if len(violations) > 8 else ""
+        return [
+            Check(
+                "cloud_run_secrets",
+                "warn",
+                "Cloud Run exposes sensitive keys as plain environment variables "
+                f"({sample}{extra}). Security review finding S4.",
+                "Run python scripts/sync_env_to_secret_manager.py, then ./deploy.sh "
+                "so secrets mount via --set-secrets.",
+            )
+        ]
+
+    names = secret_env_names()
+    return [
+        Check(
+            "cloud_run_secrets",
+            "ok",
+            f"Cloud Run service {service}: no plain-text secrets among {len(names)} known secret keys.",
+        )
+    ]
+
+
 def run_checks(*, offline: bool = False, fetch: Optional[Fetcher] = None) -> Dict[str, Any]:
     projects = load_projects()
     checks = instance_checks() + project_config_checks(projects)
+    if not offline:
+        checks += cloud_run_secret_mount_checks()
     token = (os.environ.get("GITHUB_TOKEN") or "").strip()
     if not offline:
         if fetch is None and _set("GITHUB_TOKEN"):

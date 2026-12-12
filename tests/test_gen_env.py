@@ -87,9 +87,12 @@ def test_secret_names_are_deduped():
         "a": ModuleManifest(name="a", title="A", summary="A", env=env),
         "b": ModuleManifest(name="b", title="B", summary="B", env=env),
     }
-    assert gen_env.secret_manager_secret_names(modules) == ["SHARED_SECRET"]
+    assert gen_env.secret_manager_secret_names(modules) == sorted(
+        {"SHARED_SECRET", *gen_env.INTERIM_SECRET_NAMES}
+    )
     example = gen_env.render_env_example(modules)
-    assert "SECRET_MANAGER_SECRET_NAMES=SHARED_SECRET\n" in example
+    assert "SECRET_MANAGER_SECRET_NAMES=" in example
+    assert "SHARED_SECRET" in example.split("SECRET_MANAGER_SECRET_NAMES=", 1)[1].split("\n", 1)[0]
     assert "SHARED_SECRET,SHARED_SECRET" not in example
 
 

@@ -168,7 +168,6 @@ def test_deploy_syncs_secrets_with_this_interpreter(tmp_path):
                 "GOOGLE_SERVICE_ACCOUNT_EMAIL=bigas-runner@acme-bigas.iam.gserviceaccount.com",
                 "DOCKER_REPO=bigas-repo",
                 "IMAGE_NAME=bigas",
-                "SECRET_MANAGER=true",
             ]
         )
         + "\n",

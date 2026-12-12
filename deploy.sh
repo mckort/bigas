@@ -121,8 +121,9 @@ else
 fi
 
 if [ ! -z "$SECRET_MANAGER" ] && [ "$SECRET_MANAGER" = "true" ]; then
-    echo "🔐 Secret Manager: true (secrets will be loaded from GCP at startup)"
+    echo "🔐 Secret Manager: true (non-Cloud Run hosts load listed secrets at startup)"
 fi
+echo "🔐 Cloud Run: manifest secrets mount via --set-secrets (not plain env-vars-file)"
 
 echo "✅ All required environment variables are set"
 if [ -n "$GA4_PROPERTY_ID" ]; then
@@ -187,6 +188,17 @@ _deploy_skip_when_secret_manager() {
     return 1
 }
 
+_deploy_is_cloud_run_secret() {
+    local key="$1"
+    local s
+    for s in "${CLOUD_RUN_SECRET_NAMES[@]}"; do
+        if [ "$s" = "$key" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 _deploy_is_always_emit() {
     local key="$1"
     local a
@@ -201,6 +213,9 @@ _deploy_is_always_emit() {
 _append_cloud_run_env_yaml() {
     local key="$1"
     local force="${2:-}"
+    if _deploy_is_cloud_run_secret "$key"; then
+        return 0
+    fi
     if _deploy_skip_when_secret_manager "$key"; then
         return 0
     fi
@@ -234,21 +249,79 @@ trap 'rm -f "$ENV_VARS_FILE"' EXIT
     done
 } >> "$ENV_VARS_FILE"
 
-# 900s (15 min) request timeout for sync cross-platform report; use *_async endpoints for longer runs
-gcloud run deploy mcp-marketing \
-    --project="$GOOGLE_PROJECT_ID" \
-    --image $IMAGE \
-    --platform managed \
-    --region europe-north1 \
-    --allow-unauthenticated \
-    --service-account=$GOOGLE_SERVICE_ACCOUNT_EMAIL \
-    --timeout=900 \
+CLOUD_RUN_SERVICE="${CLOUD_RUN_SERVICE:-mcp-marketing}"
+CLOUD_RUN_REGION="${CLOUD_RUN_REGION:-europe-north1}"
+
+SET_SECRETS_ARG="$(python3 -c "
+import os, sys
+sys.path.insert(0, '$(dirname "$0")')
+from bigas.cloud_run_secrets import build_set_secrets_pairs
+pairs = build_set_secrets_pairs(os.environ)
+print(','.join(pairs))
+")"
+
+LEGACY_PLAIN="$(python3 -c "
+import json, subprocess, sys
+sys.path.insert(0, '$(dirname "$0")')
+from bigas.cloud_run_secrets import (
+    CLOUD_RUN_REGION,
+    CLOUD_RUN_SERVICE,
+    container_env_from_service_describe,
+    plain_secret_env_violations,
+)
+project = '${GOOGLE_PROJECT_ID}'
+proc = subprocess.run(
+    [
+        'gcloud', 'run', 'services', 'describe', CLOUD_RUN_SERVICE,
+        f'--project={project}',
+        f'--region={CLOUD_RUN_REGION}',
+        '--format=json',
+    ],
+    capture_output=True,
+    text=True,
+)
+if proc.returncode != 0:
+    sys.exit(0)
+try:
+    payload = json.loads(proc.stdout or '{}')
+except json.JSONDecodeError:
+    sys.exit(0)
+violations = plain_secret_env_violations(container_env_from_service_describe(payload))
+print(','.join(violations))
+" 2>/dev/null || true)"
+
+if [ -n "$LEGACY_PLAIN" ]; then
+    echo "🔐 Removing legacy plain env secrets from ${CLOUD_RUN_SERVICE}: ${LEGACY_PLAIN}"
+    gcloud run services update "$CLOUD_RUN_SERVICE" \
+        --project="$GOOGLE_PROJECT_ID" \
+        --region="$CLOUD_RUN_REGION" \
+        --remove-env-vars="$LEGACY_PLAIN"
+fi
+
+DEPLOY_ARGS=(
+    gcloud run deploy "$CLOUD_RUN_SERVICE"
+    --project="$GOOGLE_PROJECT_ID"
+    --image "$IMAGE"
+    --platform managed
+    --region "$CLOUD_RUN_REGION"
+    --allow-unauthenticated
+    --service-account="$GOOGLE_SERVICE_ACCOUNT_EMAIL"
+    --timeout=900
     --env-vars-file="$ENV_VARS_FILE"
+)
+if [ -n "$SET_SECRETS_ARG" ]; then
+    echo "🔐 Mounting $(echo "$SET_SECRETS_ARG" | tr ',' '\n' | wc -l) secrets via --set-secrets"
+    DEPLOY_ARGS+=(--set-secrets="$SET_SECRETS_ARG")
+else
+    echo "⚠️  No secret values in the deploy env profile; Cloud Run revision will have no --set-secrets mounts."
+    echo "    Run: python scripts/sync_env_to_secret_manager.py (after filling .env), then redeploy."
+fi
+"${DEPLOY_ARGS[@]}"
 
 # A pinned revision keeps new deploys at 0% traffic. Always follow the revision just created.
-gcloud run services update-traffic mcp-marketing \
+gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
     --project="$GOOGLE_PROJECT_ID" \
-    --region=europe-north1 \
+    --region="$CLOUD_RUN_REGION" \
     --to-latest
 
 echo "✅ Deployment completed successfully!"

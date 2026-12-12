@@ -18,6 +18,7 @@ if _SCRIPTS_ROOT not in sys.path:
     sys.path.insert(0, _SCRIPTS_ROOT)
 
 import gen_env
+from bigas.secret_manager_iam import grant_secret_accessor
 
 SECRET_NAMES = gen_env.secret_manager_secret_names()
 # Prefer ENV_FILE (e.g. ENV_FILE=.env.bigas-503008), else ./.env
@@ -64,12 +65,14 @@ def main() -> None:
         print("GOOGLE_PROJECT_ID not set in .env.", file=sys.stderr)
         sys.exit(1)
 
+    sa_email = env.get("GOOGLE_SERVICE_ACCOUNT_EMAIL", "").strip()
     to_sync = [(name, env[name]) for name in SECRET_NAMES if env.get(name, "").strip()]
     if not to_sync:
         print("No matching keys with values found in .env.")
         return
 
     print(f"Project: {project}. Will create/update {len(to_sync)} secrets.")
+    synced_names: list[str] = []
     for name, value in to_sync:
         # Create secret if it doesn't exist (ignore error if exists)
         subprocess.run(
@@ -85,8 +88,34 @@ def main() -> None:
         )
         if r.returncode == 0:
             print(f"  OK {name}")
+            synced_names.append(name)
         else:
             print(f"  FAIL {name}: {r.stderr.decode('utf-8', errors='replace').strip()}", file=sys.stderr)
+    if sa_email and synced_names:
+        print(f"Granting secretAccessor on {len(synced_names)} secrets to {sa_email}")
+
+        def _run(cmd: list[str]) -> int:
+            return subprocess.run(cmd, capture_output=True).returncode
+
+        for name in synced_names:
+            code = grant_secret_accessor(
+                project=project,
+                secret_id=name,
+                service_account_email=sa_email,
+                run=_run,
+            )
+            if code == 0:
+                print(f"  IAM OK {name}")
+            else:
+                print(
+                    f"  IAM FAIL {name}: could not grant secretAccessor to {sa_email}",
+                    file=sys.stderr,
+                )
+    elif synced_names and not sa_email:
+        print(
+            "GOOGLE_SERVICE_ACCOUNT_EMAIL not set; skipped per-secret IAM bindings.",
+            file=sys.stderr,
+        )
     print("Done.")
 
 
