@@ -21,6 +21,9 @@ services:
     environment:
       PORT: "8080"
       SERVER_URL: "http://localhost:8080"
-      CHAT_STORAGE_MODE: memory
+      BIGAS_STORAGE: sqlite
+      BIGAS_DATA_DIR: /app/data
       CHAT_AUTH_MODE: dev
+    volumes:
+      - ./data:/app/data
     restart: unless-stopped

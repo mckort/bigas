@@ -183,9 +183,17 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: BIGAS_STORAGE
+    example: sqlite
+    help: 'Persistence backend — sqlite (default), firestore (Cloud Run), or memory (ephemeral tests).'
+    where_to_get: ''
+  - name: BIGAS_DATA_DIR
+    example: ./data
+    help: 'Local data directory for SQLite and files when BIGAS_STORAGE=sqlite.'
+    where_to_get: ''
   - name: BIGAS_STORAGE_MODE
     example: ''
-    help: ''
+    help: 'Legacy alias for BIGAS_STORAGE (memory or firestore). Prefer BIGAS_STORAGE.'
     where_to_get: ''
   - name: BIGAS_TICKET_CLAIM_TTL_SECONDS
     example: ''

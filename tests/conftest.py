@@ -18,6 +18,31 @@ def _local_dev_access_env(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _ephemeral_storage_for_tests(monkeypatch):
+    """Default tests to ephemeral memory storage unless they opt into sqlite."""
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    monkeypatch.delenv("BIGAS_STORAGE", raising=False)
+    monkeypatch.delenv("BIGAS_STORAGE_MODE", raising=False)
+    from bigas.chat.db import reset_chat_store_for_tests
+    from bigas.gateway.store import reset_gateway_store_for_tests
+    from bigas.storage import reset_storage_for_tests
+    from bigas.tickets import store as ticket_store_module
+    from bigas.tickets.attachments import reset_attachment_blob_store_for_tests
+
+    reset_storage_for_tests()
+    ticket_store_module._store = None
+    reset_chat_store_for_tests()
+    reset_gateway_store_for_tests()
+    reset_attachment_blob_store_for_tests()
+    yield
+    reset_storage_for_tests()
+    ticket_store_module._store = None
+    reset_chat_store_for_tests()
+    reset_gateway_store_for_tests()
+    reset_attachment_blob_store_for_tests()
+
+
+@pytest.fixture(autouse=True)
 def _reset_typed_module_config_caches():
     from bigas.core.settings import reset_core_config_for_tests
     from bigas.modules.finance.settings import reset_finance_config_for_tests
