@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 import threading
 import time
-from typing import Any, Dict, List, Optional, Union
+from typing import Dict, List, Optional, Union
 
 from bigas.storage.base import DocumentStore
 
@@ -135,16 +135,16 @@ class DocumentGatewayStorage:
 
     def agent_put(self, agent: dict) -> None:
         with self._lock:
-            self._doc.put(COL_AGENTS, agent["id"], dict(agent))
+            self._doc.put(COL_AGENTS, agent["id"], copy.deepcopy(agent))
 
     def agent_get(self, agent_id: str) -> Optional[dict]:
         with self._lock:
             row = self._doc.get(COL_AGENTS, agent_id)
-            return dict(row) if row else None
+            return copy.deepcopy(row) if row else None
 
     def agent_values(self) -> List[dict]:
         with self._lock:
-            return [dict(r) for r in self._doc.query(COL_AGENTS)]
+            return [copy.deepcopy(r) for r in self._doc.query(COL_AGENTS)]
 
     def agent_delete(self, agent_id: str) -> None:
         with self._lock:
@@ -174,16 +174,16 @@ class DocumentGatewayStorage:
 
     def approval_put(self, approval: dict) -> None:
         with self._lock:
-            self._doc.put(COL_APPROVALS, approval["id"], dict(approval))
+            self._doc.put(COL_APPROVALS, approval["id"], copy.deepcopy(approval))
 
     def approval_get(self, approval_id: str) -> Optional[dict]:
         with self._lock:
             row = self._doc.get(COL_APPROVALS, approval_id)
-            return dict(row) if row else None
+            return copy.deepcopy(row) if row else None
 
     def approval_values(self) -> List[dict]:
         with self._lock:
-            return [dict(r) for r in self._doc.query(COL_APPROVALS)]
+            return [copy.deepcopy(r) for r in self._doc.query(COL_APPROVALS)]
 
     def counter_incr(self, key: str, amount: int = 1) -> int:
         doc_id = _counter_doc_id(key)
@@ -200,7 +200,7 @@ class DocumentGatewayStorage:
 
     def audit_put(self, agent_id: str, audit_id: str, row: dict) -> None:
         with self._lock:
-            stored = dict(row)
+            stored = copy.deepcopy(row)
             stored["id"] = audit_id
             stored["agent_id"] = agent_id
             self._doc.put(COL_AUDIT, audit_id, stored)
@@ -208,16 +208,16 @@ class DocumentGatewayStorage:
     def audit_get(self, audit_id: str) -> Optional[dict]:
         with self._lock:
             row = self._doc.get(COL_AUDIT, audit_id)
-            return dict(row) if row else None
+            return copy.deepcopy(row) if row else None
 
     def audit_patch(self, audit_id: str, patch: dict) -> bool:
         with self._lock:
             row = self._doc.get(COL_AUDIT, audit_id)
             if not row:
                 return False
-            row = dict(row)
-            row.update(dict(patch))
-            self._doc.put(COL_AUDIT, audit_id, row)
+            updated = copy.deepcopy(row)
+            updated.update(copy.deepcopy(patch))
+            self._doc.put(COL_AUDIT, audit_id, updated)
             return True
 
     def audit_delete(self, audit_id: str) -> None:
@@ -227,9 +227,9 @@ class DocumentGatewayStorage:
     def audit_values(self, *, agent_id: Optional[str] = None) -> List[dict]:
         with self._lock:
             if agent_id is None:
-                return [dict(data) for _, data in self._doc.iter_collection(COL_AUDIT)]
+                return [copy.deepcopy(data) for _, data in self._doc.iter_collection(COL_AUDIT)]
             return [
-                dict(r)
+                copy.deepcopy(r)
                 for r in self._doc.query(COL_AUDIT, filters=[("agent_id", "==", agent_id)])
             ]
 
@@ -244,16 +244,16 @@ class DocumentGatewayStorage:
 
     def receipt_put(self, receipt: dict) -> None:
         with self._lock:
-            self._doc.put(COL_AGENT_RUNS, receipt["id"], dict(receipt))
+            self._doc.put(COL_AGENT_RUNS, receipt["id"], copy.deepcopy(receipt))
 
     def receipt_get(self, run_id: str) -> Optional[dict]:
         with self._lock:
             row = self._doc.get(COL_AGENT_RUNS, run_id)
-            return dict(row) if row else None
+            return copy.deepcopy(row) if row else None
 
     def receipt_values(self) -> List[dict]:
         with self._lock:
-            return [dict(data) for _, data in self._doc.iter_collection(COL_AGENT_RUNS)]
+            return [copy.deepcopy(data) for _, data in self._doc.iter_collection(COL_AGENT_RUNS)]
 
     def receipt_prune(self, keep_ids: List[str]) -> None:
         keep = set(keep_ids)

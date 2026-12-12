@@ -317,16 +317,13 @@ class MemoryGatewayStore:
         cutoff = _now() - AUDIT_RETENTION_SECONDS
         with self._lock:
             self._s.audit_put(agent_id, audit_id, row)
-            rows = [
-                r
-                for r in self._s.audit_values(agent_id=agent_id)
-                if (r.get("ts") or 0) >= cutoff
-            ]
+            stored_rows = self._s.audit_values(agent_id=agent_id)
+            rows = [r for r in stored_rows if (r.get("ts") or 0) >= cutoff]
             rows.sort(key=lambda r: r.get("ts") or 0)
             keep = {str(r.get("id")) for r in rows[-1000:] if r.get("id")}
             stale_ids = [
                 str(r.get("id") or "")
-                for r in self._s.audit_values(agent_id=agent_id)
+                for r in stored_rows
                 if str(r.get("id") or "") and str(r.get("id") or "") not in keep
             ]
             for rid in stale_ids:
