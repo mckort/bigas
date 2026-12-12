@@ -1,0 +1,36 @@
+# Copy to fly.toml and adjust app name, region, and secrets.
+# Guide: docs/deploy/fly.md
+
+app = "your-bigas-app"
+primary_region = "arn"
+
+[build]
+
+[env]
+  PORT = "8080"
+  BIGAS_DATA_DIR = "/app/data"
+  BIGAS_STORAGE = "sqlite"
+  BIGAS_SCHEDULER = "internal"
+
+[mounts]
+  source = "bigas_data"
+  destination = "/app/data"
+  initial_size = "1gb"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

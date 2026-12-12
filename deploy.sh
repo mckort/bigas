@@ -144,7 +144,11 @@ if [ ! -z "$TARGET_KEYWORDS" ]; then
     echo "🎯 Target Keywords: $TARGET_KEYWORDS"
 fi
 
-IMAGE="europe-north1-docker.pkg.dev/$GOOGLE_PROJECT_ID/$DOCKER_REPO/$IMAGE_NAME:$IMAGE_TAG"
+CLOUD_RUN_SERVICE="${CLOUD_RUN_SERVICE:-mcp-marketing}"
+CLOUD_RUN_REGION="${CLOUD_RUN_REGION:-europe-north1}"
+
+IMAGE="${CLOUD_RUN_REGION}-docker.pkg.dev/$GOOGLE_PROJECT_ID/$DOCKER_REPO/$IMAGE_NAME:$IMAGE_TAG"
+echo "☁️  Cloud Run service: $CLOUD_RUN_SERVICE (region: $CLOUD_RUN_REGION)"
 
 if [ "${SKIP_BUILD:-}" = "true" ]; then
     echo "⏭️  SKIP_BUILD=true — reusing $IMAGE"
@@ -231,9 +235,6 @@ trap 'rm -f "$ENV_VARS_FILE"' EXIT
         _append_cloud_run_env_yaml "$key"
     done
 } >> "$ENV_VARS_FILE"
-
-CLOUD_RUN_SERVICE="${CLOUD_RUN_SERVICE:-mcp-marketing}"
-CLOUD_RUN_REGION="${CLOUD_RUN_REGION:-europe-north1}"
 
 SET_SECRETS_ARG="$(python3 -c "
 import os, sys

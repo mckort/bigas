@@ -1,0 +1,48 @@
+# Production stack: Bigas + Caddy (automatic HTTPS).
+#
+# Prerequisites:
+#   cp env.example .env && chmod 600 .env
+#   Set BIGAS_DOMAIN, GEMINI_API_KEY (or OPENAI_API_KEY), BIGAS_ACCESS_KEYS, CHAT_AUTH_MODE=local, etc.
+#
+# Usage:
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Guide: docs/deploy/docker-server.md
+
+services:
+  bigas:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      PORT: "8080"
+      BIGAS_DATA_DIR: /app/data
+      BIGAS_STORAGE: sqlite
+      BIGAS_SCHEDULER: internal
+    volumes:
+      - bigas_data:/app/data
+    restart: unless-stopped
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      BIGAS_DOMAIN: ${BIGAS_DOMAIN:?Set BIGAS_DOMAIN in .env (e.g. bigas.example.com)}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - bigas
+    restart: unless-stopped
+
+volumes:
+  bigas_data:
+  caddy_data:
+  caddy_config:

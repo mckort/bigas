@@ -1,0 +1,3 @@
+{$BIGAS_DOMAIN} {
+	reverse_proxy bigas:8080
+}
