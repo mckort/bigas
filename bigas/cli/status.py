@@ -43,6 +43,8 @@ def _auth_backend_label(env: Dict[str, str]) -> str:
         mode = (chat_auth_mode() or "").strip().lower()
     if mode == "firebase":
         return "firebase"
+    if mode == "local":
+        return "local_password"
     if mode == "dev":
         return "dev_token"
     return mode or "auto"
@@ -112,8 +114,8 @@ def _next_step(payload: Dict[str, Any], env: Dict[str, str]) -> str:
     auth = payload.get("auth_backend") or ""
     if storage == "memory" or auth == "dev_token":
         return (
-            "For a persistent server: set CHAT_STORAGE_MODE=firestore and "
-            "CHAT_AUTH_MODE=firebase, then run python -m bigas doctor"
+            "For a persistent server: set BIGAS_STORAGE=sqlite (or firestore on Cloud Run) and "
+            "CHAT_AUTH_MODE=local or firebase, then run python -m bigas doctor"
         )
 
     url = payload.get("public_url") or ""

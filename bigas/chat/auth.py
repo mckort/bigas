@@ -1,4 +1,4 @@
-"""Firebase JWT verification and dev-mode auth for the chat API."""
+"""Firebase JWT verification, local password sessions, and dev-mode auth for the chat API."""
 from __future__ import annotations
 
 import hmac
@@ -12,6 +12,11 @@ from flask import g, jsonify, request
 logger = logging.getLogger(__name__)
 
 _firebase_initialized = False
+
+_LOCAL_CSRF_EXEMPT = {
+    "/api/auth/login",
+    "/api/auth/logout",
+}
 
 
 def _init_firebase() -> bool:
@@ -51,7 +56,7 @@ def _is_local_runtime() -> bool:
 
 def chat_auth_mode() -> str:
     mode = (os.environ.get("CHAT_AUTH_MODE") or "").strip().lower()
-    if mode in ("dev", "firebase"):
+    if mode in ("dev", "firebase", "local"):
         return mode
     if _init_firebase():
         return "firebase"
@@ -66,15 +71,44 @@ def chat_auth_mode() -> str:
     return "firebase"
 
 
-def validate_chat_auth_config() -> None:
-    """Refuse startup when Firebase mode has no admin emails configured."""
-    if chat_auth_mode() != "firebase":
+def _warn_if_local_passwords_missing() -> None:
+    from bigas.auth.credentials import any_admin_has_password
+    from bigas.auth.session import session_secret
+
+    admins = chat_admin_emails()
+    if not admins:
         return
+    if any_admin_has_password(admins):
+        return
+    logger.warning(
+        "CHAT_AUTH_MODE=local but no owner passwords are set yet. "
+        "Run: python -m bigas auth set-password <email> for each address in CHAT_ADMIN_EMAILS."
+    )
+
+
+def validate_chat_auth_config() -> None:
+    mode = chat_auth_mode()
+    if mode == "firebase":
+        if not chat_admin_emails():
+            raise RuntimeError(
+                "CHAT_ADMIN_EMAILS must be set with at least one admin email when running "
+                "in Firebase auth mode."
+            )
+        return
+    if mode != "local":
+        return
+    from bigas.auth.session import session_secret
+
+    if not session_secret():
+        raise RuntimeError(
+            "BIGAS_SESSION_SECRET must be set when CHAT_AUTH_MODE=local. "
+            "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(32))\""
+        )
     if not chat_admin_emails():
         raise RuntimeError(
-            "CHAT_ADMIN_EMAILS must be set with at least one admin email when running "
-            "in Firebase auth mode."
+            "CHAT_ADMIN_EMAILS must list at least one owner email when CHAT_AUTH_MODE=local."
         )
+    _warn_if_local_passwords_missing()
 
 
 def reset_chat_auth_state_for_tests() -> None:
@@ -107,16 +141,47 @@ def verify_dev_token(token: str) -> Optional[Dict[str, Any]]:
     return {"uid": "dev-user", "email": "dev@bigas.local"}
 
 
-def authenticate_request() -> Tuple[Optional[Dict[str, Any]], Optional[Any]]:
-    auth_header = request.headers.get("Authorization", "")
-    token = auth_header.replace("Bearer ", "", 1).strip() if auth_header.startswith("Bearer ") else ""
-    if not token:
-        return None, (jsonify({"error": "Missing authorization token"}), 401)
+def _authenticate_local() -> Tuple[Optional[Dict[str, Any]], Optional[Any]]:
+    from bigas.auth.session import SESSION_COOKIE, resolve_session_from_request, verify_csrf
 
+    auth_header = request.headers.get("Authorization", "")
+    has_bearer = auth_header.startswith("Bearer ") and bool(auth_header[7:].strip())
+    user, session, err = resolve_session_from_request()
+    if err:
+        return None, err
+    g.local_auth_session = session
+    cookie_present = bool((request.cookies.get(SESSION_COOKIE) or "").strip())
+    if (
+        cookie_present
+        and not has_bearer
+        and request.method not in ("GET", "HEAD", "OPTIONS")
+        and request.path.rstrip("/") not in _LOCAL_CSRF_EXEMPT
+        and not verify_csrf(session, request.headers.get("X-CSRF-Token", ""))
+    ):
+        return None, (jsonify({"error": "CSRF token missing or invalid"}), 403)
+    return user, None
+
+
+def authenticate_request() -> Tuple[Optional[Dict[str, Any]], Optional[Any]]:
     mode = chat_auth_mode()
-    user = verify_firebase_token(token) if mode == "firebase" else verify_dev_token(token)
-    if not user:
-        return None, (jsonify({"error": "Invalid or expired token"}), 401)
+    if mode == "local":
+        user, err = _authenticate_local()
+    else:
+        auth_header = request.headers.get("Authorization", "")
+        token = (
+            auth_header.replace("Bearer ", "", 1).strip()
+            if auth_header.startswith("Bearer ")
+            else ""
+        )
+        if not token:
+            return None, (jsonify({"error": "Missing authorization token"}), 401)
+        user = verify_firebase_token(token) if mode == "firebase" else verify_dev_token(token)
+        err = None
+        if not user:
+            err = (jsonify({"error": "Invalid or expired token"}), 401)
+
+    if err:
+        return None, err
     if not is_chat_allowed(user):
         return None, (
             jsonify({"error": "This account is not allowed to use Bigas chat."}),
@@ -137,8 +202,6 @@ def chat_allowed_emails() -> set[str]:
     explicit = _parse_email_list(raw)
     if explicit:
         return explicit
-    # Fall back to admin list so a production Firebase deploy with only
-    # CHAT_ADMIN_EMAILS set is not left open to any Google account.
     return _parse_email_list(os.environ.get("CHAT_ADMIN_EMAILS") or "")
 
 
@@ -155,7 +218,11 @@ def is_chat_admin(user: Dict[str, Any]) -> bool:
 
 
 def is_chat_allowed(user: Dict[str, Any]) -> bool:
-    if chat_auth_mode() != "firebase":
+    mode = chat_auth_mode()
+    if mode == "local":
+        email = (user.get("email") or "").strip().lower()
+        return bool(email) and email in chat_admin_emails()
+    if mode != "firebase":
         return True
     allowed = chat_allowed_emails()
     if not allowed:

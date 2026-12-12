@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { loginEmail, loginGoogle, logout, isDevMode } from '../lib/auth'
+import { loginEmail, loginGoogle, logout, isDevMode, isLocalMode } from '../lib/auth'
 import { verifyAuth } from '../lib/api'
 import ThemeToggle from './ThemeToggle'
 
@@ -34,7 +34,16 @@ export default function Login({ onLoggedIn, onBack }) {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [emailOpen, setEmailOpen] = useState(false)
+  const [showPassword, setShowPassword] = useState(false)
   const dev = isDevMode()
+  const local = isLocalMode()
+
+  useEffect(() => {
+    if (local) {
+      setPassword('')
+      setEmailOpen(true)
+    }
+  }, [local])
 
   useEffect(() => {
     const previousTitle = document.title
@@ -90,12 +99,15 @@ export default function Login({ onLoggedIn, onBack }) {
     }
   }
 
+  const showPasswordForm = dev || local || emailOpen
+  const showGoogle = !dev && !local
+
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-bg relative">
+    <div className="min-h-screen flex items-center justify-center px-4 py-6 bg-bg relative">
       <div className="absolute top-4 right-4">
         <ThemeToggle />
       </div>
-      <div className="w-full max-w-md card p-6 sm:p-8 shadow-card">
+      <div className="w-full max-w-sm sm:max-w-md card p-6 sm:p-8 shadow-card">
         <div className="text-center mb-6">
           <img
             src="/bigas-logo.png"
@@ -122,26 +134,41 @@ export default function Login({ onLoggedIn, onBack }) {
         </div>
 
         {dev && (
-          <p className="text-sm text-muted mb-4 bg-surface border border-border rounded-lg p-3">
+          <p className="text-sm text-muted mb-4 bg-surface border border-border rounded-lg p-3 break-words">
             Local preview uses a dev token (default:{' '}
-            <code className="text-xs bg-elevated px-1 py-0.5 rounded border border-border">bigas-dev-token</code>
-            ). On the deployed site, the operator signs in with Google.
+            <code className="text-xs bg-elevated px-1 py-0.5 rounded border border-border">
+              bigas-dev-token
+            </code>
+            ). On the deployed site, the operator signs in with Google or local password.
+          </p>
+        )}
+
+        {local && (
+          <p className="text-sm text-muted mb-4 bg-surface border border-border rounded-lg p-3 break-words">
+            Self-hosted sign-in uses your owner email and password. First time? On the server run{' '}
+            <code className="text-xs bg-elevated px-1 py-0.5 rounded border border-border whitespace-normal">
+              python -m bigas auth set-password &lt;email&gt;
+            </code>{' '}
+            for an address listed in <code className="text-xs">CHAT_ADMIN_EMAILS</code>.
           </p>
         )}
 
         {error && (
-          <p className="text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-lg px-3 py-2 mb-4">
+          <p
+            className="text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-lg px-3 py-2 mb-4 break-words"
+            role="alert"
+          >
             {error}
           </p>
         )}
 
-        {!dev && (
+        {showGoogle && (
           <>
             <button
               type="button"
               onClick={handleGoogle}
               disabled={loading}
-              className="w-full btn-accent rounded-lg py-3 min-h-[48px] gap-2 font-semibold"
+              className="w-full btn-accent rounded-lg py-3 min-h-[44px] gap-2 font-semibold"
             >
               <GoogleIcon />
               {loading ? 'Signing in…' : 'Continue with Google'}
@@ -152,35 +179,64 @@ export default function Login({ onLoggedIn, onBack }) {
           </>
         )}
 
-        {(dev || emailOpen) && (
-          <form onSubmit={handleSubmit} className={`${dev ? '' : 'mt-6 pt-6 border-t border-border'} space-y-4`}>
-            {!dev && (
+        {showPasswordForm && (
+          <form
+            onSubmit={handleSubmit}
+            className={`${dev || local ? '' : 'mt-6 pt-6 border-t border-border'} space-y-4`}
+          >
+            {(local || (!dev && emailOpen)) && (
               <>
-                <label className="block text-sm text-muted font-medium">Email</label>
+                <label className="block text-sm text-muted font-medium" htmlFor="login-email">
+                  Email
+                </label>
                 <input
+                  id="login-email"
                   type="email"
+                  autoComplete="username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="input-field"
+                  className="input-field min-h-[44px] w-full"
                   required
                 />
               </>
             )}
-            <label className="block text-sm text-muted font-medium">{dev ? 'Dev token' : 'Password'}</label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="input-field"
-              required
-            />
-            <button type="submit" disabled={loading} className="w-full btn-primary rounded-lg py-3 min-h-[48px]">
+            <div>
+              <label className="block text-sm text-muted font-medium mb-1" htmlFor="login-password">
+                {dev ? 'Dev token' : 'Password'}
+              </label>
+              <div className="relative">
+                <input
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete={local ? 'current-password' : 'off'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="input-field min-h-[44px] w-full pr-12"
+                  required
+                />
+                {!dev && (
+                  <button
+                    type="button"
+                    className="absolute right-0 top-0 min-h-[44px] min-w-[44px] px-3 text-sm text-muted hover:text-text"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? 'Hide' : 'Show'}
+                  </button>
+                )}
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full btn-primary rounded-lg py-3 min-h-[44px]"
+            >
               {loading ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
         )}
 
-        {!dev && !emailOpen && (
+        {showGoogle && !emailOpen && (
           <button
             type="button"
             className="w-full mt-5 text-sm text-muted hover:text-text min-h-[44px]"

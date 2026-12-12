@@ -175,6 +175,9 @@ def create_app():
 
     with app.app_context():
         register_module_blueprints(app, active_modules)
+        from bigas.auth.endpoints import local_auth_bp
+
+        app.register_blueprint(local_auth_bp)
 
     # Discover configured providers once at startup
     try:

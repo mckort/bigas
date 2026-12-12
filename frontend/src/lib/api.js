@@ -1,4 +1,5 @@
 const TOKEN_KEY = 'bigas_chat_token'
+let csrfToken = ''
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY) || ''
@@ -9,6 +10,14 @@ export function setToken(token) {
   else localStorage.removeItem(TOKEN_KEY)
 }
 
+export function getCsrfToken() {
+  return csrfToken
+}
+
+export function setCsrfToken(token) {
+  csrfToken = token || ''
+}
+
 export async function apiFetch(path, options = {}) {
   const token = getToken()
   const headers = {
@@ -16,8 +25,16 @@ export async function apiFetch(path, options = {}) {
     ...(options.headers || {}),
   }
   if (token) headers.Authorization = `Bearer ${token}`
+  const method = String(options.method || 'GET').toUpperCase()
+  if (
+    csrfToken &&
+    !headers['X-CSRF-Token'] &&
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
+  ) {
+    headers['X-CSRF-Token'] = csrfToken
+  }
 
-  const res = await fetch(path, { ...options, headers })
+  const res = await fetch(path, { ...options, headers, credentials: 'include' })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const detailMsg = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)

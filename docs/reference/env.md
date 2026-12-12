@@ -57,7 +57,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_WORKFLOW_SOURCE` | Optional |  | `` |  |
 | `CHAT_ADMIN_EMAILS` | Optional |  | `` |  |
 | `CHAT_ALLOWED_EMAILS` | Optional |  | `` |  |
-| `CHAT_AUTH_MODE` | Optional |  | `` |  |
+| `CHAT_AUTH_MODE` | Optional | Owner sign-in: local (password on VPS), firebase, or dev (local machine only). | `local` |  |
 | `CHAT_CALLBACK_SECRET` | Optional |  | `your_chat_callback_secret_here` |  |
 | `CHAT_DEV_TOKEN` | Optional |  | `your_chat_dev_token_here` |  |
 | `CHAT_ENABLED` | Optional |  | `` |  |
@@ -95,6 +95,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `VITE_FIREBASE_AUTH_DOMAIN` | Optional |  | `` |  |
 | `VITE_FIREBASE_PROJECT_ID` | Optional |  | `your_vite_firebase_project_id_here` |  |
 | `VITE_GA4_MEASUREMENT_ID` | Optional |  | `your_vite_ga4_measurement_id_here` |  |
+| `BIGAS_SESSION_SECRET` | Secret | Required when CHAT_AUTH_MODE=local. Signs owner session cookies (generate with secrets.token_urlsafe). | `` | python -c "import secrets; print(secrets.token_urlsafe(32))" |
 | `ANTHROPIC_API_KEY` | Secret |  | `` |  |
 | `BIGAS_EMAIL_IMAP_SERVER` | Secret |  | `` |  |
 | `BIGAS_EMAIL_PASSWORD` | Secret |  | `` |  |
