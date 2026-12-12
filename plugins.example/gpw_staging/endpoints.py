@@ -1,8 +1,6 @@
 """GPW-specific HTTP routes (staging status webhook)."""
 from __future__ import annotations
 
-import logging
-
 from flask import Blueprint, jsonify, request
 
 from bigas.resources.devops.self_healing import webhook_secret
@@ -10,8 +8,6 @@ from bigas.resources.product.jira_automation.service import (
     extract_webhook_secret_from_headers,
     verify_webhook_secret,
 )
-
-logger = logging.getLogger(__name__)
 
 gpw_staging_bp = Blueprint("gpw_staging_bp", __name__)
 

@@ -22,12 +22,8 @@ def passorfund_mcp_configured() -> bool:
 
 
 def get_manifest():
-    from bigas.chat.jira_formatting import lookup_board_releases_tool_description
-    from bigas.portfolio import portfolio_key_phrase
-
     if not passorfund_mcp_configured():
         return {"tools": []}
-    keys = portfolio_key_phrase()
     return {
         "name": "Pass or Fund blog",
         "description": "Instance plugin for Pass or Fund case blog publishing.",
