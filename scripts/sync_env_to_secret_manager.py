@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _SCRIPTS_ROOT = os.path.join(REPO_ROOT, "scripts")
@@ -18,6 +19,7 @@ if _SCRIPTS_ROOT not in sys.path:
     sys.path.insert(0, _SCRIPTS_ROOT)
 
 import gen_env
+from bigas.cloud_run_secrets import PORTFOLIO_SECRET_ID, sync_portfolio_file_to_secret
 from bigas.secret_manager_iam import grant_secret_accessor
 
 SECRET_NAMES = gen_env.secret_manager_secret_names()
@@ -67,11 +69,10 @@ def main() -> None:
 
     sa_email = env.get("GOOGLE_SERVICE_ACCOUNT_EMAIL", "").strip()
     to_sync = [(name, env[name]) for name in SECRET_NAMES if env.get(name, "").strip()]
+
+    print(f"Project: {project}. Will create/update {len(to_sync)} secrets from .env.")
     if not to_sync:
         print("No matching keys with values found in .env.")
-        return
-
-    print(f"Project: {project}. Will create/update {len(to_sync)} secrets.")
     failed = False
     synced_names: list[str] = []
     for name, value in to_sync:
@@ -120,6 +121,25 @@ def main() -> None:
             "GOOGLE_SERVICE_ACCOUNT_EMAIL not set; skipped per-secret IAM bindings.",
             file=sys.stderr,
         )
+    portfolio_rel = env.get("BIGAS_PORTFOLIO_FILE", "bigas.portfolio.yaml").strip() or "bigas.portfolio.yaml"
+    portfolio_path = Path(portfolio_rel) if os.path.isabs(portfolio_rel) else Path(REPO_ROOT) / portfolio_rel
+    if portfolio_path.is_file():
+        status = sync_portfolio_file_to_secret(
+            project=project,
+            file_path=portfolio_path,
+            service_account_email=sa_email,
+            secret_id=PORTFOLIO_SECRET_ID,
+        )
+        label = {
+            "created": "OK (created)",
+            "updated": "OK (new version)",
+            "unchanged": "OK (unchanged)",
+            "failed": "FAIL",
+        }.get(status, status)
+        print(f"  {label} {PORTFOLIO_SECRET_ID} from {portfolio_path.name}")
+        if status == "failed":
+            failed = True
+
     if failed:
         sys.exit(1)
     print("Done.")

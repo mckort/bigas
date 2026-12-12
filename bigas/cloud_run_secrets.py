@@ -1,9 +1,10 @@
 """Cloud Run secret mounting helpers (Fas 3: --set-secrets, not plain env)."""
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Sequence, Set
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Sequence, Set, Tuple
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCRIPTS = _REPO_ROOT / "scripts"
@@ -12,8 +13,19 @@ if str(_SCRIPTS) not in sys.path:
 
 import gen_env  # noqa: E402
 
+from bigas.secret_manager_iam import ensure_secret_accessor  # noqa: E402
+
 CLOUD_RUN_SERVICE = "mcp-marketing"
 CLOUD_RUN_REGION = "europe-north1"
+
+PORTFOLIO_SECRET_ID = "BIGAS_PORTFOLIO_CONFIG"
+PORTFOLIO_EMPTY_WARNING = (
+    "WARNING: Neither bigas.portfolio.yaml nor BIGAS_PORTFOLIO_CONFIG secret found. "
+    "Portfolio will be empty and non-BIG projects will not resolve."
+)
+
+CommandRunner = Callable[[Sequence[str]], int]
+CommandRunnerWithOutput = Callable[[Sequence[str]], Tuple[int, bytes]]
 
 
 def secret_env_names() -> List[str]:
@@ -55,15 +67,17 @@ def container_env_from_service_describe(payload: Mapping[str, Any]) -> List[Dict
 def build_set_secrets_pairs(
     env: Mapping[str, str],
     secret_names: Iterable[str] | None = None,
+    *,
+    force_mount_names: Iterable[str] | None = None,
 ) -> List[str]:
-    """Return ``NAME=NAME:latest`` entries for secrets with non-empty values in *env*."""
+    """Return ``NAME=NAME:latest`` for secrets with values in *env* or forced mounts."""
     if secret_names is None:
         secret_names = secret_env_names()
-    names = secret_names
+    force = set(force_mount_names or ())
     pairs: List[str] = []
-    for name in names:
+    for name in secret_names:
         val = (env.get(name) or "").strip()
-        if val:
+        if val or name in force:
             pairs.append(f"{name}={name}:latest")
     return pairs
 
@@ -87,3 +101,167 @@ def filter_plain_env_yaml_line_keys(
             continue
         kept.append(line)
     return kept
+
+
+def _default_run(cmd: Sequence[str]) -> int:
+    return subprocess.run(cmd, capture_output=True).returncode
+
+
+def _default_run_bytes(cmd: Sequence[str]) -> Tuple[int, bytes]:
+    proc = subprocess.run(cmd, capture_output=True)
+    return proc.returncode, proc.stdout
+
+
+def secret_latest_payload(
+    *,
+    project: str,
+    secret_id: str,
+    run_bytes: CommandRunnerWithOutput | None = None,
+) -> bytes | None:
+    """Latest secret bytes, or None when the secret is missing or inaccessible."""
+    runner = run_bytes or _default_run_bytes
+    code, payload = runner(
+        [
+            "gcloud",
+            "secrets",
+            "versions",
+            "access",
+            "latest",
+            f"--secret={secret_id}",
+            f"--project={project}",
+        ]
+    )
+    if code != 0:
+        return None
+    return payload
+
+
+def portfolio_secret_exists(
+    project: str,
+    secret_id: str = PORTFOLIO_SECRET_ID,
+    *,
+    run_bytes: CommandRunnerWithOutput | None = None,
+) -> bool:
+    return secret_latest_payload(project=project, secret_id=secret_id, run_bytes=run_bytes) is not None
+
+
+def _add_secret_version(
+    *,
+    project: str,
+    secret_id: str,
+    payload: bytes,
+) -> bool:
+    proc = subprocess.run(
+        [
+            "gcloud",
+            "secrets",
+            "versions",
+            "add",
+            secret_id,
+            f"--project={project}",
+            "--data-file=-",
+        ],
+        input=payload,
+        capture_output=True,
+    )
+    return proc.returncode == 0
+
+
+def sync_portfolio_file_to_secret(
+    *,
+    project: str,
+    file_path: Path,
+    service_account_email: str = "",
+    secret_id: str = PORTFOLIO_SECRET_ID,
+    run: CommandRunner | None = None,
+    run_bytes: CommandRunnerWithOutput | None = None,
+) -> str:
+    """
+    Upload portfolio YAML to Secret Manager when content differs from latest.
+
+    Returns one of: skipped_no_file, unchanged, created, updated, failed.
+    Never logs file contents.
+    """
+    if not file_path.is_file():
+        return "skipped_no_file"
+
+    runner = run or _default_run
+    runner_bytes = run_bytes or _default_run_bytes
+    try:
+        content = file_path.read_bytes()
+    except OSError:
+        return "failed"
+
+    latest = secret_latest_payload(project=project, secret_id=secret_id, run_bytes=runner_bytes)
+    if latest is not None and latest == content:
+        return "unchanged"
+
+    def _run_with_output(cmd: Sequence[str]) -> Tuple[int, bytes]:
+        return runner_bytes(cmd)
+
+    if latest is None:
+        runner(
+            ["gcloud", "secrets", "create", secret_id, f"--project={project}"],
+        )
+        if not _add_secret_version(project=project, secret_id=secret_id, payload=content):
+            return "failed"
+        if service_account_email.strip():
+            ensure_secret_accessor(
+                project=project,
+                secret_id=secret_id,
+                service_account_email=service_account_email,
+                run=runner,
+                run_with_output=_run_with_output,
+            )
+        return "created"
+
+    if not _add_secret_version(project=project, secret_id=secret_id, payload=content):
+        return "failed"
+    return "updated"
+
+
+def resolve_set_secrets_pairs_for_deploy(
+    env: Mapping[str, str],
+    *,
+    repo_root: Path | None = None,
+    run: CommandRunner | None = None,
+    run_bytes: CommandRunnerWithOutput | None = None,
+) -> Tuple[List[str], List[str]]:
+    """
+    Sync portfolio file when present, then build ``--set-secrets`` pairs.
+
+    Returns (pairs, warnings). Warnings are safe to print; they never contain secrets.
+    """
+    warnings: List[str] = []
+    root = repo_root or _REPO_ROOT
+    project = (env.get("GOOGLE_PROJECT_ID") or "").strip()
+    file_rel = (env.get("BIGAS_PORTFOLIO_FILE") or "bigas.portfolio.yaml").strip()
+    file_path = Path(file_rel)
+    if not file_path.is_absolute():
+        file_path = root / file_path
+
+    had_file = file_path.is_file()
+    if had_file and project:
+        sa = (env.get("GOOGLE_SERVICE_ACCOUNT_EMAIL") or "").strip()
+        status = sync_portfolio_file_to_secret(
+            project=project,
+            file_path=file_path,
+            service_account_email=sa,
+            run=run,
+            run_bytes=run_bytes,
+        )
+        if status == "created":
+            print("🔐 Synced portfolio file → Secret Manager (created BIGAS_PORTFOLIO_CONFIG)")
+        elif status == "updated":
+            print("🔐 Synced portfolio file → Secret Manager (new secret version)")
+        elif status == "unchanged":
+            print("🔐 Portfolio secret BIGAS_PORTFOLIO_CONFIG is up to date")
+
+    secret_exists = portfolio_secret_exists(project, PORTFOLIO_SECRET_ID, run_bytes=run_bytes) if project else False
+
+    if not had_file and not secret_exists:
+        warnings.append(PORTFOLIO_EMPTY_WARNING)
+
+    force: Set[str] = {PORTFOLIO_SECRET_ID} if secret_exists else set()
+    pairs = build_set_secrets_pairs(env, force_mount_names=force)
+    return pairs, warnings

@@ -142,6 +142,20 @@ def instance_checks() -> List[Check]:
                 "Set BIGAS_STORAGE=firestore (and STORAGE_BUCKET_NAME) for multi-instance Cloud Run.",
             )
         )
+    if os.environ.get("K_SERVICE"):
+        from bigas.portfolio import _projects_raw
+
+        if not _projects_raw():
+            checks.append(
+                Check(
+                    "portfolio_cloud_run",
+                    "warn",
+                    "Portfolio YAML has no projects on Cloud Run. Repo maps, deploy targets, "
+                    "and usage config from bigas.portfolio.yaml are missing.",
+                    "Run ./deploy.sh with bigas.portfolio.yaml present (uploads BIGAS_PORTFOLIO_CONFIG) "
+                    "or add that secret in Secret Manager, then redeploy.",
+                )
+            )
     if storage_backend == "memory":
         checks.append(
             Check(

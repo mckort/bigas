@@ -17,5 +17,9 @@ frontend/dist/
 **/*.py[cod]
 **/.pytest_cache/
 **/.git/
+.env*
+!env.example
+bigas.portfolio*.yaml
+!bigas.portfolio.example.yaml
 **/.env
 **/.env.*
