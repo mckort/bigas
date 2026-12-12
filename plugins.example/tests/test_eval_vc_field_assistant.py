@@ -126,7 +126,7 @@ class EvalEndpointTests(unittest.TestCase):
 
 class VFAPackIntegrationTests(unittest.TestCase):
     def test_aliases_resolve_to_same_evaluator(self):
-        import bigas.eval.use_cases.vc_field_assistant  # noqa: F401
+        import vfa_eval.use_cases.vc_field_assistant  # noqa: F401
 
         self.assertIn("vc-field-assistant", list_use_cases())
         self.assertIn("vfa-living-analysis", list_use_cases())
@@ -159,9 +159,9 @@ class VFAPackIntegrationTests(unittest.TestCase):
 
     @patch("bigas.eval.runner.LLMJudge")
     @patch("bigas.eval.runner.get_candidate_models")
-    @patch("bigas.eval.use_cases.vc_field_assistant.complete_eval_model")
-    @patch("bigas.eval.use_cases.vc_field_assistant.run_web_research", return_value="")
-    @patch("bigas.eval.use_cases.vc_field_assistant.fetch_page_text", return_value="Public homepage.")
+    @patch("vfa_eval.use_cases.vc_field_assistant.complete_eval_model")
+    @patch("vfa_eval.use_cases.vc_field_assistant.run_web_research", return_value="")
+    @patch("vfa_eval.use_cases.vc_field_assistant.fetch_page_text", return_value="Public homepage.")
     def test_full_run_mocks_llm_not_vfa_http(
         self,
         mock_fetch,
@@ -194,7 +194,7 @@ class VFAPackIntegrationTests(unittest.TestCase):
         storage.get_json.return_value = {"use_cases": {}}
 
         from bigas.eval.pack import pack_from_mapping
-        from bigas.eval.use_cases.vc_field_assistant import VCFieldAssistantEvaluator
+        from vfa_eval.use_cases.vc_field_assistant import VCFieldAssistantEvaluator
 
         pack = pack_from_mapping(
             {

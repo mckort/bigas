@@ -628,7 +628,7 @@ def _tag_ahead(
 
 
 def _staging_ahead(client: Any, key: str) -> tuple:
-    from bigas.resources.devops.gpw_pipeline import staging_envs
+    from bigas.plugins.gpw import staging_envs
     from bigas.resources.devops.prepare import compare_ahead_count
 
     env = staging_envs().get(key)

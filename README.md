@@ -400,13 +400,13 @@ Details: [docs/cto-ai-usage.md](docs/cto-ai-usage.md).
 
 ### 5. Model evaluation
 
-**Value:** Rank flagship models (OpenAI, Anthropic, Gemini) on a real product prompt pack. First pack is VC Field Assistant living analysis. Results go to the Product Manager thread and Discord.
+**Value:** Rank flagship models (OpenAI, Anthropic, Gemini) on YAML eval packs. Core ships the OKR goal-loop pack; instance-specific packs (for example VC Field Assistant) load from private [plugins](docs/extending.md). Results go to the Product Manager thread and Discord.
 
 **Need:** the same LLM keys you already use (`OPENAI_API_KEY` / `GEMINI_API_KEY` / `ANTHROPIC_API_KEY`). Optional `TAVILY_API_KEY` (or `EVAL_TAVILY_API_KEY`) if a pack step searches the web.
 
 **How:** drop a YAML file in `eval/*.pack.yaml`. Bigas runs the models. A pack may fetch a public URL and optionally web-search on a step — that is Bigas-side research, not an API in your product. The VFA pack scores the **prompt suite + Bigas web research**, not VFA's full citation backend.
 
-**Try:** `python scripts/run_eval.py --pack vfa-living-analysis --dry-run`
+**Try:** `python scripts/run_eval.py --pack okr-goal-loop --dry-run`
 
 Details: [eval/README.md](eval/README.md), [AI Model Evaluation Engine](#ai-model-evaluation-engine-cloud-scheduler).
 
@@ -689,7 +689,7 @@ In chat after that: ask DevOps to check deploy risk for VFA or Bigas, confirm if
 
 **Staging environment.** This is a real stack you build and tear down, not a git branch named `staging-x.y.z`. Type **prepare staging**, **update staging**, **teardown staging**, or **prepare deploy GPW-PROD** (or open **Prepare deploy**, pick the project, and choose the command). With one configured project the project key is optional. With more than one, name it: **prepare staging GPW-PROD**. Prepare staging reviews the candidate branch against production and, when that review is clean, dispatches the project's prepare workflow (for GPW-PROD: build staging from the live production image and a production database copy). Update staging deploys that reviewed SHA, runs migrations, and leaves maintenance on if the post-check fails. Teardown asks, then destroys only that staging stack. Prepare deploy requires the green rehearsal, takes a production backup, asks, then deploys with maintenance on until the post-check is green. A failed update or production deploy starts autofix and does not turn maintenance off.
 
-Projects live in code as `DEFAULT_STAGING_ENVS` (`bigas/resources/devops/gpw_pipeline.py`). `BIGAS_STAGING_ENV_MAP` is a JSON object that adds or replaces entries:
+Portfolio defaults define staging specs; customer-specific staging pipelines (for example GPW) load from the `gpw_staging` [plugin](docs/extending.md). `BIGAS_STAGING_ENV_MAP` is a JSON object that adds or replaces entries:
 
 ```json
 {"DEMO":{"repo":"example/demo","candidate_branch":"develop","production_branch":"main","staging_url":"https://staging.example.com","production_url":"https://example.com","workflows":{"prepare_staging":"prepare-staging.yml","update_staging":"update-staging.yml","teardown":"teardown-staging.yml","backup":"backup-production.yml","deploy_production":"deploy-production.yml"}}}
@@ -1025,7 +1025,7 @@ Locally and in Docker Compose, `BIGAS_SCHEDULER=internal` (default) runs recurri
 | LinkedIn portfolio | `0 9 * * 1` | `.../run_linkedin_portfolio_report` |
 | Weekly X post draft | `0 9 * * 1` | `.../generate_weekly_x_post` |
 | Scheduled social posts (queue) | `0 14 * * 1-5` | `.../mcp/tools/post_scheduled_social` |
-| Pass or Fund → VFA case blog | `0 9 * * 5` (Fri; in-app every other week from 2026-12-04) | `.../publish_passorfund_case_blog` |
+| Pass or Fund → VFA case blog (plugin) | `0 9 * * 5` (Fri; in-app every other week from 2026-12-04) | `.../publish_passorfund_case_blog` |
 | Cleanup old reports | `0 2 1 * *` | `.../cleanup_old_reports` |
 | Cleanup chat activity | `0 2 * * 1` | `.../cleanup_old_activity` |
 | Website monitoring | `0 8 * * *` | `.../website_monitor` |
@@ -1033,16 +1033,16 @@ Locally and in Docker Compose, `BIGAS_SCHEDULER=internal` (default) runs recurri
 | Email ingest (COS inbox) | `0 5 * * *` | `.../api/v1/providers/email/sync` |
 | Prune expired owner sessions | `30 3 * * *` | `.../tasks/auth/prune-expired` |
 | Proactive goal evaluation | `0 23 * * 0` | `.../api/agents/evaluate-goals` |
-| AI model evaluation (VFA pack) | `0 16 1 * *` (1st of month, Europe/Stockholm) | `.../tasks/eval/vfa-living-analysis` |
+| AI model evaluation (VFA pack, plugin) | `0 16 1 * *` (1st of month, Europe/Stockholm) | `.../tasks/eval/vfa-living-analysis` |
 | AI model evaluation (OKR loop) | `0 16 1 * *` (monthly, Europe/Stockholm) | `.../tasks/eval/okr-goal-loop` |
 
 All jobs use **HTTP POST** to your Cloud Run service URL. Since Cloud Run scales to zero between runs, a scheduled job is also a scheduled cold-start — expect the first request after idle time to take a few seconds longer.
 
 ### AI Model Evaluation Engine (Cloud Scheduler)
 
-Bigas periodically benchmarks flagship LLM models (OpenAI, Anthropic, Gemini) against **eval packs** — self-contained YAML files with fixtures, prompts, and optional Bigas-side web research. Each run reads the vendors' model-overview pages ([Claude](https://platform.claude.com/docs/en/models/overview), [OpenAI](https://developers.openai.com/api/docs/models), [Gemini](https://ai.google.dev/gemini-api/docs/models)) and takes **at most two current reasoning models per provider**, then skips ids already eliminated and retests the champion **and the current production baseline**. Packs today: **VC Field Assistant living analysis** (`eval/vfa-living-analysis.pack.yaml`, baseline `gemini:gemini-3.1-pro-preview`, fixtures VC Field Assistant + Stripe) and **Bigas OKR goal loop** (`eval/okr-goal-loop.pack.yaml`, baseline `gemini:gemini-3.8-flash`, frozen Acme Shop snapshot). Override the baseline with `EVAL_BASELINE_MODEL`. Bigas runs the models, scores with a **two-judge panel** (Gemini + Claude by default) plus mechanical checks, stores `ranking.json` plus a readable `report.html` / `report.md`, posts a ranking summary to the **Product Manager** chat thread and Discord, and includes a signed clickable report link (`/eval/reports/<use-case>/<run-id>`). The report shows mean score and per-judge scores.
+Bigas periodically benchmarks flagship LLM models (OpenAI, Anthropic, Gemini) against **eval packs** — self-contained YAML files with fixtures, prompts, and optional Bigas-side web research. Each run reads the vendors' model-overview pages ([Claude](https://platform.claude.com/docs/en/models/overview), [OpenAI](https://developers.openai.com/api/docs/models), [Gemini](https://ai.google.dev/gemini-api/docs/models)) and takes **at most two current reasoning models per provider**, then skips ids already eliminated and retests the champion **and the current production baseline**. Core ships **Bigas OKR goal loop** (`eval/okr-goal-loop.pack.yaml`, baseline `gemini:gemini-3.8-flash`, frozen Acme Shop snapshot). Instance packs (for example VC Field Assistant living analysis) live under `BIGAS_PLUGINS_PATH` — see [docs/extending.md](docs/extending.md). Override the baseline with `EVAL_BASELINE_MODEL`. Bigas runs the models, scores with a **two-judge panel** (Gemini + Claude by default) plus mechanical checks, stores `ranking.json` plus a readable `report.html` / `report.md`, posts a ranking summary to the **Product Manager** chat thread and Discord, and includes a signed clickable report link (`/eval/reports/<use-case>/<run-id>`). The report shows mean score and per-judge scores.
 
-VFA scores the **prompt suite + Bigas web research** (not VFA's citation pipeline). The OKR pack scores the production **tool loop** on a frozen snapshot — not live GA4 or the board.
+The OKR pack scores the production **tool loop** on a frozen snapshot — not live GA4 or the board.
 
 **Isolation rules (hard):**
 
@@ -1055,20 +1055,17 @@ Set `EVAL_STORAGE_BUCKET` (or reuse `STORAGE_BUCKET_NAME`). Optional: `MODEL_EVA
 CLI (local):
 
 ```bash
-python scripts/run_eval.py --pack vfa-living-analysis \
-  --company "VC Field Assistant" --url https://vcfieldassistant.com --dry-run
+python scripts/run_eval.py --pack okr-goal-loop --dry-run
 ```
 
-`--use-case vc-field-assistant` is the same pack (kept for the existing scheduler path).
-
-Cloud Scheduler on the **1st of each month at 16:00 Europe/Stockholm** (`0 16 1 * *`). Body `every_n_weeks: 1` runs on every trigger (no in-app biweekly skip). Same auth as evaluate-goals (`X-Bigas-Access-Key` or `CRON_SECRET`):
+Cloud Scheduler on the **1st of each month at 16:00 Europe/Stockholm** (`0 16 1 * *`) for `okr-goal-loop` (and optional plugin packs such as `vfa-living-analysis` on `bigas.me`). Body `every_n_weeks: 1` runs on every trigger (no in-app biweekly skip). Same auth as evaluate-goals (`X-Bigas-Access-Key` or `CRON_SECRET`):
 
 ```bash
-gcloud scheduler jobs create http bigas-eval-vfa-models \
+gcloud scheduler jobs create http bigas-eval-okr-loop \
   --location=europe-west1 \
   --schedule="0 16 1 * *" \
   --time-zone="Europe/Stockholm" \
-  --uri="https://YOUR-SERVICE-URL.a.run.app/tasks/eval/vfa-living-analysis" \
+  --uri="https://YOUR-SERVICE-URL.a.run.app/tasks/eval/okr-goal-loop" \
   --http-method=POST \
   --headers="Content-Type=application/json,X-Bigas-Access-Key=YOUR_ACCESS_KEY" \
   --message-body='{"every_n_weeks":1}' \
@@ -1132,9 +1129,9 @@ BIGAS_ACCESS_KEY=YOUR_ACCESS_KEY \
 
 Epic **evaluate-goals** stays weekly on Sunday; it is not OKR automation.
 
-### Pass or Fund → VFA case blog (Cloud Scheduler)
+### Pass or Fund → VFA case blog (Cloud Scheduler, plugin)
 
-`publish_passorfund_case_blog` republishes the latest Pass or Fund case onto VC Field Assistant (`/passorfund` + `/blog`) with the **full** guest deal memo. No public VFA API: Bigas calls the Pass or Fund workspace MCP with `VFA_PASSORFUND_MCP_URL` + `VFA_PASSORFUND_MCP_TOKEN`, opens a content PR on `mckort/vcfieldassistant` against the current board `pr_base`, opens a companion allowlist PR on `mckort/pass-or-fund`, and posts Discord (marketing webhook) so you can review → merge staging → deploy VFA → then merge the PoF CTA allowlist before the newsletter.
+On `bigas.me`, the `passorfund_blog` plugin provides `publish_passorfund_case_blog`. It republishes the latest Pass or Fund case onto VC Field Assistant (`/passorfund` + `/blog`) with the **full** guest deal memo. No public VFA API: Bigas calls the Pass or Fund workspace MCP with `VFA_PASSORFUND_MCP_URL` + `VFA_PASSORFUND_MCP_TOKEN`, opens a content PR on `mckort/vcfieldassistant` against the current board `pr_base`, opens a companion allowlist PR on `mckort/pass-or-fund`, and posts Discord (marketing webhook) so you can review → merge staging → deploy VFA → then merge the PoF CTA allowlist before the newsletter.
 
 Cadence: Cloud Scheduler every **Friday 09:00 Europe/Stockholm**; body `every_n_weeks: 2` with epoch **2026-12-04** (first run before the 2026-12-07 newsletter, then every other Friday). Off-weeks return `skipped_cadence`. Use `force: true` for a one-off.
 

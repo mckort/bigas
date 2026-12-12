@@ -270,11 +270,11 @@ def _validate_dependency_graph(modules: Dict[str, ModuleManifest]) -> None:
         visit(mod)
 
 
-def load_all_manifests(
-    directory: Path | None = None,
-) -> Dict[str, ModuleManifest]:
-    root = directory or MODULES_DIR
-    modules: Dict[str, ModuleManifest] = {}
+def _load_manifests_from_directory(
+    root: Path,
+    *,
+    modules: Dict[str, ModuleManifest],
+) -> None:
     for child in sorted(root.iterdir()):
         if not child.is_dir() or child.name.startswith("_"):
             continue
@@ -287,6 +287,20 @@ def load_all_manifests(
                 f"duplicate module name {manifest.name!r}"
             )
         modules[manifest.name] = manifest
+
+
+def load_all_manifests(
+    directory: Path | None = None,
+) -> Dict[str, ModuleManifest]:
+    root = directory or MODULES_DIR
+    modules: Dict[str, ModuleManifest] = {}
+    _load_manifests_from_directory(root, modules=modules)
+    if directory is None:
+        from bigas.plugins.loader import ensure_plugins_on_sys_path
+
+        plugin_root = ensure_plugins_on_sys_path()
+        if plugin_root is not None:
+            _load_manifests_from_directory(plugin_root, modules=modules)
     _validate_dependency_graph(modules)
     _validate_tool_uniqueness(modules)
     return modules

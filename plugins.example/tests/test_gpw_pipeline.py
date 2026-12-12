@@ -21,7 +21,7 @@ from bigas.portfolio import (
     project_key_from_issue_key,
     resolve_project,
 )
-from bigas.resources.devops.gpw_pipeline import (
+from gpw_staging.pipeline import (
     keep_maintenance,
     list_gpw_command_shortcuts,
     parse_gpw_command,
@@ -81,7 +81,7 @@ def test_teardown_waits_for_yes_then_dispatches(monkeypatch):
         return {"workflow": "teardown-staging.yml", "run_id": 42, "html_url": "https://example.test/42"}
 
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.dispatch_gpw_workflow",
+        "gpw_staging.pipeline.dispatch_gpw_workflow",
         _dispatch,
     )
     chat = get_chat_store()
@@ -113,7 +113,7 @@ def test_teardown_accepts_yes_and_no_with_project_key(monkeypatch):
         return {"workflow": "teardown-staging.yml", "run_id": 42, "html_url": "https://example.test/42"}
 
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.dispatch_gpw_workflow",
+        "gpw_staging.pipeline.dispatch_gpw_workflow",
         _dispatch,
     )
     chat = get_chat_store()
@@ -185,7 +185,7 @@ def test_gpw_staging_status_route_truncates_long_message(monkeypatch):
         captured["message"] = message
 
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.post_staging_status",
+        "gpw_staging.pipeline.post_staging_status",
         _capture,
     )
     client = _gpw_staging_status_client()
@@ -212,7 +212,7 @@ def test_gpw_staging_status_posts_activity_and_discord(monkeypatch):
 
     monkeypatch.setenv("DISCORD_WEBHOOK_URL_DEVOPS", "https://discord.test/devops")
     monkeypatch.setattr("bigas.discord_webhook.post_to_discord", _capture)
-    from bigas.resources.devops.gpw_pipeline import post_staging_status
+    from gpw_staging.pipeline import post_staging_status
 
     post_staging_status("Update staging: building develop image abc1234.")
     assert posted["message"] == "Update staging: building develop image abc1234."
@@ -222,7 +222,7 @@ def test_gpw_staging_status_posts_activity_and_discord(monkeypatch):
 
 
 def test_staging_stack_answers_accepts_maintenance_status(monkeypatch):
-    from bigas.resources.devops.gpw_pipeline import StagingEnv, staging_stack_answers
+    from gpw_staging.pipeline import StagingEnv, staging_stack_answers
 
     env = StagingEnv(
         project_key="GPW-PROD",
@@ -247,7 +247,7 @@ def test_staging_stack_answers_accepts_maintenance_status(monkeypatch):
 
 def test_update_staging_requires_prepare(monkeypatch):
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.staging_stack_answers",
+        "gpw_staging.pipeline.staging_stack_answers",
         lambda env: False,
     )
     chat = get_chat_store()
@@ -269,13 +269,13 @@ def test_update_staging_adopts_live_stack_without_prepare(monkeypatch):
                 return "abc123456789"
             return "fff123456789"
 
-    monkeypatch.setattr("bigas.resources.devops.gpw_pipeline._github", lambda: _Client())
+    monkeypatch.setattr("gpw_staging.pipeline._github", lambda: _Client())
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.staging_stack_answers",
+        "gpw_staging.pipeline.staging_stack_answers",
         lambda env: True,
     )
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.dispatch_gpw_workflow",
+        "gpw_staging.pipeline.dispatch_gpw_workflow",
         lambda phase, inputs=None, **_kwargs: dispatched.update(phase=phase, inputs=inputs)
         or {
             "workflow": "update-staging.yml",
@@ -311,9 +311,9 @@ def test_update_staging_follows_develop_when_already_ready(monkeypatch):
         def get_ref_sha(self, owner, name, branch):
             return "fff123456789"
 
-    monkeypatch.setattr("bigas.resources.devops.gpw_pipeline._github", lambda: _Client())
+    monkeypatch.setattr("gpw_staging.pipeline._github", lambda: _Client())
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.dispatch_gpw_workflow",
+        "gpw_staging.pipeline.dispatch_gpw_workflow",
         lambda phase, inputs=None, **_kwargs: dispatched.update(phase=phase, inputs=inputs)
         or {
             "workflow": "update-staging.yml",
@@ -350,7 +350,7 @@ def test_update_staging_follows_develop_when_already_ready(monkeypatch):
 
 def test_prepare_staging_dispatches_after_clean_review(monkeypatch):
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.review_candidate",
+        "gpw_staging.pipeline.review_candidate",
         lambda env=None, **_kwargs: {
             "ok": True,
             "production_sha": "abc123456789",
@@ -359,7 +359,7 @@ def test_prepare_staging_dispatches_after_clean_review(monkeypatch):
         },
     )
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.dispatch_gpw_workflow",
+        "gpw_staging.pipeline.dispatch_gpw_workflow",
         lambda phase, inputs=None, **_kwargs: {
             "workflow": "prepare-staging.yml",
             "run_id": 7,
@@ -426,7 +426,7 @@ def test_production_deploy_success_clears_rehearsal(monkeypatch):
         },
     )
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline._github",
+        "gpw_staging.pipeline._github",
         lambda: type(
             "Client",
             (),
@@ -487,7 +487,7 @@ def test_poll_resolves_missing_run_id(monkeypatch):
         def list_workflow_runs(self, owner, name, workflow, branch=None, limit=5):
             return [{"id": 99, "created_at": _started()}]
 
-    monkeypatch.setattr("bigas.resources.devops.gpw_pipeline._github", lambda: _Client())
+    monkeypatch.setattr("gpw_staging.pipeline._github", lambda: _Client())
     monkeypatch.setattr(
         "bigas.resources.devops.service.get_deployment_status",
         lambda **kwargs: {
@@ -575,7 +575,7 @@ def test_command_shortcuts_are_only_gpw_prod():
 
 
 def test_bare_staging_command_asks_when_several_projects(monkeypatch):
-    from bigas.resources.devops.gpw_pipeline import StagingEnv
+    from gpw_staging.pipeline import StagingEnv
 
     other = StagingEnv(
         project_key="DEMO",
@@ -594,7 +594,7 @@ def test_bare_staging_command_asks_when_several_projects(monkeypatch):
     )
     gpw = list_gpw_command_shortcuts()[0]
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.staging_envs",
+        "gpw_staging.pipeline.staging_envs",
         lambda: {"GPW-PROD": other, "DEMO": other},
     )
     # The shortcut list follows staging_envs, so two groups appear.
@@ -611,7 +611,7 @@ def test_bare_staging_command_asks_when_several_projects(monkeypatch):
 
 
 def test_multiple_staging_projects_fail_closed(monkeypatch):
-    from bigas.resources.devops.gpw_pipeline import (
+    from gpw_staging.pipeline import (
         StagingEnv,
         _require_staging_env,
         _same_rehearsal,
@@ -636,7 +636,7 @@ def test_multiple_staging_projects_fail_closed(monkeypatch):
 
     earlier, later = _env("AAA"), _env("ZZZ")
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.staging_envs",
+        "gpw_staging.pipeline.staging_envs",
         lambda: {"ZZZ": later, "AAA": earlier},
     )
     with pytest.raises(ValueError, match="multiple projects"):
@@ -646,7 +646,7 @@ def test_multiple_staging_projects_fail_closed(monkeypatch):
     assert _same_rehearsal({"project_key": "AAA"}, later) is False
 
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.staging_envs",
+        "gpw_staging.pipeline.staging_envs",
         lambda: {"AAA": earlier},
     )
     assert _require_staging_env(None).project_key == "AAA"
@@ -671,7 +671,7 @@ def test_staging_env_map_adds_a_project(monkeypatch):
         '"teardown":"teardown-staging.yml","backup":"backup-production.yml",'
         '"deploy_production":"deploy-production.yml"}}}',
     )
-    from bigas.resources.devops.gpw_pipeline import staging_envs
+    from gpw_staging.pipeline import staging_envs
 
     keys = list(staging_envs())
     assert keys == ["GPW-PROD", "DEMO"]
@@ -719,11 +719,11 @@ class _Autofix:
 
 def _silence_review_side_effects(monkeypatch):
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline._post_staging_review_comment",
+        "gpw_staging.pipeline._post_staging_review_comment",
         lambda *args, **kwargs: None,
     )
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline._autofix_counts",
+        "gpw_staging.pipeline._autofix_counts",
         lambda *args, **kwargs: (0, 0),
     )
 
@@ -732,7 +732,7 @@ def test_prepare_staging_dirty_review_waits_for_autofix(monkeypatch):
     _silence_review_side_effects(monkeypatch)
     autofix = _Autofix({"done": False, "ok": False, "status": "RUNNING"})
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.review_candidate",
+        "gpw_staging.pipeline.review_candidate",
         lambda env=None, **_kwargs: dict(_DIRTY),
     )
     monkeypatch.setattr(
@@ -769,12 +769,12 @@ def test_prepare_staging_rereviews_after_autofix_and_builds(monkeypatch):
         return reviews.pop(0)
 
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.review_candidate",
+        "gpw_staging.pipeline.review_candidate",
         _review,
     )
     dispatched = {}
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.dispatch_gpw_workflow",
+        "gpw_staging.pipeline.dispatch_gpw_workflow",
         lambda phase, inputs=None, **_kwargs: dispatched.update(
             {"phase": phase, "inputs": inputs}
         )
@@ -811,7 +811,7 @@ def test_prepare_staging_rereviews_after_autofix_and_builds(monkeypatch):
 def test_prepare_staging_starts_another_round_when_review_stays_dirty(monkeypatch):
     _silence_review_side_effects(monkeypatch)
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.review_candidate",
+        "gpw_staging.pipeline.review_candidate",
         lambda env=None, **_kwargs: dict(_DIRTY),
     )
     autofix = _Autofix(
@@ -838,7 +838,7 @@ def test_prepare_staging_starts_another_round_when_review_stays_dirty(monkeypatc
 def test_prepare_staging_stops_at_five_autofix_rounds(monkeypatch):
     _silence_review_side_effects(monkeypatch)
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.review_candidate",
+        "gpw_staging.pipeline.review_candidate",
         lambda env=None, **_kwargs: dict(_DIRTY),
     )
     autofix = _Autofix(
@@ -889,12 +889,12 @@ def test_prepare_staging_accepts_leftover_nits_at_round_cap(monkeypatch):
         "candidate_sha": "fff123456789",
     }
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.review_candidate",
+        "gpw_staging.pipeline.review_candidate",
         lambda env=None, **_kwargs: dict(nits),
     )
     dispatched = {}
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.dispatch_gpw_workflow",
+        "gpw_staging.pipeline.dispatch_gpw_workflow",
         lambda phase, inputs=None, **_kwargs: dispatched.update({"phase": phase})
         or {"workflow": "prepare-staging.yml", "run_id": 12, "html_url": "https://example.test/12"},
     )
@@ -935,7 +935,7 @@ def test_prepare_staging_accepts_leftover_nits_at_round_cap(monkeypatch):
 def test_prepare_staging_reports_a_skipped_autofix(monkeypatch):
     _silence_review_side_effects(monkeypatch)
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.review_candidate",
+        "gpw_staging.pipeline.review_candidate",
         lambda env=None, **_kwargs: dict(_DIRTY),
     )
 
@@ -976,7 +976,7 @@ def test_prepare_staging_follows_a_new_fix_pr(monkeypatch):
         dict(_CLEAN),
     ]
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.review_candidate",
+        "gpw_staging.pipeline.review_candidate",
         lambda env=None, **_kwargs: reviews.pop(0),
     )
     monkeypatch.setattr(
@@ -989,7 +989,7 @@ def test_prepare_staging_follows_a_new_fix_pr(monkeypatch):
         },
     )
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline._review_fix_pull_request",
+        "gpw_staging.pipeline._review_fix_pull_request",
         lambda env, pr_number, phase="post_autofix": {
             "ok": True,
             "review": "No issues.",
@@ -1006,12 +1006,12 @@ def test_prepare_staging_follows_a_new_fix_pr(monkeypatch):
             return {"merged": True}
 
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline._github_pr_client",
+        "gpw_staging.pipeline._github_pr_client",
         lambda: _GitHub(),
     )
     dispatched = {}
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.dispatch_gpw_workflow",
+        "gpw_staging.pipeline.dispatch_gpw_workflow",
         lambda phase, inputs=None, **_kwargs: dispatched.update({"phase": phase, "inputs": inputs})
         or {"workflow": "prepare-staging.yml", "run_id": 8, "html_url": "https://example.test/8"},
     )
@@ -1059,11 +1059,11 @@ def test_merged_fix_pr_followup_posts_once_while_rereview_runs(monkeypatch):
         return dict(_CLEAN)
 
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.review_candidate",
+        "gpw_staging.pipeline.review_candidate",
         review_candidate,
     )
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline._review_fix_pull_request",
+        "gpw_staging.pipeline._review_fix_pull_request",
         lambda env, pr_number, phase="post_autofix": {
             "ok": False,
             "merged": True,
@@ -1073,7 +1073,7 @@ def test_merged_fix_pr_followup_posts_once_while_rereview_runs(monkeypatch):
         },
     )
     monkeypatch.setattr(
-        "bigas.resources.devops.gpw_pipeline.dispatch_gpw_workflow",
+        "gpw_staging.pipeline.dispatch_gpw_workflow",
         lambda phase, inputs=None, **_kwargs: {
             "workflow": "prepare-staging.yml",
             "run_id": 11,

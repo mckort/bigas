@@ -78,7 +78,7 @@ def wanted_files() -> Dict[str, str]:
 def release_state(project_key: str) -> Dict[str, Any]:
     """Where the project is today: mode (development/production), source, repo, branches."""
     from bigas.project_settings import get_settings
-    from bigas.resources.devops.gpw_pipeline import staging_envs
+    from bigas.plugins.gpw import staging_envs
     from bigas.resources.product.jira_automation.config import JiraAutomationConfig
     from bigas.resources.product.release_workflow import (
         parse_project_branch_mapping,

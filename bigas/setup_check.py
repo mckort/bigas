@@ -62,7 +62,7 @@ def load_projects() -> List[Project]:
     """Projects from env, resolved the same way the running server resolves them."""
     from bigas.portfolio import brand_name, jira_project_keys, repo_map
     from bigas.resources.devops.config import resolve_deploy_target
-    from bigas.resources.devops.gpw_pipeline import staging_envs
+    from bigas.plugins.gpw import staging_envs
     from bigas.resources.product.jira_automation.config import JiraAutomationConfig
     from bigas.resources.product.release_workflow import (
         project_branch_mapping_from_env,

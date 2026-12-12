@@ -1,0 +1,52 @@
+name: passorfund_blog
+title: Pass or Fund case blog
+summary: Biweekly VFA case blog republish from Pass or Fund workspace MCP.
+requires:
+- marketing
+agents:
+- marketing
+blueprints:
+- passorfund_blog.endpoints:passorfund_blog_bp
+tools:
+- publish_passorfund_case_blog
+env:
+  required: []
+  optional:
+  - name: PASSORFUND_SITE_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: POF_BLOG_POF_TICKET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: POF_BLOG_VFA_TICKET
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: POF_GITHUB_REPO
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: VFA_GITHUB_REPO
+    example: ''
+    help: ''
+    where_to_get: ''
+  secrets:
+  - name: VFA_PASSORFUND_MCP_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: VFA_PASSORFUND_MCP_URL
+    example: ''
+    help: ''
+    where_to_get: ''
+needs_cloud: true
+needs_public_url: false
+schedules:
+- path: /mcp/tools/publish_passorfund_case_blog
+  cron: 0 9 * * 5
+  body:
+    every_n_weeks: 2
+    post_to_discord: true
+try: ''

@@ -27,3 +27,6 @@ edit
 bigas.portfolio.yaml
 # Local SQLite + file storage (BIGAS_DATA_DIR)
 /data/
+# Private instance plugins (cloned at deploy or symlinked locally)
+/plugins/*
+!/plugins/.gitkeep

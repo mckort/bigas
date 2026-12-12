@@ -7,7 +7,11 @@ from typing import AbstractSet, Callable, Dict, List
 
 from flask import Blueprint, Flask
 
-from bigas.modules.registry import get_tool_module_map, load_all_manifests
+from bigas.modules.registry import (
+    EXPECTED_MODULE_NAMES,
+    get_tool_module_map,
+    load_all_manifests,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +103,22 @@ def _manifest_loaders(
         from bigas.resources.email.outbound_endpoints import get_manifest as outbound_manifest
 
         loaders.append(outbound_manifest)
+    manifests = load_all_manifests()
+    for mod_name, manifest in manifests.items():
+        if mod_name not in active or mod_name in EXPECTED_MODULE_NAMES:
+            continue
+        for ref in manifest.blueprints:
+            module_path = ref.split(":", 1)[0]
+            try:
+                mod = importlib.import_module(module_path)
+            except Exception:
+                logger.exception(
+                    "Failed to import plugin blueprint module %s", module_path
+                )
+                continue
+            getter = getattr(mod, "get_manifest", None)
+            if callable(getter) and getter not in loaders:
+                loaders.append(getter)
     return loaders
 
 

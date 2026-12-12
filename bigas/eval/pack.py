@@ -101,6 +101,12 @@ def pack_search_dirs() -> List[Path]:
     env = (os.environ.get("EVAL_PACK_DIR") or "").strip()
     if env:
         dirs.append(Path(env).expanduser())
+    try:
+        from bigas.plugins.loader import plugin_eval_pack_directories
+
+        dirs.extend(plugin_eval_pack_directories())
+    except Exception:
+        pass
     dirs.append(Path(__file__).resolve().parents[2] / "eval")
     return dirs
 

@@ -1,0 +1,22 @@
+name: gpw_staging
+title: GPW staging rehearsal
+summary: Green Promo Wear staging stack prepare, update, teardown, and production deploy.
+requires:
+- development
+agents:
+- devops
+blueprints:
+- gpw_staging.endpoints:gpw_staging_bp
+tools: []
+env:
+  required: []
+  optional:
+  - name: BIGAS_STAGING_ENV_MAP
+    example: ''
+    help: JSON map of staging environments (extends portfolio defaults).
+    where_to_get: ''
+  secrets: []
+needs_cloud: true
+needs_public_url: true
+schedules: []
+try: 'In DevOps chat: "prepare staging GPW-PROD"'

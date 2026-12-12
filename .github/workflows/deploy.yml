@@ -38,6 +38,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
 
+      - name: Fetch private plugins
+        if: ${{ secrets.BIGAS_PLUGINS_TOKEN != '' }}
+        env:
+          BIGAS_PLUGINS_TOKEN: ${{ secrets.BIGAS_PLUGINS_TOKEN }}
+          BIGAS_PLUGINS_REPO: ${{ vars.BIGAS_PLUGINS_REPO || 'mckort/bigas-plugins' }}
+          BIGAS_PLUGINS_REF: ${{ vars.BIGAS_PLUGINS_REF || 'main' }}
+        run: |
+          set -euo pipefail
+          rm -rf plugins
+          git clone --depth 1 --branch "$BIGAS_PLUGINS_REF" \
+            "https://x-access-token:${BIGAS_PLUGINS_TOKEN}@github.com/${BIGAS_PLUGINS_REPO}.git" \
+            plugins
+
       - name: Require GitHub deploy config
         env:
           WIF: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}

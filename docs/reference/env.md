@@ -27,6 +27,9 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_SCHEDULER_TIMEZONE` | Optional | IANA timezone for manifest cron schedules when BIGAS_SCHEDULER=internal | `Europe/Stockholm` |  |
 | `BIGAS_FEATURES` | Optional |  | `` |  |
 | `BIGAS_MODULES` | Optional |  | `` |  |
+| `BIGAS_PLUGINS_PATH` | Optional | Directory of private plugin modules (each with module.yaml). Defaults to ./plugins when present. | `./plugins` |  |
+| `BIGAS_PLUGINS_REPO` | Optional | Optional GitHub repo cloned into plugins/ before deploy (deploy.sh). | `mckort/bigas-plugins` |  |
+| `BIGAS_PLUGINS_REF` | Optional | Git ref for BIGAS_PLUGINS_REPO (branch, tag, or SHA). | `main` |  |
 | `BIGAS_FOUNDER_NAME` | Optional |  | `` |  |
 | `BIGAS_JIRA_AI_DAILY_QUOTA` | Optional |  | `` |  |
 | `BIGAS_JIRA_ALLOW_BODY_WEBHOOK_SECRET` | Optional |  | `your_bigas_jira_allow_body_webhook_secret_here` |  |

@@ -66,7 +66,13 @@ def test_all_manifests_load_and_validate():
 def test_tool_assignment_unique_and_complete():
     modules = load_all_manifests()
     tool_map = get_tool_module_map()
-    expected = {name for name, tier in TOOL_TIERS.items() if tier != NEVER}
+    from bigas.gateway.tiers import TOOLS_IN_PRIVATE_PLUGINS
+
+    expected = {
+        name
+        for name, tier in TOOL_TIERS.items()
+        if tier != NEVER and name not in TOOLS_IN_PRIVATE_PLUGINS
+    }
     assert set(tool_map.keys()) == expected
     assert len(tool_map) == len(expected)
 

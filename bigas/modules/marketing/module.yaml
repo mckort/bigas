@@ -36,7 +36,6 @@ tools:
 - summarize_reddit_ad_analytics
 - weekly_analytics_report
 - weekly_analytics_report_async
-- publish_passorfund_case_blog
 env:
   required: []
   optional:
@@ -181,11 +180,6 @@ schedules:
 - path: /mcp/tools/run_linkedin_portfolio_report
   cron: 0 9 * * 1
   body: {}
-- path: /mcp/tools/publish_passorfund_case_blog
-  cron: 0 9 * * 5
-  body:
-    every_n_weeks: 2
-    post_to_discord: true
 - path: /mcp/tools/cleanup_old_reports
   cron: 0 2 1 * *
   body: {}

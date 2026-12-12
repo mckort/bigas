@@ -51,7 +51,10 @@ from bigas.heartbeats_store import record_job_run
 # Register use-case adapters on import.
 import bigas.eval.use_cases.okr_goal_loop  # noqa: F401
 import bigas.eval.use_cases.okr_kr_auto_link  # noqa: F401
-import bigas.eval.use_cases.vc_field_assistant  # noqa: F401
+
+from bigas.plugins.loader import register_plugin_eval_use_cases
+
+register_plugin_eval_use_cases()
 
 logger = logging.getLogger(__name__)
 

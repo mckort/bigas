@@ -150,6 +150,23 @@ CLOUD_RUN_REGION="${CLOUD_RUN_REGION:-europe-north1}"
 IMAGE="${CLOUD_RUN_REGION}-docker.pkg.dev/$GOOGLE_PROJECT_ID/$DOCKER_REPO/$IMAGE_NAME:$IMAGE_TAG"
 echo "☁️  Cloud Run service: $CLOUD_RUN_SERVICE (region: $CLOUD_RUN_REGION)"
 
+if [ -n "${BIGAS_PLUGINS_REPO:-}" ]; then
+    PLUGIN_REF="${BIGAS_PLUGINS_REF:-main}"
+    echo "📦 Fetching private plugins ${BIGAS_PLUGINS_REPO}@${PLUGIN_REF}..."
+    rm -rf plugins
+    if [ -n "${BIGAS_PLUGINS_TOKEN:-}" ]; then
+        git clone --depth 1 --branch "$PLUGIN_REF" \
+          "https://x-access-token:${BIGAS_PLUGINS_TOKEN}@github.com/${BIGAS_PLUGINS_REPO}.git" \
+          plugins
+    else
+        git clone --depth 1 --branch "$PLUGIN_REF" \
+          "https://github.com/${BIGAS_PLUGINS_REPO}.git" \
+          plugins
+    fi
+elif [ -d plugins ] && [ -n "$(ls -A plugins 2>/dev/null | grep -v '^\.gitkeep$' || true)" ]; then
+    echo "📦 Using local plugins/ directory for Docker build"
+fi
+
 if [ "${SKIP_BUILD:-}" = "true" ]; then
     echo "⏭️  SKIP_BUILD=true — reusing $IMAGE"
 else
