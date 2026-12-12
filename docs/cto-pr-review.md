@@ -21,7 +21,7 @@ permissions:
   pull-requests: write
 jobs:
   bigas:
-    uses: mckort/bigas/.github/workflows/pr-review.yml@main
+    uses: your-org/bigas/.github/workflows/pr-review.yml@0123456789abcdef0123456789abcdef01234567
     with:
       bigas_url: ${{ vars.BIGAS_URL }}
       auto_fix: ${{ vars.BIGAS_AUTO_FIX || 'true' }}
