@@ -174,20 +174,6 @@ _deploy_vars_is_single_quoted() {
     return 1
 }
 
-_deploy_skip_when_secret_manager() {
-    if [ "${SECRET_MANAGER:-}" != "true" ]; then
-        return 1
-    fi
-    local key="$1"
-    local o
-    for o in "${CLOUD_RUN_OMIT_WHEN_SECRET_MANAGER[@]}"; do
-        if [ "$o" = "$key" ]; then
-            return 0
-        fi
-    done
-    return 1
-}
-
 _deploy_is_cloud_run_secret() {
     local key="$1"
     local s
@@ -214,9 +200,6 @@ _append_cloud_run_env_yaml() {
     local key="$1"
     local force="${2:-}"
     if _deploy_is_cloud_run_secret "$key"; then
-        return 0
-    fi
-    if _deploy_skip_when_secret_manager "$key"; then
         return 0
     fi
     local val="${!key:-}"
@@ -264,17 +247,17 @@ LEGACY_PLAIN="$(python3 -c "
 import json, subprocess, sys
 sys.path.insert(0, '$(dirname "$0")')
 from bigas.cloud_run_secrets import (
-    CLOUD_RUN_REGION,
-    CLOUD_RUN_SERVICE,
     container_env_from_service_describe,
     plain_secret_env_violations,
 )
+service = '${CLOUD_RUN_SERVICE}'
+region = '${CLOUD_RUN_REGION}'
 project = '${GOOGLE_PROJECT_ID}'
 proc = subprocess.run(
     [
-        'gcloud', 'run', 'services', 'describe', CLOUD_RUN_SERVICE,
+        'gcloud', 'run', 'services', 'describe', service,
         f'--project={project}',
-        f'--region={CLOUD_RUN_REGION}',
+        f'--region={region}',
         '--format=json',
     ],
     capture_output=True,
@@ -292,9 +275,13 @@ print(','.join(violations))
 
 if [ -n "$LEGACY_PLAIN" ]; then
     echo "🔐 Removing legacy plain env secrets from ${CLOUD_RUN_SERVICE}: ${LEGACY_PLAIN}"
+    # --no-traffic keeps the live revision serving. This update only drops plain
+    # secret env vars; the deploy below mounts --set-secrets, then update-traffic
+    # sends traffic to that revision.
     gcloud run services update "$CLOUD_RUN_SERVICE" \
         --project="$GOOGLE_PROJECT_ID" \
         --region="$CLOUD_RUN_REGION" \
+        --no-traffic \
         --remove-env-vars="$LEGACY_PLAIN"
 fi
 
