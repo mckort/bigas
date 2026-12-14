@@ -32,8 +32,14 @@ FEATURE_ENV_MAP = {
     "okr_plan": "BIGAS_OKR_PLAN_MODEL",
     "okr_pulse": "BIGAS_OKR_PULSE_MODEL",
     "okr_ai_estimate": "BIGAS_OKR_AI_ESTIMATE_MODEL",
+    "okr_evaluate": "BIGAS_OKR_EVALUATE_MODEL",
     "model_eval_judge": "MODEL_EVAL_JUDGE_MODEL",
     "model_eval": "MODEL_EVAL_MODEL",
+}
+
+# Per-feature defaults when the feature env and LLM_MODEL are unset.
+FEATURE_DEFAULT_MODELS = {
+    "okr_evaluate": "gemini-4-carbon",
 }
 
 
@@ -49,8 +55,10 @@ def _resolve_model_name(*, feature: str, explicit_model: Optional[str] = None) -
     if explicit:
         return explicit
     feature_env = FEATURE_ENV_MAP.get(feature)
+    feature_default = (FEATURE_DEFAULT_MODELS.get(feature) or "").strip() or None
     return (
         _env_model(feature_env)
+        or feature_default
         or _env_model("LLM_MODEL")
         or DEFAULT_LLM_MODEL
     )

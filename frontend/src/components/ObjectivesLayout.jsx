@@ -1,8 +1,15 @@
 import { useEffect, useState } from 'react'
-import { createTicket, deleteTicket, fetchObjectives, fetchTicket, updateTicket } from '../lib/api'
+import {
+  createTicket,
+  deleteTicket,
+  evaluateObjective,
+  fetchObjectives,
+  fetchTicket,
+  updateTicket,
+} from '../lib/api'
 import { SettingsButton } from './AgentSettings'
 import ThemeToggle from './ThemeToggle'
-import { healthLabel, percentLabel } from '../lib/okr'
+import { healthLabel, openTicketsForKr, percentLabel } from '../lib/okr'
 import ProgressTrack from './okr/ProgressTrack'
 
 function healthClass(health) {
@@ -268,7 +275,88 @@ function KeyResultPanel({ objective, kr, user, onClose, onReload, onShowOnBoard 
   )
 }
 
-function ObjectiveCard({ objective, onOpenKr, onOpenBoard, onDiscuss, onDelete }) {
+function KeyResultRow({ objective, kr, onOpenKr, onOpenBoard }) {
+  const [expanded, setExpanded] = useState(false)
+  const openTickets = openTicketsForKr(kr)
+
+  return (
+    <div className="border border-border rounded-lg overflow-hidden">
+      <div className="flex items-stretch">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex-1 text-left p-3 hover:bg-surface transition-all duration-150 min-w-0"
+          aria-expanded={expanded}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 flex items-start gap-2">
+              <span className="text-muted text-xs mt-0.5 flex-shrink-0" aria-hidden="true">
+                {expanded ? '▾' : '▸'}
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium leading-snug">{kr.title}</p>
+                <p className="text-[11px] text-muted mt-1">
+                  {kr.measurable ? `${kr.current} / ${kr.target}` : 'Not measurable'}
+                  {` · ${kr.linked_done || 0} done / ${kr.linked_open || 0} open`}
+                </p>
+              </div>
+            </div>
+            <span className={`text-[10px] px-1.5 py-0.5 rounded-md border flex-shrink-0 ${healthClass(kr.health)}`}>
+              {healthLabel(kr.health)}
+            </span>
+          </div>
+          <div className="mt-2 pl-4">
+            <ProgressTrack
+              value={kr.progress}
+              expected={kr.expected_progress}
+              label={kr.measurable ? 'Progress vs expected pace' : 'Cannot score'}
+            />
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenKr(objective, kr)}
+          className="px-2 text-[11px] text-muted border-l border-border hover:bg-surface min-h-[44px] min-w-[44px]"
+          title="Manage Key Result"
+        >
+          Manage
+        </button>
+      </div>
+      {expanded && (
+        <div className="border-t border-border bg-surface/40 px-3 py-2 space-y-1.5">
+          <p className="text-[10px] uppercase tracking-wide text-muted">Open tickets</p>
+          {openTickets.length === 0 ? (
+            <p className="text-[11px] text-muted py-1">No open tickets under this KR.</p>
+          ) : (
+            openTickets.map((ticket) => (
+              <button
+                type="button"
+                key={ticket.key || ticket.ticket_id}
+                onClick={() => onOpenBoard(objective, kr)}
+                className="w-full text-left rounded-md px-2 py-1.5 hover:bg-elevated transition-colors min-h-[40px]"
+              >
+                <span className="font-mono text-[11px] text-muted">{ticket.key}</span>
+                <span className="text-sm ml-2">{ticket.title}</span>
+                <span className="text-[10px] text-muted ml-2">{ticket.status}</span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ObjectiveCard({
+  objective,
+  onOpenKr,
+  onOpenBoard,
+  onDiscuss,
+  onDelete,
+  onEvaluate,
+  evaluating,
+  evaluateNote,
+}) {
   return (
     <article
       id={`objective-${objective.key}`}
@@ -305,32 +393,13 @@ function ObjectiveCard({ objective, onOpenKr, onOpenBoard, onDiscuss, onDelete }
         </div>
         <div className="mt-4 space-y-2">
           {(objective.key_results || []).map((kr) => (
-            <button
-              type="button"
+            <KeyResultRow
               key={kr.id}
-              onClick={() => onOpenKr(objective, kr)}
-              className="w-full text-left border border-border rounded-lg p-3 hover:bg-surface transition-all duration-150"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium leading-snug">{kr.title}</p>
-                  <p className="text-[11px] text-muted mt-1">
-                    {kr.measurable ? `${kr.current} / ${kr.target}` : 'Not measurable'}
-                    {` · ${kr.linked_done || 0} done / ${kr.linked_open || 0} open`}
-                  </p>
-                </div>
-                <span className={`text-[10px] px-1.5 py-0.5 rounded-md border flex-shrink-0 ${healthClass(kr.health)}`}>
-                  {healthLabel(kr.health)}
-                </span>
-              </div>
-              <div className="mt-2">
-                <ProgressTrack
-                  value={kr.progress}
-                  expected={kr.expected_progress}
-                  label={kr.measurable ? 'Progress vs expected pace' : 'Cannot score'}
-                />
-              </div>
-            </button>
+              objective={objective}
+              kr={kr}
+              onOpenKr={onOpenKr}
+              onOpenBoard={onOpenBoard}
+            />
           ))}
           {!(objective.key_results || []).length && (
             <p className="text-sm text-muted">
@@ -350,6 +419,9 @@ function ObjectiveCard({ objective, onOpenKr, onOpenBoard, onDiscuss, onDelete }
             ))}
           </div>
         )}
+        {evaluateNote && (
+          <p className="text-[11px] text-muted mt-3 leading-relaxed">{evaluateNote}</p>
+        )}
       </div>
       <div className="px-4 sm:px-5 py-3 border-t border-border bg-surface/50 flex flex-wrap gap-2">
         <button
@@ -365,6 +437,14 @@ function ObjectiveCard({ objective, onOpenKr, onOpenBoard, onDiscuss, onDelete }
           className="text-xs px-3 py-2 rounded-lg border border-border min-h-[44px] bg-elevated hover:bg-surface transition-colors duration-150"
         >
           Discuss with Chief of Staff
+        </button>
+        <button
+          type="button"
+          onClick={() => onEvaluate(objective)}
+          disabled={evaluating || !objective.ticket_id}
+          className="text-xs px-3 py-2 rounded-lg border border-border min-h-[44px] bg-elevated hover:bg-surface transition-colors duration-150 disabled:opacity-50"
+        >
+          {evaluating ? 'Evaluating…' : 'Evaluate'}
         </button>
         <button
           type="button"
@@ -385,6 +465,8 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
   const [activeKr, setActiveKr] = useState(null)
   const [pendingDelete, setPendingDelete] = useState(null)
   const [deleting, setDeleting] = useState(false)
+  const [evaluatingKey, setEvaluatingKey] = useState('')
+  const [evaluateNotes, setEvaluateNotes] = useState({})
 
   const load = async () => {
     setError('')
@@ -438,6 +520,31 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
       issue_type: 'Objective',
       title: objective.title,
     })
+  }
+
+  const handleEvaluate = async (objective) => {
+    if (!objective?.ticket_id || evaluatingKey) return
+    setEvaluatingKey(objective.key)
+    setError('')
+    setEvaluateNotes((prev) => ({ ...prev, [objective.key]: '' }))
+    try {
+      const result = await evaluateObjective(objective.ticket_id)
+      const created = result?.tasks_created || []
+      const createdKeys = created.map((row) => row.key).filter(Boolean)
+      const note = createdKeys.length
+        ? `Evaluate done. Opened ${createdKeys.length} To Do: ${createdKeys.join(', ')}.`
+        : 'Evaluate done. No new To Do cards (WIP cap or no new steps).'
+      setEvaluateNotes((prev) => ({ ...prev, [objective.key]: note }))
+      await load()
+    } catch (err) {
+      setError(err.message || 'Evaluate failed')
+      setEvaluateNotes((prev) => ({
+        ...prev,
+        [objective.key]: err.message || 'Evaluate failed',
+      }))
+    } finally {
+      setEvaluatingKey('')
+    }
   }
 
   const handleDelete = async (deleteChildren) => {
@@ -581,6 +688,9 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
                   onOpenBoard={openBoard}
                   onDiscuss={discuss}
                   onDelete={setPendingDelete}
+                  onEvaluate={handleEvaluate}
+                  evaluating={evaluatingKey === objective.key}
+                  evaluateNote={evaluateNotes[objective.key] || ''}
                 />
               ))}
             </div>

@@ -134,6 +134,7 @@ def run_okr_in_progress(
     *,
     create_tasks: bool = True,
     card_cap: Optional[int] = None,
+    llm_feature: str = "okr_plan",
 ) -> Dict[str, Any]:
     """Refresh KR currents and optionally open To Do for gaps. Never moves the Objective."""
     from bigas.okr.context import gather_okr_evidence
@@ -144,6 +145,8 @@ def run_okr_in_progress(
     store = get_ticket_store()
     ticket_id = ticket.get("ticket_id") or ""
     key = ticket.get("key") or ""
+    feature = (llm_feature or "okr_plan").strip() or "okr_plan"
+    is_evaluate = feature == "okr_evaluate"
     key_results = normalize_key_results(ticket.get("key_results"))
     children = store.list_tickets_for_parent(key)
     linked = [t for t in children if not is_mechanical_okr_task(t, key_results)]
@@ -198,15 +201,19 @@ def run_okr_in_progress(
         if kr.get("health") in {"at_risk", "off_track", "unmeasured"}
     ]
     scoreboard = {"at_risk_krs": at_risk_krs}
+    model_name = ""
     try:
         from bigas.llm.factory import get_llm_client
 
-        client, model_name = get_llm_client(feature="okr_plan")
+        client, model_name = get_llm_client(feature=feature)
         if llm_supports_tools(client):
             snapshot_krs = apply_current_updates(
                 [dict(kr) for kr in key_results],
                 refresh_updates,
             )
+            loop_kwargs: Dict[str, Any] = {"model": model_name}
+            if is_evaluate:
+                loop_kwargs["thinking_level"] = "HIGH"
             looped = run_goal_loop(
                 client,
                 snapshot=snapshot_from_okr(
@@ -217,7 +224,7 @@ def run_okr_in_progress(
                     key_results=snapshot_krs,
                     scoreboard=scoreboard,
                 ),
-                model=model_name,
+                **loop_kwargs,
             )
             key_results = apply_current_updates(
                 key_results,
@@ -298,7 +305,7 @@ def run_okr_in_progress(
     risks = [kr for kr in annotated if kr.get("health") in {"at_risk", "off_track", "unmeasured"}]
     activity = [kr for kr in annotated if kr.get("activity_without_outcome")]
     briefing_bits = [
-        f"Weekly pulse for {key}.",
+        (f"Evaluate for {key}." if is_evaluate else f"Weekly pulse for {key}."),
         f"{len(annotated) - len(risks)}/{len(annotated) or 1} KRs on track vs expected {round(expected * 100)}% of cycle.",
         "No In Progress cards were started — a human moves work from To Do.",
     ]
@@ -359,10 +366,11 @@ def run_okr_in_progress(
             okr_briefing=briefing,
             okr_next_steps=next_steps,
         )
-        _comment(store, ticket_id, f"**OKR weekly pulse**\n\n{briefing}")
+        comment_heading = "**OKR evaluate**" if is_evaluate else "**OKR weekly pulse**"
+        _comment(store, ticket_id, f"{comment_heading}\n\n{briefing}")
     return {
         "ok": True,
-        "handler": "okr_in_progress",
+        "handler": "okr_evaluate" if is_evaluate else "okr_in_progress",
         "issue_key": key,
         "phase": "in_progress",
         "started": [],
@@ -370,6 +378,7 @@ def run_okr_in_progress(
         "next_steps": next_steps,
         "progress": objective_progress(key_results),
         "briefing": briefing,
+        "model": model_name,
         "off_pace_alerts": off_pace_payload.get("alerts") or [],
         "off_pace_dispatched": off_pace_payload.get("dispatched") or [],
     }

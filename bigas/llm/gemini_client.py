@@ -365,8 +365,15 @@ class GeminiLLMClient(LLMClient):
             generation_config["temperature"] = temperature
         # Cap thinking so long reviews keep budget for visible text. Gemini thinking
         # models share max_output_tokens between thinking + answer.
+        # Gemini 4 uses thinking_level (LOW/MEDIUM/HIGH/XHIGH); thinking_budget
+        # returns HTTP 400 on those models.
+        thinking_level = kwargs.pop("thinking_level", None)
         thinking_budget = kwargs.pop("thinking_budget", None)
-        if thinking_budget is not None:
+        if thinking_level is not None:
+            level = str(thinking_level).strip().upper()
+            if level:
+                generation_config["thinking_config"] = {"thinking_level": level}
+        elif thinking_budget is not None:
             try:
                 generation_config["thinking_config"] = {
                     "thinking_budget": int(thinking_budget),

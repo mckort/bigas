@@ -838,14 +838,19 @@ def run_goal_loop(
     model: str = "",
     max_turns: Optional[int] = None,
     thinking_budget: Optional[int] = None,
+    thinking_level: Optional[str] = None,
 ) -> GoalLoopResult:
     """Run the tool loop (or one-shot JSON if the model does not call tools)."""
     session = _Session(snapshot)
     tools = tools_for_phase(snapshot.phase, kind=snapshot.kind)
     turns = max_turns if max_turns is not None else max_turns_from_env()
     extra: Dict[str, Any] = {}
-    if thinking_budget is not None and str(model or "").lower().startswith("gemini"):
-        extra["thinking_budget"] = thinking_budget
+    if str(model or "").lower().startswith("gemini"):
+        level = str(thinking_level or "").strip()
+        if level:
+            extra["thinking_level"] = level
+        elif thinking_budget is not None:
+            extra["thinking_budget"] = thinking_budget
 
     user = (
         f"Phase: {snapshot.phase}. Kind: {snapshot.kind}. "
