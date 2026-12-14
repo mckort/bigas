@@ -11,6 +11,7 @@ For ``CURSOR_API_KEY``, refuses to publish a value that cannot list Cloud Agents
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import subprocess
@@ -114,6 +115,8 @@ def cursor_key_supports_cloud_agents(api_key: str) -> Tuple[bool, str]:
         return False, f"Cursor Agents HTTP {exc.code}"
     except urllib.error.URLError as exc:
         return False, f"Cursor Agents network error: {exc.reason}"
+    except http.client.HTTPException as exc:
+        return False, f"Cursor Agents HTTP client error: {exc.__class__.__name__}"
 
 
 def _should_publish_secret(
@@ -125,7 +128,7 @@ def _should_publish_secret(
     """
     Decide whether to add a Secret Manager version.
 
-    Returns (action, error) where action is ``create``, ``update``, ``unchanged``,
+    Returns (action, error) where action is ``created``, ``update``, ``unchanged``,
     or ``blocked``. *error* is set only when action is ``blocked``.
     """
     latest = secret_latest_payload(project=project, secret_id=name)

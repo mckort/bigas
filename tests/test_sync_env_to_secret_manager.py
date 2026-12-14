@@ -5,6 +5,7 @@ import os
 import stat
 import subprocess
 import sys
+import urllib.error
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -127,6 +128,43 @@ def test_should_publish_skips_when_payload_matches(monkeypatch):
     )
     assert action == "unchanged"
     assert err is None
+
+
+def test_cursor_key_supports_cloud_agents_parses_plan_required(monkeypatch):
+    sync_mod = _load_sync_mod()
+
+    class _FakeHTTPError(urllib.error.HTTPError):
+        def __init__(self):
+            super().__init__(
+                url="https://api.cursor.com/v1/agents",
+                code=403,
+                msg="Forbidden",
+                hdrs=None,
+                fp=None,
+            )
+
+        def read(self):
+            return b'{"error":{"code":"plan_required","message":"upgrade"}}'
+
+    def _raise(_req, timeout=20):  # noqa: ARG001
+        raise _FakeHTTPError()
+
+    monkeypatch.setattr(sync_mod.urllib.request, "urlopen", _raise)
+    ok, reason = sync_mod.cursor_key_supports_cloud_agents("crsr_test")
+    assert ok is False
+    assert "plan_required" in reason
+
+
+def test_cursor_key_supports_cloud_agents_handles_http_exception(monkeypatch):
+    sync_mod = _load_sync_mod()
+
+    def _raise(_req, timeout=20):  # noqa: ARG001
+        raise sync_mod.http.client.RemoteDisconnected("closed")
+
+    monkeypatch.setattr(sync_mod.urllib.request, "urlopen", _raise)
+    ok, reason = sync_mod.cursor_key_supports_cloud_agents("crsr_test")
+    assert ok is False
+    assert "HTTP client error" in reason
 
 
 def test_sync_exits_nonzero_when_secret_version_fails(tmp_path):
