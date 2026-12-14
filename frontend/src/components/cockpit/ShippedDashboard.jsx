@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fetchCockpitShipped } from '../../lib/api'
+import { isActor } from '../../lib/actors'
 import { formatHours } from '../../lib/cycleTime'
 import ActorBadge from '../ActorBadge'
 import { SettingsButton } from '../AgentSettings'
@@ -195,7 +196,9 @@ export default function ShippedDashboard({ onBack, onOpenSettings, onLogout, onO
                 value={(dash.by_project || [])[0]?.name || '—'}
                 sub={
                   (dash.by_project || [])[0]
-                    ? `${formatCount(dash.by_project[0].amount)} cards`
+                    ? `${formatCount(dash.by_project[0].amount)} card${
+                        Number(dash.by_project[0].amount) === 1 ? '' : 's'
+                      }`
                     : 'Nothing shipped yet'
                 }
               />
@@ -360,11 +363,16 @@ export default function ShippedDashboard({ onBack, onOpenSettings, onLogout, onO
                           {card.project_key && (
                             <span className="text-[11px] text-muted">{card.project_key}</span>
                           )}
-                          <ActorBadge actor={card.assignee} compact />
-                          <span className="text-[11px] text-muted">from</span>
-                          <ActorBadge actor={card.reporter} compact />
-                          {!card.assignee && (
+                          {assigneeKind(card.assignee) === 'Unassigned' ? (
                             <span className="text-[11px] text-muted">Unassigned</span>
+                          ) : (
+                            <ActorBadge actor={card.assignee} compact />
+                          )}
+                          {isActor(card.reporter) && (
+                            <>
+                              <span className="text-[11px] text-muted">from</span>
+                              <ActorBadge actor={card.reporter} compact />
+                            </>
                           )}
                         </div>
                       </button>
