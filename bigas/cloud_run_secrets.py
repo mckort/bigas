@@ -122,6 +122,72 @@ def _default_run_bytes(cmd: Sequence[str]) -> Tuple[int, bytes]:
     return proc.returncode, proc.stdout
 
 
+def _describe_latest_version_state(cmd: Sequence[str]) -> Tuple[int, bytes]:
+    """Return ``(exit_code, state_or_error)`` for ``gcloud secrets versions describe``.
+
+    On failure the payload is gcloud's stderr (or stdout), so callers can
+    surface the real error instead of treating a failed describe as "skip".
+    """
+    proc = subprocess.run(cmd, capture_output=True)
+    if proc.returncode != 0:
+        return proc.returncode, proc.stderr or proc.stdout
+    return 0, proc.stdout
+
+
+def missing_enabled_secret_versions(
+    pairs: Sequence[str],
+    *,
+    project: str,
+    run_bytes: CommandRunnerWithOutput | None = None,
+) -> List[str]:
+    """ERROR lines for ``--set-secrets`` pairs whose latest version is not ENABLED.
+
+    A non-zero gcloud exit (auth, network, missing secret, or no versions) is a
+    failure. Callers must not deploy when this list is non-empty.
+    """
+    runner = run_bytes or _describe_latest_version_state
+    project_id = (project or "").strip()
+    names: List[str] = []
+    for pair in pairs:
+        name = pair.split("=", 1)[0].strip()
+        if name:
+            names.append(name)
+    if not names:
+        return []
+    if not project_id:
+        return [
+            "ERROR: GOOGLE_PROJECT_ID is empty; cannot verify Secret Manager versions before deploy."
+        ]
+
+    errors: List[str] = []
+    for name in names:
+        code, payload = runner(
+            [
+                "gcloud",
+                "secrets",
+                "versions",
+                "describe",
+                "latest",
+                f"--secret={name}",
+                f"--project={project_id}",
+                "--format=value(state)",
+            ]
+        )
+        text = (payload or b"").decode("utf-8", errors="replace").strip()
+        if code == 0 and text.upper() == "ENABLED":
+            continue
+        if code != 0:
+            detail = text.splitlines()[-1][:300] if text else f"gcloud exit {code}"
+        else:
+            detail = f"state={text or 'empty'}"
+        errors.append(
+            f"ERROR: Secret {name} has no ENABLED latest version ({detail}). "
+            "Refusing to deploy without it. "
+            "Add an enabled version with python scripts/sync_env_to_secret_manager.py and retry."
+        )
+    return errors
+
+
 def secret_latest_payload(
     *,
     project: str,

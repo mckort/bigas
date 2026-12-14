@@ -14,12 +14,95 @@ from bigas.cloud_run_secrets import (  # noqa: E402
     build_set_secrets_pairs,
     container_env_from_service_describe,
     filter_plain_env_yaml_line_keys,
+    missing_enabled_secret_versions,
     plain_secret_env_violations,
     resolve_set_secrets_pairs_for_deploy,
     sync_portfolio_file_to_secret,
 )
 from bigas.secret_manager_iam import service_account_has_secret_accessor  # noqa: E402
 from bigas.setup_check import cloud_run_secret_mount_checks  # noqa: E402
+
+
+def test_missing_enabled_secret_versions_accepts_enabled():
+    seen = []
+
+    def fake(cmd):
+        seen.append(list(cmd))
+        return 0, b"ENABLED\n"
+
+    assert (
+        missing_enabled_secret_versions(
+            ["BIGAS_ACCESS_KEYS=BIGAS_ACCESS_KEYS:latest"],
+            project="acme",
+            run_bytes=fake,
+        )
+        == []
+    )
+    assert seen[0][0:4] == ["gcloud", "secrets", "versions", "describe"]
+    assert "--secret=BIGAS_ACCESS_KEYS" in seen[0]
+    assert "--project=acme" in seen[0]
+
+
+def test_missing_enabled_secret_versions_fails_when_not_enabled():
+    errors = missing_enabled_secret_versions(
+        ["BIGAS_ACCESS_KEYS=BIGAS_ACCESS_KEYS:latest"],
+        project="acme",
+        run_bytes=lambda cmd: (0, b"DISABLED"),
+    )
+    assert len(errors) == 1
+    assert errors[0].startswith("ERROR:")
+    assert "BIGAS_ACCESS_KEYS" in errors[0]
+    assert "state=DISABLED" in errors[0]
+
+
+def test_missing_enabled_secret_versions_fails_on_describe_error_and_keeps_others():
+    def fake(cmd):
+        if "--secret=BIGAS_ACCESS_KEYS" in cmd:
+            return 1, b"ERROR: NOT_FOUND: versions/latest was not found\n"
+        return 0, b"enabled"
+
+    errors = missing_enabled_secret_versions(
+        [
+            "BIGAS_ACCESS_KEYS=BIGAS_ACCESS_KEYS:latest",
+            "GEMINI_API_KEY=GEMINI_API_KEY:latest",
+        ],
+        project="acme",
+        run_bytes=fake,
+    )
+    assert len(errors) == 1
+    assert errors[0].startswith("ERROR:")
+    assert "BIGAS_ACCESS_KEYS" in errors[0]
+    assert "NOT_FOUND" in errors[0]
+    assert "GEMINI_API_KEY" not in errors[0]
+
+
+def test_missing_enabled_secret_versions_reports_empty_describe_failure():
+    errors = missing_enabled_secret_versions(
+        ["BIGAS_ACCESS_KEYS=BIGAS_ACCESS_KEYS:latest"],
+        project="acme",
+        run_bytes=lambda cmd: (1, b""),
+    )
+    assert "gcloud exit 1" in errors[0]
+
+
+def test_missing_enabled_secret_versions_skips_gcloud_without_pairs():
+    def fake(cmd):
+        raise AssertionError(cmd)
+
+    assert missing_enabled_secret_versions([], project="", run_bytes=fake) == []
+
+
+def test_missing_enabled_secret_versions_requires_project():
+    def fake(cmd):
+        raise AssertionError(cmd)
+
+    errors = missing_enabled_secret_versions(
+        ["BIGAS_ACCESS_KEYS=BIGAS_ACCESS_KEYS:latest"],
+        project="  ",
+        run_bytes=fake,
+    )
+    assert errors[0].startswith("ERROR:")
+    assert "GOOGLE_PROJECT_ID" in errors[0]
 
 
 def test_build_set_secrets_pairs_only_non_empty():
@@ -399,6 +482,10 @@ def test_deploy_sh_legacy_cleanup_follows_the_service_being_deployed():
     assert "--no-traffic" in text
     assert "_deploy_skip_when_secret_manager" not in text
     assert "resolve_set_secrets_pairs_for_deploy" in text
+    assert "missing_enabled_secret_versions" in text
+    assert text.index("missing_enabled_secret_versions") < text.index(
+        'gcloud run deploy "$CLOUD_RUN_SERVICE"'
+    )
     assert "message.startswith('ERROR:')" in text
     assert "sys.exit(1)" in text
 

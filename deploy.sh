@@ -280,10 +280,19 @@ SET_SECRETS_ARG="$(python3 -c "
 import os, sys
 from pathlib import Path
 sys.path.insert(0, '$(dirname "$0")')
-from bigas.cloud_run_secrets import resolve_set_secrets_pairs_for_deploy
+from bigas.cloud_run_secrets import (
+    missing_enabled_secret_versions,
+    resolve_set_secrets_pairs_for_deploy,
+)
 pairs, warnings = resolve_set_secrets_pairs_for_deploy(
     os.environ,
     repo_root=Path('$(dirname "$0")'),
+)
+warnings.extend(
+    missing_enabled_secret_versions(
+        pairs,
+        project=os.environ.get('GOOGLE_PROJECT_ID') or '',
+    )
 )
 sync_failed = False
 for message in warnings:

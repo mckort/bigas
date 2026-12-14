@@ -129,7 +129,7 @@ BIGAS_AGENT_GATEWAY=off                      # or on — must be explicit for de
 
 For the web UI with Firebase Auth, also set `CHAT_AUTH_MODE=firebase`, `CHAT_STORAGE_MODE=firestore`, `VITE_FIREBASE_*`, and related keys — see [Chat web interface — Production](../reference/chat-web.md).
 
-`deploy.sh` requires `BIGAS_ACCESS_MODE=restricted` and non-empty `BIGAS_ACCESS_KEYS`.
+`deploy.sh` requires `BIGAS_ACCESS_MODE=restricted` and non-empty `BIGAS_ACCESS_KEYS`. Each secret it mounts must already have an ENABLED `latest` version in Secret Manager. The script stops before `gcloud run deploy` when a version is missing, disabled, or the describe call fails.
 
 Full variable reference: [environment.md](../reference/environment.md), [`env.md`](../reference/env.md).
 
