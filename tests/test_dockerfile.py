@@ -16,7 +16,7 @@ _PLUGINS_COPY = re.compile(
 
 def test_dockerfile_runtime_stage_copies_plugins():
     text = DOCKERFILE.read_text(encoding="utf-8")
-    final_stage = text.split("FROM", maxsplit=1)[-1]
+    final_stage = re.split(r"(?m)^FROM\b", text)[-1]
     assert _PLUGINS_COPY.search(final_stage), (
         "Dockerfile runtime stage must include "
         "COPY --chown=bigas:bigas plugins/ ./plugins/"

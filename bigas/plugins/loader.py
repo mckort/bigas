@@ -148,11 +148,20 @@ def log_loaded_plugins() -> None:
         return
     from bigas.modules.registry import ManifestValidationError, load_manifest
 
-    names: List[str] = []
+    loaded: List[str] = []
+    invalid: List[str] = []
     for directory in dirs:
         try:
             manifest = load_manifest(directory / "module.yaml")
-            names.append(manifest.name)
+            loaded.append(manifest.name)
         except ManifestValidationError:
-            names.append(directory.name)
-    logger.info("Loaded plugins: %s", ", ".join(sorted(names)))
+            invalid.append(directory.name)
+    logger.info(
+        "Loaded plugins: %s",
+        ", ".join(sorted(loaded)) if loaded else "none",
+    )
+    if invalid:
+        logger.info(
+            "Invalid plugin manifests: %s",
+            ", ".join(sorted(invalid)),
+        )
