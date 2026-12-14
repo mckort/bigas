@@ -205,14 +205,8 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_MARKETING_LLM_MODEL` | Optional |  | `` |  |
 | `GA4_MEASUREMENT_ID` | Optional |  | `your_ga4_measurement_id_here` |  |
 | `GOOGLE_APPLICATION_CREDENTIALS_GA4` | Optional |  | `` |  |
-| `KOF_VFA_MCP_TOKEN` | Optional |  | `your_kof_vfa_mcp_token_here` |  |
-| `KOF_VFA_MCP_URL` | Optional |  | `https://example.com/kof_vfa_mcp_url` |  |
 | `LINKEDIN_ACCESS_TOKEN` | Optional |  | `your_linkedin_access_token_here` |  |
 | `LINKEDIN_VERSION` | Optional |  | `` |  |
-| `PASSORFUND_SITE_URL` | Optional |  | `https://example.com/passorfund_site_url` |  |
-| `POF_BLOG_POF_TICKET` | Optional |  | `` |  |
-| `POF_BLOG_VFA_TICKET` | Optional |  | `` |  |
-| `POF_GITHUB_REPO` | Optional |  | `` |  |
 | `REDDIT_ACCESS_TOKEN` | Optional |  | `your_reddit_access_token_here` |  |
 | `VFA_GITHUB_REPO` | Optional |  | `` |  |
 | `DISCORD_WEBHOOK_URL_MARKETING` | Secret |  | `` |  |
@@ -231,8 +225,6 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `REDDIT_CLIENT_SECRET` | Secret |  | `` |  |
 | `REDDIT_REFRESH_TOKEN` | Secret |  | `` |  |
 | `TARGET_KEYWORDS` | Secret |  | `` |  |
-| `VFA_PASSORFUND_MCP_TOKEN` | Secret |  | `` |  |
-| `VFA_PASSORFUND_MCP_URL` | Secret |  | `` |  |
 
 ## Outreach (`outreach`)
 

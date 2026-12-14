@@ -12,15 +12,15 @@ tools:
 env:
   required: []
   optional:
+  - name: KOF_VFA_MCP_TOKEN
+    example: ''
+    help: ''
+    where_to_get: ''
+  - name: KOF_VFA_MCP_URL
+    example: ''
+    help: ''
+    where_to_get: ''
   - name: PASSORFUND_SITE_URL
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: POF_BLOG_POF_TICKET
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: POF_BLOG_VFA_TICKET
     example: ''
     help: ''
     where_to_get: ''
