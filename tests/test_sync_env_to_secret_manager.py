@@ -130,6 +130,64 @@ def test_should_publish_skips_when_payload_matches(monkeypatch):
     assert err is None
 
 
+def test_should_publish_strips_cursor_key_before_compare(monkeypatch):
+    sync_mod = _load_sync_mod()
+
+    monkeypatch.setattr(
+        sync_mod,
+        "secret_latest_payload",
+        lambda **_kwargs: b"crsr_key",
+    )
+
+    def _probe(_key):
+        raise AssertionError("probe should not run when stripped payload matches")
+
+    monkeypatch.setattr(sync_mod, "cursor_key_supports_cloud_agents", _probe)
+    action, err = sync_mod._should_publish_secret(
+        name="CURSOR_API_KEY",
+        value="  crsr_key  ",
+        project="acme",
+    )
+    assert action == "unchanged"
+    assert err is None
+
+
+def test_main_publishes_stripped_cursor_api_key(monkeypatch, tmp_path):
+    sync_mod = _load_sync_mod()
+    env_file = tmp_path / "profile.env"
+    env_file.write_text(
+        "GOOGLE_PROJECT_ID=acme\n"
+        "GOOGLE_SERVICE_ACCOUNT_EMAIL=run@acme.iam.gserviceaccount.com\n"
+        'CURSOR_API_KEY="  crsr_key  "\n'
+        "BIGAS_PORTFOLIO_FILE=/tmp/bigas-portfolio-does-not-exist.yaml\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sync_mod, "ENV_PATH", str(env_file))
+    monkeypatch.setattr(
+        sync_mod,
+        "secret_latest_payload",
+        lambda **_kwargs: b"old-agents-key",
+    )
+
+    def _probe(key):
+        assert key == "crsr_key"
+        return True, "ok"
+
+    monkeypatch.setattr(sync_mod, "cursor_key_supports_cloud_agents", _probe)
+    published: list[bytes] = []
+
+    def _run(*args, **kwargs):
+        data = kwargs.get("input")
+        if data is not None:
+            published.append(data)
+        cmd = args[0] if args else kwargs.get("args")
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(sync_mod.subprocess, "run", _run)
+    sync_mod.main()
+    assert published == [b"crsr_key"]
+
+
 def test_cursor_key_supports_cloud_agents_parses_plan_required(monkeypatch):
     sync_mod = _load_sync_mod()
 
@@ -143,8 +201,16 @@ def test_cursor_key_supports_cloud_agents_parses_plan_required(monkeypatch):
                 fp=None,
             )
 
-        def read(self):
-            return b'{"error":{"code":"plan_required","message":"upgrade"}}'
+        def read(self, amt=-1):
+            # Longer than 400 bytes so a pre-parse slice cannot hide the code.
+            payload = (
+                b'{"error":{"code":"plan_required","message":"'
+                + (b"x" * 500)
+                + b'"}}'
+            )
+            if amt is None or amt < 0:
+                return payload
+            return payload[:amt]
 
     def _raise(_req, timeout=20):  # noqa: ARG001
         raise _FakeHTTPError()

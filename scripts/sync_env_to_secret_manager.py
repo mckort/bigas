@@ -90,7 +90,11 @@ def cursor_key_supports_cloud_agents(api_key: str) -> Tuple[bool, str]:
     except urllib.error.HTTPError as exc:
         body = ""
         try:
-            body = exc.read().decode("utf-8", errors="replace")[:400]
+            # Bound the read, then parse. Slicing the decoded text first can
+            # cut a JSON error body in half and hide plan_required.
+            raw = exc.read(4096)
+            if raw:
+                body = raw.decode("utf-8", errors="replace")
         except Exception:
             body = ""
         code = ""
@@ -119,6 +123,16 @@ def cursor_key_supports_cloud_agents(api_key: str) -> Tuple[bool, str]:
         return False, f"Cursor Agents HTTP client error: {exc.__class__.__name__}"
 
 
+def _secret_value_to_store(name: str, value: str) -> str:
+    """Strip ``CURSOR_API_KEY`` so the Agents probe and stored payload match.
+
+    Quoted .env values can keep leading or trailing spaces after ``parse_env``.
+    """
+    if name == "CURSOR_API_KEY":
+        return (value or "").strip()
+    return value
+
+
 def _should_publish_secret(
     *,
     name: str,
@@ -131,6 +145,7 @@ def _should_publish_secret(
     Returns (action, error) where action is ``created``, ``update``, ``unchanged``,
     or ``blocked``. *error* is set only when action is ``blocked``.
     """
+    value = _secret_value_to_store(name, value)
     latest = secret_latest_payload(project=project, secret_id=name)
     value_bytes = value.encode("utf-8")
     if latest is not None and latest == value_bytes:
@@ -167,6 +182,7 @@ def main() -> None:
     failed = False
     iam_names: list[str] = []
     for name, value in to_sync:
+        value = _secret_value_to_store(name, value)
         action, err = _should_publish_secret(name=name, value=value, project=project)
         if action == "unchanged":
             print(f"  OK (unchanged) {name}")
