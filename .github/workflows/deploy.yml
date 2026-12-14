@@ -1,117 +1,47 @@
-# Production Cloud Run deploy (mcp-marketing on bigas.me).
-# Triggered by Bigas DevOps (`trigger_deployment`) via workflow_dispatch, or manually.
-#
-# One-time setup (from a machine with gcloud + gh, using local .env):
-#   ./scripts/setup-github-actions-deploy.sh
-#
-# GitHub Actions:
-#   Variables: GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_DEPLOY_SERVICE_ACCOUNT
-#   Secrets:   BIGAS_DEPLOY_ENV  (contents of repo-root .env used by deploy.sh)
 name: Deploy
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       skip_build:
-        description: Skip docker build/push and reuse the image tag in BIGAS_DEPLOY_ENV
-        required: false
-        default: false
+        description: 'Skip Docker build (deploy existing image)'
         type: boolean
+        default: false
       image_tag:
-        description: Override image tag (default is the git SHA)
-        required: false
+        description: 'Image tag to deploy (defaults to git SHA)'
         type: string
+        default: ''
 
-concurrency:
-  group: deploy-cloud-run
-  cancel-in-progress: false
-
-permissions:
-  contents: write
-  id-token: write
+env:
+  BIGAS_PLUGINS_PREFETCHED: 1
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
-
-      - name: Fetch private plugins
-        env:
-          BIGAS_PLUGINS_TOKEN: ${{ secrets.BIGAS_PLUGINS_TOKEN }}
-          BIGAS_PLUGINS_REPO: ${{ vars.BIGAS_PLUGINS_REPO || 'mckort/bigas-plugins' }}
-          BIGAS_PLUGINS_REF: ${{ vars.BIGAS_PLUGINS_REF || 'main' }}
-        run: |
-          set -euo pipefail
-          [ -n "$BIGAS_PLUGINS_TOKEN" ] || { echo "No BIGAS_PLUGINS_TOKEN; deploying without plugins"; exit 0; }
-          ref="$BIGAS_PLUGINS_REF"
-          url="https://x-access-token:${BIGAS_PLUGINS_TOKEN}@github.com/${BIGAS_PLUGINS_REPO}.git"
-          status=0
-          rm -rf plugins
-          # --branch accepts branches and tags only. A commit SHA is fetched directly.
-          if printf '%s' "$ref" | grep -Eq '^[0-9a-fA-F]{7,40}$'; then
-            git init --quiet plugins || status=$?
-            if [ "$status" -eq 0 ]; then
-              git -C plugins remote add origin "$url" || status=$?
-            fi
-            if [ "$status" -eq 0 ]; then
-              git -C plugins fetch --depth 1 origin "$ref" || status=$?
-            fi
-            if [ "$status" -eq 0 ]; then
-              git -C plugins checkout --detach --quiet FETCH_HEAD || status=$?
-            fi
-          else
-            git clone --depth 1 --branch "$ref" "$url" plugins || status=$?
-          fi
-          # The remote URL embeds the token in plugins/.git/config until this runs.
-          rm -rf plugins/.git
-          if [ "$status" -eq 0 ]; then
-            echo "BIGAS_PLUGINS_PREFETCHED=1" >> "$GITHUB_ENV"
-          fi
-          exit "$status"
-
-      - name: Require GitHub deploy config
-        env:
-          WIF: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          SA: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
-          DEPLOY_ENV: ${{ secrets.BIGAS_DEPLOY_ENV }}
-        run: |
-          set -euo pipefail
-          missing=0
-          if [ -z "$WIF" ]; then
-            echo "::error::Repository variable GCP_WORKLOAD_IDENTITY_PROVIDER is missing. Run ./scripts/setup-github-actions-deploy.sh"
-            missing=1
-          fi
-          if [ -z "$SA" ]; then
-            echo "::error::Repository variable GCP_DEPLOY_SERVICE_ACCOUNT is missing. Run ./scripts/setup-github-actions-deploy.sh"
-            missing=1
-          fi
-          if [ -z "$DEPLOY_ENV" ]; then
-            echo "::error::Repository secret BIGAS_DEPLOY_ENV is missing. Run ./scripts/setup-github-actions-deploy.sh"
-            missing=1
-          fi
-          exit "$missing"
+        uses: actions/checkout@v4
 
       - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
 
-      - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
 
-      - name: Configure Artifact Registry docker auth
+      - name: Configure Docker
         run: gcloud auth configure-docker europe-north1-docker.pkg.dev --quiet
 
-      - name: Write deploy env and run script
+      - name: Deploy
         env:
           DEPLOY_ENV: ${{ secrets.BIGAS_DEPLOY_ENV }}
           IMAGE_TAG_INPUT: ${{ inputs.image_tag }}
-          SKIP_BUILD_INPUT: ${{ inputs.skip_build }}
-          GH_TOKEN: ${{ github.token }}
+          SKIP_BUILD_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_build || 'false' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BIGAS_PLUGINS_TOKEN: ${{ secrets.BIGAS_PLUGINS_TOKEN }}
         run: |
           set -euo pipefail
@@ -139,7 +69,7 @@ jobs:
           else
             printf 'IMAGE_TAG=%s\n' "$GITHUB_SHA" >> .env
           fi
-          if [ "$SKIP_BUILD_INPUT" = "true" ]; then
+          if [ "$SKIP_BUILD_INPUT" = "true" ] && [ -n "${IMAGE_TAG_INPUT:-}" ]; then
             export SKIP_BUILD=true
           fi
           chmod +x ./deploy.sh ./scripts/record-prod-version.sh
