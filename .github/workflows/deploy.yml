@@ -1,5 +1,8 @@
 # Production Cloud Run deploy (mcp-marketing on bigas.me).
-# Triggered by Bigas DevOps (`trigger_deployment`) via workflow_dispatch, or manually.
+# Triggered by a push to main, by Bigas DevOps (`trigger_deployment`) via
+# workflow_dispatch, or manually. A push always builds the image for the git
+# SHA. workflow_dispatch can set skip_build to deploy an existing image
+# (image_tag, or the git SHA when image_tag is omitted).
 #
 # One-time setup (from a machine with gcloud + gh, using local .env):
 #   ./scripts/setup-github-actions-deploy.sh
@@ -10,17 +13,19 @@
 name: Deploy
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       skip_build:
-        description: Skip docker build/push and reuse the image tag in BIGAS_DEPLOY_ENV
-        required: false
-        default: false
+        description: 'Skip Docker build (deploy existing image)'
         type: boolean
+        default: false
       image_tag:
-        description: Override image tag (default is the git SHA)
-        required: false
+        description: 'Image tag to deploy (defaults to git SHA)'
         type: string
+        default: ''
 
 concurrency:
   group: deploy-cloud-run
@@ -110,8 +115,10 @@ jobs:
         env:
           DEPLOY_ENV: ${{ secrets.BIGAS_DEPLOY_ENV }}
           IMAGE_TAG_INPUT: ${{ inputs.image_tag }}
-          SKIP_BUILD_INPUT: ${{ inputs.skip_build }}
-          GH_TOKEN: ${{ github.token }}
+          # Push always builds. Only workflow_dispatch skip_build deploys an
+          # existing image; an empty image_tag still uses the git SHA.
+          SKIP_BUILD_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_build || 'false' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BIGAS_PLUGINS_TOKEN: ${{ secrets.BIGAS_PLUGINS_TOKEN }}
         run: |
           set -euo pipefail
