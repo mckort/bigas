@@ -138,6 +138,13 @@ export function healthLabel(health) {
   return health || 'Unknown'
 }
 
+/** Open (non-Done) child tickets linked to a Key Result on the objectives dashboard. */
+export function openTicketsForKr(kr) {
+  return (Array.isArray(kr?.tickets) ? kr.tickets : []).filter(
+    (ticket) => String(ticket?.status || '').trim().toLowerCase() !== 'done',
+  )
+}
+
 export function emptyKeyResult() {
   return {
     id: '',

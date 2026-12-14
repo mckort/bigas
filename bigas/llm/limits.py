@@ -56,6 +56,12 @@ def uses_max_completion_tokens(model: str) -> bool:
     return name.startswith("gpt-5") or name.startswith("gpt-6")
 
 
+def uses_gemini_thinking_level(model: str) -> bool:
+    """True for Gemini 4 models, which take ``thinking_level`` instead of ``thinking_budget``."""
+    name = (model or "").strip().lower().removeprefix("models/")
+    return name.startswith("gemini-4")
+
+
 def supports_temperature(model: str) -> bool:
     """True when the provider accepts a custom ``temperature`` for this model id."""
     name = (model or "").strip().lower()

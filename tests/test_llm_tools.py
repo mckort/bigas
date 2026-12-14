@@ -354,6 +354,30 @@ def test_gemini_maps_timeout_to_request_options():
     assert kwargs["generation_config"]["temperature"] == 0.7
 
 
+def test_gemini_blank_thinking_level_uses_budget_and_gemini_4_keeps_level():
+    from unittest.mock import MagicMock, patch
+
+    from bigas.llm.gemini_client import GeminiLLMClient
+
+    def _run(model_name, **extra):
+        model = MagicMock()
+        model.generate_content.return_value = _fake_gemini_text_response("done")
+        with patch("bigas.llm.gemini_client.genai") as genai:
+            genai.GenerativeModel.return_value = model
+            client = GeminiLLMClient(api_key="test-key", model=model_name)
+            client.complete_detailed([{"role": "user", "content": "think"}], **extra)
+        return model.generate_content.call_args.kwargs["generation_config"]
+
+    blank = _run("gemini-3.1-pro-preview", thinking_level="  ", thinking_budget=1024)
+    assert blank["thinking_config"] == {"thinking_budget": 1024}
+
+    older = _run("gemini-3.1-pro-preview", thinking_level="HIGH", thinking_budget=512)
+    assert older["thinking_config"] == {"thinking_budget": 512}
+
+    carbon = _run("gemini-4-carbon", thinking_level="high", thinking_budget=512)
+    assert carbon["thinking_config"] == {"thinking_level": "HIGH"}
+
+
 def test_gemini_4_carbon_omits_temperature():
     from unittest.mock import MagicMock, patch
 

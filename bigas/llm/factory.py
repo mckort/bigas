@@ -32,8 +32,14 @@ FEATURE_ENV_MAP = {
     "okr_plan": "BIGAS_OKR_PLAN_MODEL",
     "okr_pulse": "BIGAS_OKR_PULSE_MODEL",
     "okr_ai_estimate": "BIGAS_OKR_AI_ESTIMATE_MODEL",
+    "okr_evaluate": "BIGAS_OKR_EVALUATE_MODEL",
     "model_eval_judge": "MODEL_EVAL_JUDGE_MODEL",
     "model_eval": "MODEL_EVAL_MODEL",
+}
+
+# Per-feature defaults when the feature env and LLM_MODEL are unset.
+FEATURE_DEFAULT_MODELS = {
+    "okr_evaluate": "gemini-4-carbon",
 }
 
 
@@ -49,9 +55,11 @@ def _resolve_model_name(*, feature: str, explicit_model: Optional[str] = None) -
     if explicit:
         return explicit
     feature_env = FEATURE_ENV_MAP.get(feature)
+    feature_default = (FEATURE_DEFAULT_MODELS.get(feature) or "").strip() or None
     return (
         _env_model(feature_env)
         or _env_model("LLM_MODEL")
+        or feature_default
         or DEFAULT_LLM_MODEL
     )
 
@@ -93,7 +101,8 @@ def get_llm_client(
       1. explicit_model (e.g. request body llm_model)
       2. per-feature env override
       3. LLM_MODEL (provider-agnostic)
-      4. hard-coded default "gemini-3.1-pro-preview"
+      4. per-feature default (FEATURE_DEFAULT_MODELS), when one is set
+      5. hard-coded default "gemini-3.1-pro-preview"
 
     Optional openai_api_key / gemini_api_key / anthropic_api_key override env
     (e.g. for per-tenant keys in SaaS). Claude models (``claude-*``) use ``ANTHROPIC_API_KEY``.

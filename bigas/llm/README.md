@@ -22,7 +22,8 @@ The `bigas.llm` package provides a single provider-agnostic interface for chat-s
   1. `explicit_model` (e.g. request body `llm_model`)
   2. Per-feature env (e.g. `BIGAS_CTO_PR_REVIEW_MODEL`)
   3. `LLM_MODEL` (provider-agnostic)
-  4. Default `gemini-3.1-pro-preview`
+  4. Per-feature default, when one is set (OKR evaluate: `gemini-4-carbon`)
+  5. Default `gemini-3.1-pro-preview`
 
 ## Gemini (Google AI API key)
 
@@ -41,6 +42,7 @@ Set `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey)
 | OKR research              | `BIGAS_OKR_RESEARCH_MODEL`             |
 | OKR plan                  | `BIGAS_OKR_PLAN_MODEL`                 |
 | Monday OKR pulse comment  | `BIGAS_OKR_PULSE_MODEL`                |
+| OKR evaluate              | `BIGAS_OKR_EVALUATE_MODEL`             |
 | Proactive goals / Epics   | `BIGAS_PROACTIVE_GOALS_MODEL`          |
 
 ## Anthropic (Claude)

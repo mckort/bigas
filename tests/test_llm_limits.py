@@ -9,6 +9,7 @@ from bigas.llm.limits import (
     cap_output_tokens,
     model_output_token_limit,
     supports_temperature,
+    uses_gemini_thinking_level,
     uses_max_completion_tokens,
 )
 from bigas.llm.openai_client import OpenAILLMClient
@@ -58,6 +59,14 @@ class ModelOutputTokenLimitTests(unittest.TestCase):
         self.assertTrue(supports_temperature("models/gemini-3.1-pro-preview"))
         self.assertTrue(supports_temperature("gpt-4o"))
         self.assertTrue(supports_temperature("claude-sonnet-4-20250514"))
+
+    def test_thinking_level_is_gemini_4_only(self):
+        self.assertTrue(uses_gemini_thinking_level("gemini-4-carbon"))
+        self.assertTrue(uses_gemini_thinking_level("models/gemini-4-argon"))
+        self.assertFalse(uses_gemini_thinking_level("gemini-3.1-pro-preview"))
+        self.assertFalse(uses_gemini_thinking_level("gemini-2.5-pro"))
+        self.assertFalse(uses_gemini_thinking_level("gpt-4.1-mini"))
+        self.assertFalse(uses_gemini_thinking_level(""))
 
     def _complete_captured(self, model_id: str) -> dict:
         captured: dict = {}

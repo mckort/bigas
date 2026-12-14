@@ -301,6 +301,13 @@ export async function fetchObjectives() {
   return apiFetch('/api/objectives')
 }
 
+export async function evaluateObjective(ticketId) {
+  return apiFetch(`/api/objectives/${encodeURIComponent(ticketId)}/evaluate`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+}
+
 export async function seedOkrDemo(force = false) {
   return apiFetch('/api/objectives/demo', {
     method: 'POST',

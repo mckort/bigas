@@ -524,6 +524,39 @@ def okr_dashboard():
     return jsonify(payload)
 
 
+@tickets_bp.route("/api/objectives/<ticket_id>/evaluate", methods=["POST"])
+@require_chat_auth
+def okr_evaluate_objective(ticket_id: str):
+    """On-demand OKR evaluate: briefing, next steps, and optional new To Do cards."""
+    from bigas.okr.engine import okr_evaluate_block_reason, run_okr_in_progress
+    from bigas.okr.model import is_objective
+    from bigas.tickets.store import get_ticket_store
+
+    user_id = g.chat_user["uid"]
+    store = get_ticket_store()
+    ticket = store.get_ticket(ticket_id)
+    if not ticket:
+        return jsonify({"error": "Ticket not found"}), 404
+    board = store.get_board(ticket.get("board_id") or "")
+    if board and board.get("user_id") != user_id:
+        return jsonify({"error": "Forbidden"}), 403
+    if not is_objective(ticket):
+        return jsonify({"error": "Not an Objective"}), 400
+    blocked = okr_evaluate_block_reason(ticket)
+    if blocked:
+        return jsonify({"error": blocked, "ok": False}), 400
+    try:
+        result = run_okr_in_progress(
+            ticket,
+            create_tasks=True,
+            llm_feature="okr_evaluate",
+        )
+    except Exception as exc:
+        return jsonify({"error": str(exc), "ok": False}), 500
+    status = 200 if result.get("ok") else 400
+    return jsonify(result), status
+
+
 @tickets_bp.route("/api/okr/impact-review/run", methods=["POST"])
 @require_chat_auth
 def okr_impact_review_run():
