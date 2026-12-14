@@ -131,6 +131,8 @@ For the web UI with Firebase Auth, also set `CHAT_AUTH_MODE=firebase`, `CHAT_STO
 
 `deploy.sh` requires `BIGAS_ACCESS_MODE=restricted` and non-empty `BIGAS_ACCESS_KEYS`.
 
+`deploy.sh` mounts a secret with `--set-secrets` only when Secret Manager already has a latest version. If the version is missing, that value stays a plain Cloud Run env var and the deploy still routes traffic. Create the secret with `python scripts/sync_env_to_secret_manager.py`, then redeploy, to switch it off the plain env var.
+
 Full variable reference: [environment.md](../reference/environment.md), [`env.md`](../reference/env.md).
 
 ### Portfolio on Cloud Run

@@ -92,6 +92,119 @@ def build_set_secrets_pairs(
     return pairs
 
 
+def gcloud_secret_version_status(project: str, secret_id: str) -> str:
+    """``present``, ``missing``, or ``unverified``.
+
+    Uses ``versions access``, which ``roles/secretmanager.secretAccessor`` allows.
+    The payload is discarded and never included in the status.
+    """
+    try:
+        proc = subprocess.run(
+            [
+                "gcloud",
+                "secrets",
+                "versions",
+                "access",
+                "latest",
+                f"--secret={secret_id}",
+                f"--project={project}",
+            ],
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unverified"
+    if proc.returncode == 0:
+        return "present"
+    err = (proc.stderr or b"").decode("utf-8", errors="replace").lower()
+    if "not_found" in err or "not found" in err:
+        return "missing"
+    return "unverified"
+
+
+def split_secret_mounts(
+    pairs: Sequence[str],
+    *,
+    known_present: Set[str] | None = None,
+    status_for: Callable[[str], str] | None = None,
+) -> Tuple[List[str], List[str], List[str]]:
+    """Drop mounts whose Secret Manager secret has no readable latest version.
+
+    Returns ``(mount_pairs, plain_names, warnings)``. *plain_names* still have
+    values in the deploy env and must be written as plain Cloud Run env vars.
+    Warnings name secrets only; they never include secret values.
+    """
+    present = set(known_present or ())
+    checker = status_for
+    mounts: List[str] = []
+    plain: List[str] = []
+    missing: List[str] = []
+    unverified: List[str] = []
+    for pair in pairs:
+        name = pair.split("=", 1)[0].strip()
+        if not name:
+            continue
+        if name in present:
+            mounts.append(pair)
+            continue
+        status = checker(name) if checker is not None else "present"
+        if status == "present":
+            mounts.append(pair)
+        else:
+            plain.append(name)
+            if status == "unverified":
+                unverified.append(name)
+            else:
+                missing.append(name)
+    warnings: List[str] = []
+    if missing:
+        warnings.append(
+            "WARNING: Secret Manager has no latest version for "
+            f"{', '.join(missing)}. Keeping those values as plain Cloud Run env vars "
+            "so the revision can serve traffic. Run "
+            "python scripts/sync_env_to_secret_manager.py, then redeploy, to mount them "
+            "with --set-secrets."
+        )
+    if unverified:
+        warnings.append(
+            "WARNING: Could not verify Secret Manager versions for "
+            f"{', '.join(unverified)}. Keeping those values as plain Cloud Run env vars "
+            "instead of mounting a secret reference."
+        )
+    return mounts, plain, warnings
+
+
+def env_names_to_clear_before_deploy(
+    container_env: Sequence[Mapping[str, Any]] | None,
+    *,
+    mount_names: Iterable[str],
+    plain_names: Iterable[str],
+) -> Tuple[List[str], List[str]]:
+    """Env names that must be removed before the next revision changes their type.
+
+    Returns ``(plain_names, secret_ref_names)``. Cloud Run rejects switching a
+    name between a literal and a secret reference in one update, and the two
+    kinds are removed with different gcloud flags. Clear plain values that this
+    deploy will mount, and secret references that this deploy will set as plain
+    values (the Secret Manager secret is missing).
+    """
+    mount = set(mount_names)
+    plain = set(plain_names)
+    clear_plain: List[str] = []
+    clear_secrets: List[str] = []
+    for item in container_env or ():
+        name = (item.get("name") or "").strip()
+        if not name:
+            continue
+        is_secret_ref = bool(item.get("valueFrom"))
+        is_plain = "value" in item and not is_secret_ref
+        if is_plain and name in mount:
+            clear_plain.append(name)
+        elif is_secret_ref and name in plain:
+            clear_secrets.append(name)
+    return sorted(set(clear_plain)), sorted(set(clear_secrets))
+
+
 def filter_plain_env_yaml_line_keys(
     lines: Iterable[str],
     secret_names: Set[str] | None = None,
@@ -237,11 +350,15 @@ def resolve_set_secrets_pairs_for_deploy(
     repo_root: Path | None = None,
     run: CommandRunner | None = None,
     run_bytes: CommandRunnerWithOutput | None = None,
-) -> Tuple[List[str], List[str]]:
+    secret_status: Callable[[str], str] | None = None,
+) -> Tuple[List[str], List[str], List[str]]:
     """
     Sync portfolio file when present, then build ``--set-secrets`` pairs.
 
-    Returns (pairs, warnings). Warnings are safe to print; they never contain secrets.
+    Returns ``(pairs, plain_names, warnings)``. *pairs* are mounts whose Secret
+    Manager secret has a latest version. *plain_names* have deploy-env values but
+    no readable secret, so ``deploy.sh`` writes them as plain env vars instead of
+    ``--set-secrets``. Warnings are safe to print; they never contain secrets.
     Status lines go to stderr so ``deploy.sh`` command substitution does not
     prepend them to ``--set-secrets``. A portfolio sync failure is an ``ERROR:``
     warning; ``deploy.sh`` exits before deploying when one is present.
@@ -284,4 +401,14 @@ def resolve_set_secrets_pairs_for_deploy(
 
     force: Set[str] = {PORTFOLIO_SECRET_ID} if secret_exists else set()
     pairs = build_set_secrets_pairs(env, force_mount_names=force)
-    return pairs, warnings
+    if project:
+        checker = secret_status or (lambda secret_id: gcloud_secret_version_status(project, secret_id))
+    else:
+        checker = secret_status or (lambda _secret_id: "present")
+    mounts, plain_names, mount_warnings = split_secret_mounts(
+        pairs,
+        known_present=force,
+        status_for=checker,
+    )
+    warnings.extend(mount_warnings)
+    return mounts, plain_names, warnings
