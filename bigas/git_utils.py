@@ -96,24 +96,31 @@ def parse_pr_review_uses(caller_yaml: str) -> Optional[Tuple[str, str]]:
 
 
 def get_git_origin_url(repo_dir: str | os.PathLike[str] = ".") -> str:
-    proc = subprocess.run(
-        ["git", "-C", str(repo_dir), "remote", "get-url", "origin"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "remote", "get-url", "origin"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        # Cloud Run / slim images often omit the git binary.
+        return ""
     if proc.returncode != 0:
         return ""
     return (proc.stdout or "").strip()
 
 
 def get_current_commit_sha(repo_dir: str | os.PathLike[str] = ".") -> str:
-    proc = subprocess.run(
-        ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return ""
     if proc.returncode != 0:
         return ""
     return (proc.stdout or "").strip().lower()
