@@ -14,6 +14,7 @@ _PROFILE = """\
 GOOGLE_PROJECT_ID=acme
 GOOGLE_SERVICE_ACCOUNT_EMAIL=bigas-runner@acme.iam.gserviceaccount.com
 GEMINI_API_KEY=secret-value
+BIGAS_PORTFOLIO_FILE=/tmp/bigas-portfolio-does-not-exist.yaml
 """
 
 
@@ -38,11 +39,94 @@ def _run(tmp_path: Path, gcloud_body: str, env_text: str = _PROFILE) -> subproce
 
 
 def test_sync_exits_zero_when_upload_and_iam_succeed(tmp_path):
-    proc = _run(tmp_path, "import sys\nsys.exit(0)\n")
+    # versions access fails → treat as missing → create/add
+    gcloud_body = """\
+import sys
+args = sys.argv[1:]
+if "versions" in args and "access" in args:
+    sys.exit(1)
+sys.exit(0)
+"""
+    proc = _run(tmp_path, gcloud_body)
     assert proc.returncode == 0, proc.stderr
-    assert "OK GEMINI_API_KEY" in proc.stdout
+    assert "OK (created) GEMINI_API_KEY" in proc.stdout
     assert "IAM OK GEMINI_API_KEY" in proc.stdout
     assert "Done." in proc.stdout
+
+
+def test_sync_skips_unchanged_secret_payload(tmp_path):
+    gcloud_body = """\
+import sys
+args = sys.argv[1:]
+if "versions" in args and "access" in args:
+    sys.stdout.buffer.write(b"secret-value")
+    sys.exit(0)
+if "versions" in args and "add" in args:
+    sys.stderr.write("should-not-add\\n")
+    sys.exit(1)
+sys.exit(0)
+"""
+    proc = _run(tmp_path, gcloud_body)
+    assert proc.returncode == 0, proc.stderr
+    assert "OK (unchanged) GEMINI_API_KEY" in proc.stdout
+    assert "IAM OK GEMINI_API_KEY" in proc.stdout
+    assert "Done." in proc.stdout
+
+
+def _load_sync_mod():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "sync_env_to_secret_manager",
+        SCRIPT,
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_should_publish_blocks_cursor_key_without_cloud_agents(monkeypatch):
+    sync_mod = _load_sync_mod()
+
+    monkeypatch.setattr(
+        sync_mod,
+        "secret_latest_payload",
+        lambda **_kwargs: b"old-agents-key",
+    )
+    monkeypatch.setattr(
+        sync_mod,
+        "cursor_key_supports_cloud_agents",
+        lambda _key: (
+            False,
+            "Cursor Cloud Agents unavailable for this key (free plan / plan_required).",
+        ),
+    )
+    action, err = sync_mod._should_publish_secret(
+        name="CURSOR_API_KEY",
+        value="free-tier-dashboard-key",
+        project="acme",
+    )
+    assert action == "blocked"
+    assert err is not None
+    assert "plan_required" in err or "Cloud Agents unavailable" in err
+
+
+def test_should_publish_skips_when_payload_matches(monkeypatch):
+    sync_mod = _load_sync_mod()
+
+    monkeypatch.setattr(
+        sync_mod,
+        "secret_latest_payload",
+        lambda **_kwargs: b"same-value",
+    )
+    action, err = sync_mod._should_publish_secret(
+        name="GEMINI_API_KEY",
+        value="same-value",
+        project="acme",
+    )
+    assert action == "unchanged"
+    assert err is None
 
 
 def test_sync_exits_nonzero_when_secret_version_fails(tmp_path):
@@ -50,6 +134,8 @@ def test_sync_exits_nonzero_when_secret_version_fails(tmp_path):
         tmp_path,
         "import sys\n"
         "args = sys.argv[1:]\n"
+        "if 'versions' in args and 'access' in args:\n"
+        "    sys.exit(1)\n"
         "if 'versions' in args and 'add' in args:\n"
         "    sys.stderr.write('denied\\n')\n"
         "    sys.exit(1)\n"
@@ -64,6 +150,9 @@ def test_sync_exits_nonzero_when_iam_grant_fails(tmp_path):
     proc = _run(
         tmp_path,
         "import sys\n"
+        "args = sys.argv[1:]\n"
+        "if 'versions' in args and 'access' in args:\n"
+        "    sys.exit(1)\n"
         "if 'add-iam-policy-binding' in sys.argv[1:]:\n"
         "    sys.exit(1)\n"
         "sys.exit(0)\n",
