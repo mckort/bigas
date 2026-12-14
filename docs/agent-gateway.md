@@ -198,6 +198,8 @@ API: `GET /api/agent-runs` (filters: `agent`, `card_id`, `outcome`), `GET /api/a
 
 Before changing a card, outside agents should call **`claim_ticket`** (Propose tier). Bigas sets `claimed_by`, `claimed_at`, and `claim_expires_at` in one Firestore transaction (or in-memory lock in tests), sets **assignee** to the claiming agent, and returns **409** if another agent still holds an active lease. Call **`heartbeat_ticket`** on long runs and **`release_ticket`** when you finish. Use **`search_tickets`** with `unclaimed_only: true` to find free work.
 
+**Auto-claim on write:** If an Outside Agent skips `claim_ticket` and calls **`update_ticket`** or **`comment_ticket`**, Bigas auto-claims the card when it is free (same assignee + lease). If another agent already holds an active claim (including an active Bigas implement run), the write is refused with **409**. Owner credentials are unchanged. On **`create_ticket`**, an Outside Agent that omits `assignee` is assigned as the card assignee (no claim lease on a brand-new card).
+
 When Up next pauses at Description/Design approval on open questions, that is not “wait forever for a human”: the agent should answer what it can (comment + clear/resolve the questions), escalate only product/spend/irreversible owner decisions via Needs you / `_intent`, then advance so the card continues toward Implement and a ready-to-merge PR.
 
 Internal AI column triggers (Research, Design, Implement) claim as `bigas-internal-worker` without changing the card's assignee, and skip when an external agent already holds the lock. The board shows a lock badge; the ticket detail modal includes **Force release** for the board owner.

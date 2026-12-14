@@ -17,7 +17,7 @@ def mcp_server_instructions() -> str:
     return (
         "Bigas outside-agent working agreement (board cards):\n"
         "\n"
-        "1. Before changing a card: claim_ticket. Use heartbeat_ticket on long runs; release_ticket when done. Prefer search_tickets with unclaimed_only=true for free work.\n"
+        "1. Before changing a card: prefer claim_ticket. update_ticket and comment_ticket auto-claim when the card is free; they return 409 if another agent holds the claim. Use heartbeat_ticket on long runs; release_ticket when done. Prefer search_tickets with unclaimed_only=true for free work.\n"
         "2. Open questions at Description/Design approval: answer what you can decide from the brief, research, plan, comments, and tools — post a comment and clear or resolve those questions so Up next can advance. Escalate only true owner decisions (product scope, spend, irreversible deploy/release) via Needs you / _intent — do not leave solvable questions waiting for a human.\n"
         "3. Progress the pipeline end-to-end: Research → Design → Implement (In Progress (AI) / Cursor cloud opens the PR — do not implement those yourself in chat) → review/autofix until ready to merge. Do not stop after research or a single comment. Final approval stays manual for the owner.\n"
         "4. Prefer run_up_next to start a project's Up next queue instead of walking columns by hand.\n"
@@ -33,7 +33,7 @@ def working_agreement_tips(*, intent_arg: str = "_intent") -> List[str]:
 
     keys = portfolio_key_phrase()
     return [
-        "Board cards: claim_ticket before changes; heartbeat on long runs; release when done.",
+        "Board cards: prefer claim_ticket before changes (update/comment auto-claim when free; 409 if another holder); heartbeat on long runs; release when done.",
         (
             "Open questions at Description/Design approval: answer what you can "
             f"(comment + resolve); escalate only true owner decisions via {intent_arg} / Needs you."

@@ -546,6 +546,70 @@ def guard_outside_agent_claim(ticket: Dict[str, Any], claimer_id: str) -> None:
     )
 
 
+def current_gateway_agent() -> Optional[Dict[str, Any]]:
+    """Gateway agent bound for this MCP tool dispatch, if any."""
+    try:
+        from flask import g, has_request_context
+
+        if not has_request_context():
+            return None
+        agent = getattr(g, "gateway_agent", None)
+        if isinstance(agent, dict) and (agent.get("id") or agent.get("name")):
+            return agent
+    except Exception:
+        return None
+    return None
+
+
+def is_outside_gateway_agent(agent: Optional[Dict[str, Any]]) -> bool:
+    """True for limited Outside Agents (not owner credentials)."""
+    if not isinstance(agent, dict):
+        return False
+    kind = str(agent.get("kind") or "").strip().lower()
+    if kind == "owner":
+        return False
+    agent_id = str(agent.get("id") or "").strip().lower()
+    if not agent_id or is_privileged_claimer(agent_id):
+        return False
+    return True
+
+
+def outside_agent_assignee_if_needed(
+    explicit_assignee: Optional[Dict[str, str]] = None,
+) -> Optional[Dict[str, str]]:
+    """Default assignee for create_ticket when an Outside Agent omits assignee."""
+    if explicit_assignee is not None:
+        return explicit_assignee
+    agent = current_gateway_agent()
+    if not is_outside_gateway_agent(agent):
+        return None
+    return agent_actor_from_gateway(agent)
+
+
+def ensure_outside_agent_card_claim(issue_key: str) -> Optional[Dict[str, Any]]:
+    """Auto-claim a card before Outside Agent writes (update/comment).
+
+    - No gateway agent / owner / privileged → no-op (returns None).
+    - Card free or held by this agent → claim (or refresh) and return the ticket.
+    - Card held by someone else (or active Implement) → raises TicketClaimConflict.
+    """
+    agent = current_gateway_agent()
+    if not is_outside_gateway_agent(agent):
+        return None
+    claimer_id = str(agent.get("id") or "").strip().lower()
+    if not claimer_id:
+        return None
+    key = (issue_key or "").strip().upper()
+    if not key:
+        raise TicketClaimError("issue_key is required")
+    assignee = agent_actor_from_gateway(agent)
+    return TicketClaimService().claim(
+        key,
+        claimer_id=claimer_id,
+        assignee=assignee,
+    )
+
+
 def try_automation_claim(
     issue_key: str,
     *,

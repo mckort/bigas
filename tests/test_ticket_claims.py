@@ -13,6 +13,9 @@ from bigas.tickets.claims import (
     TicketClaimService,
     claim_is_active,
     default_claim_ttl_seconds,
+    ensure_outside_agent_card_claim,
+    is_outside_gateway_agent,
+    outside_agent_assignee_if_needed,
 )
 from bigas.tickets.store import MemoryTicketStore, get_ticket_store
 
@@ -632,3 +635,138 @@ def test_up_next_gate_error_stays_on_result(monkeypatch):
     assert result["up_next_gate_error"] == "jira transition timed out"
     assert "up_next_gate" not in result
     assert finished == ["BIG-276"]
+
+
+def test_is_outside_gateway_agent():
+    assert is_outside_gateway_agent({"id": "grok-growth", "kind": "agent"})
+    assert not is_outside_gateway_agent({"id": "owner-key", "kind": "owner"})
+    assert not is_outside_gateway_agent({"id": "bigas-internal-worker", "kind": "agent"})
+    assert not is_outside_gateway_agent(None)
+
+
+def test_ensure_outside_agent_card_claim_auto_claims_when_free():
+    from flask import Flask, g
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-930")
+    app = Flask(__name__)
+    with app.test_request_context():
+        g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
+        ticket = ensure_outside_agent_card_claim("BIG-930")
+    assert ticket is not None
+    assert ticket.get("claimed_by") == "grok-growth"
+    assert ticket.get("assignee", {}).get("id") == "grok-growth"
+    assert claim_is_active(store.get_ticket_by_key("BIG-930"))
+
+
+def test_ensure_outside_agent_card_claim_conflict_when_other_holds():
+    from flask import Flask, g
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-931")
+    TicketClaimService().claim("BIG-931", claimer_id="other-bot", ttl_seconds=600)
+    app = Flask(__name__)
+    with app.test_request_context():
+        g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
+        with pytest.raises(TicketClaimConflict) as exc:
+            ensure_outside_agent_card_claim("BIG-931")
+    assert exc.value.claimed_by == "other-bot"
+    assert store.get_ticket_by_key("BIG-931").get("claimed_by") == "other-bot"
+
+
+def test_ensure_outside_agent_card_claim_same_agent_refreshes():
+    from flask import Flask, g
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-932")
+    TicketClaimService().claim("BIG-932", claimer_id="grok-growth", ttl_seconds=600)
+    app = Flask(__name__)
+    with app.test_request_context():
+        g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
+        ticket = ensure_outside_agent_card_claim("BIG-932")
+    assert ticket.get("claimed_by") == "grok-growth"
+    events = [row.get("event") for row in ticket.get("claim_audit") or []]
+    assert "claim_refresh" in events
+
+
+def test_ensure_outside_agent_card_claim_skips_owner():
+    from flask import Flask, g
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-933")
+    app = Flask(__name__)
+    with app.test_request_context():
+        g.gateway_agent = {"id": "owner-key", "name": "You (access key)", "kind": "owner"}
+        assert ensure_outside_agent_card_claim("BIG-933") is None
+    assert not claim_is_active(store.get_ticket_by_key("BIG-933"))
+
+
+def test_ensure_outside_agent_card_claim_blocks_during_implement():
+    from flask import Flask, g
+
+    store = get_ticket_store()
+    _seed_implement_ticket(store, "BIG-934")
+    TicketClaimService().claim(
+        "BIG-934",
+        claimer_id="bigas-internal-worker",
+        keep_assignee=True,
+        ttl_seconds=600,
+    )
+    app = Flask(__name__)
+    with app.test_request_context():
+        g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
+        with pytest.raises(TicketClaimConflict, match="Cursor implement is still running"):
+            ensure_outside_agent_card_claim("BIG-934")
+
+
+def test_outside_agent_assignee_if_needed():
+    from flask import Flask, g
+
+    app = Flask(__name__)
+    with app.test_request_context():
+        g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
+        assignee = outside_agent_assignee_if_needed(None)
+    assert assignee == {
+        "type": "agent",
+        "id": "grok-growth",
+        "display_name": "Grok Growth",
+    }
+    with app.test_request_context():
+        g.gateway_agent = {"id": "owner-key", "name": "You (access key)", "kind": "owner"}
+        assert outside_agent_assignee_if_needed(None) is None
+    explicit = {"type": "human", "id": "marcus", "display_name": "Marcus"}
+    assert outside_agent_assignee_if_needed(explicit) is explicit
+
+
+def test_ensure_outside_agent_claim_response_maps_conflict_to_409():
+    from flask import Flask, g
+
+    from bigas.resources.product.endpoints import _ensure_outside_agent_claim_response
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-935")
+    TicketClaimService().claim("BIG-935", claimer_id="other-bot", ttl_seconds=600)
+    app = Flask(__name__)
+    with app.test_request_context():
+        g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
+        response = _ensure_outside_agent_claim_response("BIG-935")
+    assert response is not None
+    body, status = response
+    assert status == 409
+    payload = body.get_json()
+    assert payload["ok"] is False
+    assert payload.get("claimed_by") == "other-bot"
+
+
+def test_ensure_outside_agent_claim_response_noop_for_owner():
+    from flask import Flask, g
+
+    from bigas.resources.product.endpoints import _ensure_outside_agent_claim_response
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-936")
+    app = Flask(__name__)
+    with app.test_request_context():
+        g.gateway_agent = {"id": "owner-key", "name": "You (access key)", "kind": "owner"}
+        assert _ensure_outside_agent_claim_response("BIG-936") is None
+    assert not claim_is_active(store.get_ticket_by_key("BIG-936"))

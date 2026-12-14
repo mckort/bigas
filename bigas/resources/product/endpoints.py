@@ -805,6 +805,33 @@ def _optional_label_list(data, field):
     return None, f"{field} must be a list"
 
 
+def _ensure_outside_agent_claim_response(issue_key: str):
+    """Auto-claim for Outside Agents before card writes; 409 on conflict."""
+    from bigas.tickets.claims import (
+        TicketClaimConflict,
+        TicketClaimError,
+        ensure_outside_agent_card_claim,
+    )
+
+    try:
+        ensure_outside_agent_card_claim(issue_key)
+    except TicketClaimConflict as exc:
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "error": sanitize_error_message(str(exc)),
+                    "claimed_by": exc.claimed_by,
+                    "claim_expires_at": exc.claim_expires_at,
+                }
+            ),
+            409,
+        )
+    except TicketClaimError as exc:
+        return jsonify({"ok": False, "error": sanitize_error_message(str(exc))}), 400
+    return None
+
+
 @product_bp.route('/create_ticket', methods=['POST'])
 @product_bp.route('/create_jira_issue', methods=['POST'])
 @require_bigas_access_key
@@ -845,8 +872,12 @@ def create_ticket():
     user_id = str(data.get("user_id") or "").strip() or None
     status = str(data.get("status") or "").strip() or None
     from bigas.tickets.actors import parse_assignee_input, request_creation_reporter
+    from bigas.tickets.claims import outside_agent_assignee_if_needed
 
-    assignee = parse_assignee_input(data.get("assignee"))
+    if "assignee" in data:
+        assignee = parse_assignee_input(data.get("assignee"))
+    else:
+        assignee = outside_agent_assignee_if_needed(None)
     reporter = request_creation_reporter(data.get("reporter"))
 
     try:
@@ -931,9 +962,14 @@ def update_ticket():
     if label_error:
         return jsonify({"ok": False, "error": label_error}), 400
 
+    issue_key = str(data.get("issue_key") or "")
+    claim_error = _ensure_outside_agent_claim_response(issue_key)
+    if claim_error is not None:
+        return claim_error
+
     try:
         result = UpdateTicketService().update(
-            issue_key=str(data.get("issue_key") or ""),
+            issue_key=issue_key,
             status=None if status_raw is None else str(status_raw),
             description=None if description is None else str(description),
             assignee=assignee,
@@ -981,6 +1017,9 @@ def comment_ticket():
         return jsonify({"ok": False, "error": "issue_key is required"}), 400
     if not comment:
         return jsonify({"ok": False, "error": "comment is required"}), 400
+    claim_error = _ensure_outside_agent_claim_response(issue_key)
+    if claim_error is not None:
+        return claim_error
     from bigas.tickets.actors import actor_display, request_creation_reporter
 
     reporter = request_creation_reporter(data.get("author"))
