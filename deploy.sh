@@ -243,8 +243,7 @@ _deploy_is_always_emit() {
 _append_cloud_run_env_yaml() {
     local key="$1"
     local force="${2:-}"
-    local allow_secret="${3:-}"
-    if [ -z "$allow_secret" ] && _deploy_is_cloud_run_secret "$key"; then
+    if _deploy_is_cloud_run_secret "$key"; then
         return 0
     fi
     local val="${!key:-}"
@@ -305,11 +304,18 @@ rm -f "$_SECRET_RESOLVE"
 if [ -n "$PLAIN_SECRET_FALLBACK" ]; then
     # Missing Secret Manager secrets stay literals. --env-vars-file replaces
     # plain env, so these must be in the file or the new revision drops them.
-    IFS=',' read -ra _plain_keys <<< "$PLAIN_SECRET_FALLBACK"
-    for key in "${_plain_keys[@]}"; do
-        [ -n "$key" ] || continue
-        _append_cloud_run_env_yaml "$key" force allow_secret >> "$ENV_VARS_FILE"
-    done
+    # json.dumps quoting keeps quotes, backslashes, and newlines valid YAML.
+    BIGAS_PLAIN_SECRET_KEYS="$PLAIN_SECRET_FALLBACK" python3 -c "
+import os, sys
+sys.path.insert(0, '$(dirname "$0")')
+from bigas.cloud_run_secrets import format_plain_secret_env_yaml
+sys.stdout.write(
+    format_plain_secret_env_yaml(
+        os.environ.get('BIGAS_PLAIN_SECRET_KEYS', ''),
+        os.environ,
+    )
+)
+" >> "$ENV_VARS_FILE"
 fi
 
 _CLEAR_RESOLVE=$(mktemp)

@@ -1,6 +1,7 @@
 """Cloud Run secret mounting helpers (Fas 3: --set-secrets, not plain env)."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -97,11 +98,14 @@ def gcloud_secret_version_status(project: str, secret_id: str) -> str:
 
     Uses ``versions access``, which ``roles/secretmanager.secretAccessor`` allows.
     The payload is discarded and never included in the status.
+    ``--quiet`` and a closed stdin stop gcloud from waiting on a prompt when
+    Secret Manager is disabled.
     """
     try:
         proc = subprocess.run(
             [
                 "gcloud",
+                "--quiet",
                 "secrets",
                 "versions",
                 "access",
@@ -110,6 +114,7 @@ def gcloud_secret_version_status(project: str, secret_id: str) -> str:
                 f"--project={project}",
             ],
             capture_output=True,
+            stdin=subprocess.DEVNULL,
             timeout=30,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -224,6 +229,21 @@ def filter_plain_env_yaml_line_keys(
             continue
         kept.append(line)
     return kept
+
+
+def format_plain_secret_env_yaml(keys_csv: str, env: Mapping[str, str]) -> str:
+    """YAML lines for secrets written as plain Cloud Run env vars.
+
+    ``json.dumps`` emits a double-quoted scalar. Quotes, backslashes, and
+    newlines in JSON, PEM, or tokens stay valid for ``gcloud --env-vars-file``.
+    """
+    chunks: List[str] = []
+    for raw in keys_csv.split(","):
+        key = raw.strip()
+        if not key:
+            continue
+        chunks.append(f"{key}: {json.dumps(env.get(key, ''))}\n")
+    return "".join(chunks)
 
 
 def _default_run(cmd: Sequence[str]) -> int:
@@ -361,7 +381,8 @@ def resolve_set_secrets_pairs_for_deploy(
     ``--set-secrets``. Warnings are safe to print; they never contain secrets.
     Status lines go to stderr so ``deploy.sh`` command substitution does not
     prepend them to ``--set-secrets``. A portfolio sync failure is an ``ERROR:``
-    warning; ``deploy.sh`` exits before deploying when one is present.
+    warning; ``deploy.sh`` exits before deploying when one is present. This
+    function returns immediately in that case and does not probe other secrets.
     """
     warnings: List[str] = []
     root = repo_root or _REPO_ROOT
@@ -388,6 +409,7 @@ def resolve_set_secrets_pairs_for_deploy(
             synced_ok = True
         elif status == "failed":
             warnings.append(PORTFOLIO_SYNC_FAILED_WARNING)
+            return [], [], warnings
 
     if synced_ok:
         secret_exists = True

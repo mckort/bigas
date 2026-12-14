@@ -15,6 +15,7 @@ from bigas.cloud_run_secrets import (  # noqa: E402
     container_env_from_service_describe,
     env_names_to_clear_before_deploy,
     filter_plain_env_yaml_line_keys,
+    format_plain_secret_env_yaml,
     gcloud_secret_version_status,
     plain_secret_env_violations,
     resolve_set_secrets_pairs_for_deploy,
@@ -112,11 +113,18 @@ def test_env_names_to_clear_before_deploy_switches_type_only():
 def test_gcloud_secret_version_status_classifies_not_found(monkeypatch):
     import subprocess
 
+    captured = {}
+
     def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
         return subprocess.CompletedProcess(cmd, 1, b"", b"ERROR: NOT_FOUND: Secret was not found.")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     assert gcloud_secret_version_status("acme", "BIGAS_ACCESS_KEYS") == "missing"
+    assert captured["cmd"][1] == "--quiet"
+    assert captured["kwargs"]["stdin"] is subprocess.DEVNULL
+    assert captured["kwargs"]["timeout"] == 30
 
 
 def test_gcloud_secret_version_status_present_discards_payload(monkeypatch):
@@ -234,17 +242,29 @@ def test_resolve_set_secrets_surfaces_portfolio_sync_failure(tmp_path, monkeypat
         "bigas.cloud_run_secrets.sync_portfolio_file_to_secret",
         lambda **kwargs: "failed",
     )
+    status_calls = []
+    byte_calls = []
+
+    def secret_status(secret_id):
+        status_calls.append(secret_id)
+        return "missing"
 
     def fake_run_bytes(cmd):
+        byte_calls.append(list(cmd))
         return 1, b""
 
-    pairs, _plain, warnings = resolve_set_secrets_pairs_for_deploy(
-        {"GOOGLE_PROJECT_ID": "acme"},
+    pairs, plain, warnings = resolve_set_secrets_pairs_for_deploy(
+        {"GOOGLE_PROJECT_ID": "acme", "GEMINI_API_KEY": "gemini-value"},
         repo_root=tmp_path,
         run_bytes=fake_run_bytes,
+        secret_status=secret_status,
     )
     assert warnings == [PORTFOLIO_SYNC_FAILED_WARNING]
-    assert PORTFOLIO_SECRET_ID not in ",".join(pairs)
+    assert pairs == []
+    assert plain == []
+    assert status_calls == []
+    assert byte_calls == []
+    assert "gemini-value" not in " ".join(warnings)
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "🔐" not in captured.out
@@ -460,6 +480,31 @@ def test_plain_secret_env_violations_detects_value_not_value_from():
     ]
 
 
+def test_format_plain_secret_env_yaml_round_trips_special_characters():
+    import yaml
+
+    pem = "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n"
+    service_account = '{"private_key":"-----BEGIN-----\\nMIIE\\n","client_email":"a@b.c"}'
+    values = {
+        "X_CREDENTIALS_JSON": service_account,
+        "BIGAS_EMAIL_PASSWORD": pem,
+        "BIGAS_PORTFOLIO_CONFIG": "projects:\n  - key: BIG\n    name: \"quoted\"\n",
+        "GEMINI_API_KEY": "tok'en\"with\\slash",
+        "BIGAS_ACCESS_KEYS": "true",
+        "OPENAI_API_KEY": "1",
+        "ANTHROPIC_API_KEY": "null",
+        "GITHUB_TOKEN": "päss\u0001",
+        "JIRA_API_TOKEN": "",
+    }
+    text = format_plain_secret_env_yaml(",".join(values) + ",", values)
+    assert text.count("\n") == len(values)
+    assert yaml.safe_load(text) == values
+
+
+def test_format_plain_secret_env_yaml_skips_blank_keys():
+    assert format_plain_secret_env_yaml(", ,", {"GEMINI_API_KEY": "x"}) == ""
+
+
 def test_filter_plain_env_yaml_line_keys():
     lines = [
         'DEPLOYMENT_MODE: "standalone"\n',
@@ -514,7 +559,8 @@ def test_deploy_sh_legacy_cleanup_follows_the_service_being_deployed():
     assert "sys.exit(1)" in text
     assert "env_names_to_clear_before_deploy" in text
     assert "PLAIN_SECRET_FALLBACK" in text
-    assert "allow_secret" in text
+    assert "format_plain_secret_env_yaml" in text
+    assert "allow_secret" not in text
     assert "--remove-secrets" in text
     assert "--remove-env-vars" in text
 
