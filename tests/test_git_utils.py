@@ -11,12 +11,15 @@ import pytest
 from bigas.git_utils import (
     WorkflowSourceError,
     format_workflow_source,
+    get_current_commit_sha,
+    get_git_origin_url,
     is_commit_sha,
     is_mutable_workflow_ref,
     parse_github_remote,
     parse_pr_review_uses,
     resolve_workflow_source,
     split_workflow_source,
+    workflow_source_for_config,
 )
 
 
@@ -125,3 +128,19 @@ def test_split_workflow_source_full_path():
     )
     assert repo == "acme/bigas"
     assert ref == "abc"
+
+
+def test_git_helpers_tolerate_missing_git_binary(monkeypatch, tmp_path: Path):
+    def _raise_missing_git(*_args, **_kwargs):
+        raise FileNotFoundError(2, "No such file or directory", "git")
+
+    monkeypatch.setattr(subprocess, "run", _raise_missing_git)
+    monkeypatch.delenv("BIGAS_WORKFLOW_SOURCE", raising=False)
+    monkeypatch.delenv("DEPLOY_GIT_SHA", raising=False)
+
+    assert get_git_origin_url(tmp_path) == ""
+    assert get_current_commit_sha(tmp_path) == ""
+    assert workflow_source_for_config({}, repo_dir=tmp_path) == ""
+
+    with pytest.raises(WorkflowSourceError):
+        resolve_workflow_source(repo_dir=tmp_path, env={})
