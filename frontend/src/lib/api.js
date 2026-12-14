@@ -503,6 +503,13 @@ export async function fetchCockpitAgents({ days = 7, signal } = {}) {
   return apiFetch(`/api/cockpit/agents${qs ? `?${qs}` : ''}`, { signal })
 }
 
+export async function fetchCockpitShipped({ days = 7, signal } = {}) {
+  const params = new URLSearchParams()
+  if (days != null) params.set('days', String(days))
+  const qs = params.toString()
+  return apiFetch(`/api/cockpit/shipped${qs ? `?${qs}` : ''}`, { signal })
+}
+
 export async function fetchCockpitHeartbeats() {
   return apiFetch('/api/cockpit/heartbeats')
 }

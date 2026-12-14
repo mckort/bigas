@@ -179,6 +179,7 @@ const OTHER_SERIES_LABEL = {
   by_app: 'Other apps',
   by_status: 'Other statuses',
   by_harness: 'Other clients',
+  by_kind: 'Other',
 }
 
 function stackedKeys(days, field) {

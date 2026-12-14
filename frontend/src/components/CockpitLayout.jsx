@@ -1440,7 +1440,17 @@ function WeekBreakdown({ kind, companyLabel, week, money, release, onOpenCard, o
   return null
 }
 
-function WeekTiles({ week, money, moneyError, marketing, onOpen, onOpenSocialPosts, onOpenSpend, onOpenAgents }) {
+function WeekTiles({
+  week,
+  money,
+  moneyError,
+  marketing,
+  onOpen,
+  onOpenSocialPosts,
+  onOpenSpend,
+  onOpenAgents,
+  onOpenShipped,
+}) {
   const tiles = []
   if (week) {
     const top = Object.entries(week.shipped_by_project || {})
@@ -1455,7 +1465,11 @@ function WeekTiles({ week, money, moneyError, marketing, onOpen, onOpenSocialPos
         label="Cards shipped, 7 days"
         value={week.shipped == null ? '…' : week.shipped}
         sub={week.shipped == null ? 'Loading…' : top || 'None yet'}
-        onClick={week.shipped == null ? undefined : () => onOpen('shipped')}
+        onClick={
+          week.shipped == null
+            ? undefined
+            : () => (onOpenShipped ? onOpenShipped() : onOpen('shipped'))
+        }
       />,
     )
     tiles.push(
@@ -3187,6 +3201,9 @@ export default function CockpitLayout({
               onOpenSpend={() => (onNavigate ? onNavigate('/cockpit/spend') : setDrawer({ type: 'breakdown', kind: 'ai' }))}
               onOpenAgents={() =>
                 onNavigate ? onNavigate('/cockpit/agents') : setDrawer({ type: 'breakdown', kind: 'agents' })
+              }
+              onOpenShipped={() =>
+                onNavigate ? onNavigate('/cockpit/shipped') : setDrawer({ type: 'breakdown', kind: 'shipped' })
               }
             />
           </Section>
