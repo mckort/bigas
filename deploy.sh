@@ -276,12 +276,14 @@ trap 'rm -f "$ENV_VARS_FILE"' EXIT
     done
 } >> "$ENV_VARS_FILE"
 
-SET_SECRETS_ARG="$(python3 -c "
+_SECRET_RESOLVE=$(mktemp)
+trap 'rm -f "$ENV_VARS_FILE" "$_SECRET_RESOLVE"' EXIT
+python3 -c "
 import os, sys
 from pathlib import Path
 sys.path.insert(0, '$(dirname "$0")')
 from bigas.cloud_run_secrets import resolve_set_secrets_pairs_for_deploy
-pairs, warnings = resolve_set_secrets_pairs_for_deploy(
+pairs, plain_names, warnings = resolve_set_secrets_pairs_for_deploy(
     os.environ,
     repo_root=Path('$(dirname "$0")'),
 )
@@ -293,14 +295,39 @@ for message in warnings:
 if sync_failed:
     sys.exit(1)
 print(','.join(pairs))
-")"
+print(','.join(plain_names))
+" > "$_SECRET_RESOLVE"
+SET_SECRETS_ARG="$(sed -n '1p' "$_SECRET_RESOLVE")"
+PLAIN_SECRET_FALLBACK="$(sed -n '2p' "$_SECRET_RESOLVE")"
+rm -f "$_SECRET_RESOLVE"
 
-LEGACY_PLAIN="$(python3 -c "
-import json, subprocess, sys
+if [ -n "$PLAIN_SECRET_FALLBACK" ]; then
+    # Missing Secret Manager secrets stay literals. --env-vars-file replaces
+    # plain env, so these must be in the file or the new revision drops them.
+    # json.dumps quoting keeps quotes, backslashes, and newlines valid YAML.
+    BIGAS_PLAIN_SECRET_KEYS="$PLAIN_SECRET_FALLBACK" python3 -c "
+import os, sys
+sys.path.insert(0, '$(dirname "$0")')
+from bigas.cloud_run_secrets import format_plain_secret_env_yaml
+sys.stdout.write(
+    format_plain_secret_env_yaml(
+        os.environ.get('BIGAS_PLAIN_SECRET_KEYS', ''),
+        os.environ,
+    )
+)
+" >> "$ENV_VARS_FILE"
+fi
+
+_CLEAR_RESOLVE=$(mktemp)
+trap 'rm -f "$ENV_VARS_FILE" "$_SECRET_RESOLVE" "$_CLEAR_RESOLVE"' EXIT
+BIGAS_DEPLOY_MOUNT_PAIRS="$SET_SECRETS_ARG" \
+BIGAS_DEPLOY_PLAIN_SECRETS="$PLAIN_SECRET_FALLBACK" \
+python3 -c "
+import json, os, subprocess, sys
 sys.path.insert(0, '$(dirname "$0")')
 from bigas.cloud_run_secrets import (
     container_env_from_service_describe,
-    plain_secret_env_violations,
+    env_names_to_clear_before_deploy,
 )
 service = '${CLOUD_RUN_SERVICE}'
 region = '${CLOUD_RUN_REGION}'
@@ -321,20 +348,47 @@ try:
     payload = json.loads(proc.stdout or '{}')
 except json.JSONDecodeError:
     sys.exit(0)
-violations = plain_secret_env_violations(container_env_from_service_describe(payload))
-print(','.join(violations))
-" 2>/dev/null || true)"
+mount_names = []
+for pair in (os.environ.get('BIGAS_DEPLOY_MOUNT_PAIRS') or '').split(','):
+    name = pair.split('=', 1)[0].strip()
+    if name:
+        mount_names.append(name)
+plain_names = [
+    name.strip()
+    for name in (os.environ.get('BIGAS_DEPLOY_PLAIN_SECRETS') or '').split(',')
+    if name.strip()
+]
+clear_plain, clear_secrets = env_names_to_clear_before_deploy(
+    container_env_from_service_describe(payload),
+    mount_names=mount_names,
+    plain_names=plain_names,
+)
+print(','.join(clear_plain))
+print(','.join(clear_secrets))
+" > "$_CLEAR_RESOLVE" 2>/dev/null || true
+CLEAR_PLAIN_VARS="$(sed -n '1p' "$_CLEAR_RESOLVE")"
+CLEAR_SECRET_VARS="$(sed -n '2p' "$_CLEAR_RESOLVE")"
+rm -f "$_CLEAR_RESOLVE"
 
-if [ -n "$LEGACY_PLAIN" ]; then
-    echo "🔐 Removing legacy plain env secrets from ${CLOUD_RUN_SERVICE}: ${LEGACY_PLAIN}"
-    # --no-traffic keeps the live revision serving. This update only drops plain
-    # secret env vars; the deploy below mounts --set-secrets, then update-traffic
-    # sends traffic to that revision.
-    gcloud run services update "$CLOUD_RUN_SERVICE" \
-        --project="$GOOGLE_PROJECT_ID" \
-        --region="$CLOUD_RUN_REGION" \
-        --no-traffic \
-        --remove-env-vars="$LEGACY_PLAIN"
+if [ -n "$CLEAR_PLAIN_VARS" ] || [ -n "$CLEAR_SECRET_VARS" ]; then
+    _cleared="${CLEAR_PLAIN_VARS}${CLEAR_PLAIN_VARS:+${CLEAR_SECRET_VARS:+,}}${CLEAR_SECRET_VARS}"
+    echo "🔐 Clearing Cloud Run env bindings that must change type on ${CLOUD_RUN_SERVICE}: ${_cleared}"
+    # --no-traffic keeps the live revision serving. Cloud Run rejects switching
+    # a name between a literal and a secret reference in one update. The deploy
+    # below sets the new type, then update-traffic sends traffic to that revision.
+    CLEAR_ARGS=(
+        gcloud run services update "$CLOUD_RUN_SERVICE"
+        --project="$GOOGLE_PROJECT_ID"
+        --region="$CLOUD_RUN_REGION"
+        --no-traffic
+    )
+    if [ -n "$CLEAR_PLAIN_VARS" ]; then
+        CLEAR_ARGS+=(--remove-env-vars="$CLEAR_PLAIN_VARS")
+    fi
+    if [ -n "$CLEAR_SECRET_VARS" ]; then
+        CLEAR_ARGS+=(--remove-secrets="$CLEAR_SECRET_VARS")
+    fi
+    "${CLEAR_ARGS[@]}"
 fi
 
 DEPLOY_ARGS=(

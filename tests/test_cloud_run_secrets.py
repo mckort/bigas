@@ -13,9 +13,13 @@ from bigas.cloud_run_secrets import (  # noqa: E402
     PORTFOLIO_SYNC_FAILED_WARNING,
     build_set_secrets_pairs,
     container_env_from_service_describe,
+    env_names_to_clear_before_deploy,
     filter_plain_env_yaml_line_keys,
+    format_plain_secret_env_yaml,
+    gcloud_secret_version_status,
     plain_secret_env_violations,
     resolve_set_secrets_pairs_for_deploy,
+    split_secret_mounts,
     sync_portfolio_file_to_secret,
 )
 from bigas.secret_manager_iam import service_account_has_secret_accessor  # noqa: E402
@@ -48,6 +52,121 @@ def test_build_set_secrets_pairs_env_value_and_force_mount_no_duplicate():
     assert pairs == [f"{PORTFOLIO_SECRET_ID}={PORTFOLIO_SECRET_ID}:latest"]
 
 
+def test_split_secret_mounts_keeps_missing_names_as_plain():
+    pairs = [
+        "GEMINI_API_KEY=GEMINI_API_KEY:latest",
+        "BIGAS_ACCESS_KEYS=BIGAS_ACCESS_KEYS:latest",
+        "OPENAI_API_KEY=OPENAI_API_KEY:latest",
+    ]
+
+    def status(secret_id):
+        if secret_id == "GEMINI_API_KEY":
+            return "present"
+        if secret_id == "OPENAI_API_KEY":
+            return "unverified"
+        return "missing"
+
+    mounts, plain, warnings = split_secret_mounts(pairs, status_for=status)
+    assert mounts == ["GEMINI_API_KEY=GEMINI_API_KEY:latest"]
+    assert plain == ["BIGAS_ACCESS_KEYS", "OPENAI_API_KEY"]
+    text = " ".join(warnings)
+    assert "BIGAS_ACCESS_KEYS" in text
+    assert "no latest version" in text
+    assert "OPENAI_API_KEY" in text
+    assert "Could not verify" in text
+
+
+def test_split_secret_mounts_skips_known_present_without_status_call():
+    called = []
+
+    def status(secret_id):
+        called.append(secret_id)
+        return "missing"
+
+    mounts, plain, warnings = split_secret_mounts(
+        [f"{PORTFOLIO_SECRET_ID}={PORTFOLIO_SECRET_ID}:latest"],
+        known_present={PORTFOLIO_SECRET_ID},
+        status_for=status,
+    )
+    assert mounts == [f"{PORTFOLIO_SECRET_ID}={PORTFOLIO_SECRET_ID}:latest"]
+    assert plain == []
+    assert warnings == []
+    assert called == []
+
+
+def test_env_names_to_clear_before_deploy_switches_type_only():
+    container_env = [
+        {"name": "BIGAS_ACCESS_KEYS", "valueFrom": {"secretKeyRef": {"name": "BIGAS_ACCESS_KEYS"}}},
+        {"name": "GEMINI_API_KEY", "value": "plain"},
+        {"name": "OPENAI_API_KEY", "value": "stay-plain"},
+        {"name": "PUBLIC", "value": "ok"},
+    ]
+    plain_clear, secret_clear = env_names_to_clear_before_deploy(
+        container_env,
+        mount_names={"GEMINI_API_KEY"},
+        plain_names={"BIGAS_ACCESS_KEYS"},
+    )
+    assert plain_clear == ["GEMINI_API_KEY"]
+    assert secret_clear == ["BIGAS_ACCESS_KEYS"]
+
+
+def test_gcloud_secret_version_status_classifies_not_found(monkeypatch):
+    import subprocess
+
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
+        return subprocess.CompletedProcess(cmd, 1, b"", b"ERROR: NOT_FOUND: Secret was not found.")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert gcloud_secret_version_status("acme", "BIGAS_ACCESS_KEYS") == "missing"
+    assert captured["cmd"][1] == "--quiet"
+    assert captured["kwargs"]["stdin"] is subprocess.DEVNULL
+    assert captured["kwargs"]["timeout"] == 30
+
+
+def test_gcloud_secret_version_status_present_discards_payload(monkeypatch):
+    import subprocess
+
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 0, b"super-secret", b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert gcloud_secret_version_status("acme", "GEMINI_API_KEY") == "present"
+
+
+def test_resolve_demotes_missing_secret_and_hides_values(tmp_path):
+    def status(secret_id):
+        if secret_id == "GEMINI_API_KEY":
+            return "present"
+        return "missing"
+
+    def fake_run_bytes(cmd):
+        return 1, b""
+
+    env = {
+        "GOOGLE_PROJECT_ID": "acme",
+        "BIGAS_PORTFOLIO_FILE": str(tmp_path / "missing.yaml"),
+        "GEMINI_API_KEY": "gemini-value",
+        "BIGAS_ACCESS_KEYS": "access-key-value",
+    }
+    pairs, plain, warnings = resolve_set_secrets_pairs_for_deploy(
+        env,
+        repo_root=tmp_path,
+        run_bytes=fake_run_bytes,
+        secret_status=status,
+    )
+    assert "GEMINI_API_KEY=GEMINI_API_KEY:latest" in pairs
+    assert all("BIGAS_ACCESS_KEYS" not in pair for pair in pairs)
+    assert "BIGAS_ACCESS_KEYS" in plain
+    text = " ".join(warnings)
+    assert "BIGAS_ACCESS_KEYS" in text
+    assert "access-key-value" not in text
+    assert "gemini-value" not in text
+
+
 def test_resolve_set_secrets_mounts_portfolio_when_secret_exists(tmp_path):
     calls: list[list[str]] = []
 
@@ -58,7 +177,7 @@ def test_resolve_set_secrets_mounts_portfolio_when_secret_exists(tmp_path):
         return 1, b""
 
     env = {"GOOGLE_PROJECT_ID": "acme", "BIGAS_PORTFOLIO_FILE": str(tmp_path / "missing.yaml")}
-    pairs, warnings = resolve_set_secrets_pairs_for_deploy(
+    pairs, _plain, warnings = resolve_set_secrets_pairs_for_deploy(
         env,
         repo_root=tmp_path,
         run_bytes=fake_run_bytes,
@@ -72,7 +191,7 @@ def test_resolve_set_secrets_warns_when_no_file_or_secret(tmp_path):
         return 1, b""
 
     env = {"GOOGLE_PROJECT_ID": "acme", "BIGAS_PORTFOLIO_FILE": str(tmp_path / "missing.yaml")}
-    pairs, warnings = resolve_set_secrets_pairs_for_deploy(
+    pairs, _plain, warnings = resolve_set_secrets_pairs_for_deploy(
         env,
         repo_root=tmp_path,
         run_bytes=fake_run_bytes,
@@ -102,7 +221,7 @@ def test_resolve_set_secrets_status_on_stderr_skips_repeat_access(tmp_path, caps
         "GOOGLE_SERVICE_ACCOUNT_EMAIL": "run@acme.iam.gserviceaccount.com",
         "BIGAS_PORTFOLIO_FILE": "bigas.portfolio.yaml",
     }
-    pairs, warnings = resolve_set_secrets_pairs_for_deploy(
+    pairs, _plain, warnings = resolve_set_secrets_pairs_for_deploy(
         env,
         repo_root=tmp_path,
         run=lambda cmd: 0,
@@ -123,17 +242,29 @@ def test_resolve_set_secrets_surfaces_portfolio_sync_failure(tmp_path, monkeypat
         "bigas.cloud_run_secrets.sync_portfolio_file_to_secret",
         lambda **kwargs: "failed",
     )
+    status_calls = []
+    byte_calls = []
+
+    def secret_status(secret_id):
+        status_calls.append(secret_id)
+        return "missing"
 
     def fake_run_bytes(cmd):
+        byte_calls.append(list(cmd))
         return 1, b""
 
-    pairs, warnings = resolve_set_secrets_pairs_for_deploy(
-        {"GOOGLE_PROJECT_ID": "acme"},
+    pairs, plain, warnings = resolve_set_secrets_pairs_for_deploy(
+        {"GOOGLE_PROJECT_ID": "acme", "GEMINI_API_KEY": "gemini-value"},
         repo_root=tmp_path,
         run_bytes=fake_run_bytes,
+        secret_status=secret_status,
     )
     assert warnings == [PORTFOLIO_SYNC_FAILED_WARNING]
-    assert PORTFOLIO_SECRET_ID not in ",".join(pairs)
+    assert pairs == []
+    assert plain == []
+    assert status_calls == []
+    assert byte_calls == []
+    assert "gemini-value" not in " ".join(warnings)
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "🔐" not in captured.out
@@ -149,7 +280,7 @@ def test_resolve_blank_portfolio_file_falls_back_to_default_name(tmp_path, monke
         return "unchanged"
 
     monkeypatch.setattr("bigas.cloud_run_secrets.sync_portfolio_file_to_secret", fake_sync)
-    pairs, warnings = resolve_set_secrets_pairs_for_deploy(
+    pairs, _plain, warnings = resolve_set_secrets_pairs_for_deploy(
         {"GOOGLE_PROJECT_ID": "acme", "BIGAS_PORTFOLIO_FILE": "  \t  "},
         repo_root=tmp_path,
     )
@@ -349,6 +480,31 @@ def test_plain_secret_env_violations_detects_value_not_value_from():
     ]
 
 
+def test_format_plain_secret_env_yaml_round_trips_special_characters():
+    import yaml
+
+    pem = "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n"
+    service_account = '{"private_key":"-----BEGIN-----\\nMIIE\\n","client_email":"a@b.c"}'
+    values = {
+        "X_CREDENTIALS_JSON": service_account,
+        "BIGAS_EMAIL_PASSWORD": pem,
+        "BIGAS_PORTFOLIO_CONFIG": "projects:\n  - key: BIG\n    name: \"quoted\"\n",
+        "GEMINI_API_KEY": "tok'en\"with\\slash",
+        "BIGAS_ACCESS_KEYS": "true",
+        "OPENAI_API_KEY": "1",
+        "ANTHROPIC_API_KEY": "null",
+        "GITHUB_TOKEN": "päss\u0001",
+        "JIRA_API_TOKEN": "",
+    }
+    text = format_plain_secret_env_yaml(",".join(values) + ",", values)
+    assert text.count("\n") == len(values)
+    assert yaml.safe_load(text) == values
+
+
+def test_format_plain_secret_env_yaml_skips_blank_keys():
+    assert format_plain_secret_env_yaml(", ,", {"GEMINI_API_KEY": "x"}) == ""
+
+
 def test_filter_plain_env_yaml_line_keys():
     lines = [
         'DEPLOYMENT_MODE: "standalone"\n',
@@ -401,6 +557,12 @@ def test_deploy_sh_legacy_cleanup_follows_the_service_being_deployed():
     assert "resolve_set_secrets_pairs_for_deploy" in text
     assert "message.startswith('ERROR:')" in text
     assert "sys.exit(1)" in text
+    assert "env_names_to_clear_before_deploy" in text
+    assert "PLAIN_SECRET_FALLBACK" in text
+    assert "format_plain_secret_env_yaml" in text
+    assert "allow_secret" not in text
+    assert "--remove-secrets" in text
+    assert "--remove-env-vars" in text
 
 
 def test_dockerignore_excludes_portfolio_and_env():
