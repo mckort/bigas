@@ -528,7 +528,7 @@ def okr_dashboard():
 @require_chat_auth
 def okr_evaluate_objective(ticket_id: str):
     """On-demand OKR evaluate: briefing, next steps, and optional new To Do cards."""
-    from bigas.okr.engine import run_okr_in_progress
+    from bigas.okr.engine import okr_evaluate_block_reason, run_okr_in_progress
     from bigas.okr.model import is_objective
     from bigas.tickets.store import get_ticket_store
 
@@ -542,6 +542,9 @@ def okr_evaluate_objective(ticket_id: str):
         return jsonify({"error": "Forbidden"}), 403
     if not is_objective(ticket):
         return jsonify({"error": "Not an Objective"}), 400
+    blocked = okr_evaluate_block_reason(ticket)
+    if blocked:
+        return jsonify({"error": blocked, "ok": False}), 400
     try:
         result = run_okr_in_progress(
             ticket,

@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
+from bigas.llm.limits import uses_gemini_thinking_level
 from bigas.okr.epic_prompts import (
     IN_PROGRESS_EPIC_SYSTEM_PROMPT,
     PLAN_EPIC_SYSTEM_PROMPT,
@@ -839,15 +840,17 @@ def run_goal_loop(
     max_turns: Optional[int] = None,
     thinking_budget: Optional[int] = None,
     thinking_level: Optional[str] = None,
+    raise_llm_errors: bool = False,
 ) -> GoalLoopResult:
     """Run the tool loop (or one-shot JSON if the model does not call tools)."""
     session = _Session(snapshot)
     tools = tools_for_phase(snapshot.phase, kind=snapshot.kind)
     turns = max_turns if max_turns is not None else max_turns_from_env()
     extra: Dict[str, Any] = {}
-    if str(model or "").lower().startswith("gemini"):
+    model_key = str(model or "").strip().lower().removeprefix("models/")
+    if model_key.startswith("gemini"):
         level = str(thinking_level or "").strip()
-        if level:
+        if level and uses_gemini_thinking_level(model_key):
             extra["thinking_level"] = level
         elif thinking_budget is not None:
             extra["thinking_budget"] = thinking_budget
@@ -901,6 +904,8 @@ def run_goal_loop(
                 messages.append({"role": "user", "content": NUDGE_WRITE})
                 trace.append("nudge-error")
                 continue
+            if raise_llm_errors:
+                raise
             break
         used_llm = True
         calls: Sequence[ToolCall] = completion.tool_calls or ()

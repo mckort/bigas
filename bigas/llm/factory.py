@@ -58,8 +58,8 @@ def _resolve_model_name(*, feature: str, explicit_model: Optional[str] = None) -
     feature_default = (FEATURE_DEFAULT_MODELS.get(feature) or "").strip() or None
     return (
         _env_model(feature_env)
-        or feature_default
         or _env_model("LLM_MODEL")
+        or feature_default
         or DEFAULT_LLM_MODEL
     )
 
@@ -101,7 +101,8 @@ def get_llm_client(
       1. explicit_model (e.g. request body llm_model)
       2. per-feature env override
       3. LLM_MODEL (provider-agnostic)
-      4. hard-coded default "gemini-3.1-pro-preview"
+      4. per-feature default (FEATURE_DEFAULT_MODELS), when one is set
+      5. hard-coded default "gemini-3.1-pro-preview"
 
     Optional openai_api_key / gemini_api_key / anthropic_api_key override env
     (e.g. for per-tenant keys in SaaS). Claude models (``claude-*``) use ``ANTHROPIC_API_KEY``.

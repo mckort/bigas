@@ -45,6 +45,32 @@ def _phase_for_status(status: str) -> Optional[str]:
     return goal_phase_for_status(status)
 
 
+def okr_evaluate_block_reason(ticket: Dict[str, Any]) -> Optional[str]:
+    """Why on-demand Evaluate must not run. None when the Objective is in progress with KRs."""
+    status = str((ticket or {}).get("status") or "").strip()
+    if _phase_for_status(status) != "in_progress":
+        shown = status or "unset"
+        return f"Evaluate only runs on In Progress Objectives (current status: {shown})."
+    if not normalize_key_results((ticket or {}).get("key_results")):
+        return "Evaluate needs at least one Key Result."
+    return None
+
+
+def _evaluate_failure(key: str, error: str, *, model: str = "") -> Dict[str, Any]:
+    return {
+        "ok": False,
+        "error": error,
+        "handler": "okr_evaluate",
+        "issue_key": key,
+        "phase": "",
+        "started": [],
+        "tasks_created": [],
+        "next_steps": [],
+        "briefing": "",
+        "model": model,
+    }
+
+
 def _comment(store, ticket_id: str, body: str) -> None:
     store.add_comment(ticket_id, f"{BIGAS_COMMENT_MARKER} {body}", author_name="Bigas")
 
@@ -147,6 +173,10 @@ def run_okr_in_progress(
     key = ticket.get("key") or ""
     feature = (llm_feature or "okr_plan").strip() or "okr_plan"
     is_evaluate = feature == "okr_evaluate"
+    if is_evaluate:
+        blocked = okr_evaluate_block_reason(ticket)
+        if blocked:
+            return _evaluate_failure(key, blocked)
     key_results = normalize_key_results(ticket.get("key_results"))
     children = store.list_tickets_for_parent(key)
     linked = [t for t in children if not is_mechanical_okr_task(t, key_results)]
@@ -211,9 +241,13 @@ def run_okr_in_progress(
                 [dict(kr) for kr in key_results],
                 refresh_updates,
             )
+            from bigas.llm.limits import uses_gemini_thinking_level
+
             loop_kwargs: Dict[str, Any] = {"model": model_name}
             if is_evaluate:
-                loop_kwargs["thinking_level"] = "HIGH"
+                loop_kwargs["raise_llm_errors"] = True
+                if uses_gemini_thinking_level(model_name):
+                    loop_kwargs["thinking_level"] = "HIGH"
             looped = run_goal_loop(
                 client,
                 snapshot=snapshot_from_okr(
@@ -286,8 +320,14 @@ def run_okr_in_progress(
             extra_briefing = looped.briefing or ""
         else:
             key_results = apply_current_updates(key_results, refresh_updates)
-    except Exception:
+    except Exception as exc:
         logger.warning("OKR in-progress goal loop failed for %s", key, exc_info=True)
+        if is_evaluate:
+            return _evaluate_failure(
+                key,
+                str(exc) or "OKR evaluate failed",
+                model=model_name,
+            )
         extra_briefing = ""
         key_results = apply_current_updates(key_results, refresh_updates)
     expected = expected_progress(
