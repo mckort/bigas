@@ -218,15 +218,13 @@ def pof_project_key() -> str:
 
 
 def vfa_ticket_key() -> str:
-    """Board ticket for the content PR. Env wins; otherwise the mapped project key."""
-    explicit = (os.environ.get("POF_BLOG_VFA_TICKET") or "").strip()
-    return explicit or vfa_project_key()
+    """Board ticket for the content PR (mapped portfolio project key)."""
+    return vfa_project_key()
 
 
 def pof_ticket_key() -> str:
-    """Board ticket for the allowlist PR. Env wins; otherwise the mapped project key."""
-    explicit = (os.environ.get("POF_BLOG_POF_TICKET") or "").strip()
-    return explicit or pof_project_key()
+    """Board ticket for the allowlist PR (mapped portfolio project key)."""
+    return pof_project_key()
 
 
 def passorfund_mcp_configured() -> bool:

@@ -343,8 +343,6 @@ def test_pr_base_uses_repo_map_not_example_keys(monkeypatch):
         "passorfund_blog.passorfund_case_blog.lookup_board_release_defaults",
         _lookup,
     )
-    monkeypatch.delenv("POF_BLOG_VFA_TICKET", raising=False)
-    monkeypatch.delenv("POF_BLOG_POF_TICKET", raising=False)
     assert resolve_vfa_pr_base() == "staging-1.0.0"
     assert seen["key"] == "VFA"
     assert vfa_ticket_key() == "VFA"
@@ -356,8 +354,6 @@ def test_pr_base_uses_repo_map_not_example_keys(monkeypatch):
     assert resolve_pof_pr_base(_Client()) == "staging-1.0.0"
     assert seen["key"] == "POF"
     assert pof_ticket_key() == "POF"
-    monkeypatch.setenv("POF_BLOG_VFA_TICKET", "BOARD-9")
-    assert vfa_ticket_key() == "BOARD-9"
 
     monkeypatch.setattr(
         "passorfund_blog.passorfund_case_blog.VFA_REPO",

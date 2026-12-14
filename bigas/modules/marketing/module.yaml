@@ -55,35 +55,11 @@ env:
     example: ''
     help: ''
     where_to_get: ''
-  - name: KOF_VFA_MCP_TOKEN
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: KOF_VFA_MCP_URL
-    example: ''
-    help: ''
-    where_to_get: ''
   - name: LINKEDIN_ACCESS_TOKEN
     example: ''
     help: ''
     where_to_get: ''
   - name: LINKEDIN_VERSION
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: PASSORFUND_SITE_URL
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: POF_BLOG_POF_TICKET
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: POF_BLOG_VFA_TICKET
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: POF_GITHUB_REPO
     example: ''
     help: ''
     where_to_get: ''
@@ -157,14 +133,6 @@ env:
     help: ''
     where_to_get: ''
   - name: TARGET_KEYWORDS
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: VFA_PASSORFUND_MCP_TOKEN
-    example: ''
-    help: ''
-    where_to_get: ''
-  - name: VFA_PASSORFUND_MCP_URL
     example: ''
     help: ''
     where_to_get: ''
