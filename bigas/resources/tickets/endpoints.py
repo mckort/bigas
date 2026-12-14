@@ -898,7 +898,12 @@ def cockpit_shipped():
         return jsonify({"error": "days must be an integer"}), 400
     if days < 1 or days > MAX_DAYS:
         return jsonify({"error": f"days must be between 1 and {MAX_DAYS}"}), 400
-    return jsonify(shipped_dashboard(user_id=g.chat_user["uid"], days=days))
+    try:
+        payload = shipped_dashboard(user_id=g.chat_user["uid"], days=days)
+    except Exception:
+        logger.exception("Shipped dashboard could not load boards or tickets")
+        return jsonify({"error": "Could not load shipped cards"}), 500
+    return jsonify(payload)
 
 
 @tickets_bp.route("/api/cockpit/sign-off", methods=["POST"])

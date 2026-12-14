@@ -14,7 +14,7 @@ os.environ.setdefault("CHAT_AUTH_MODE", "dev")
 os.environ.setdefault("CHAT_DEV_TOKEN", "test-dev-token")
 
 from app import create_app
-from bigas.cockpit_shipped_dashboard import assignee_kind, summarize_shipped_cards
+from bigas.cockpit_shipped_dashboard import assignee_kind, shipped_dashboard, summarize_shipped_cards
 from bigas.tickets import store as ticket_store_module
 from bigas.tickets.release_store import reset_release_store_for_tests
 
@@ -134,3 +134,112 @@ def test_cockpit_shipped_returns_empty_window(client):
     assert body["shipped_unassigned"] == 0
     assert body["cards"] == []
     assert len(body["series"]["days"]) == 7
+    assert _series_total(body) == body["shipped"]
+
+
+def _series_total(summary):
+    return sum(sum(day["by_project"].values()) for day in summary["series"]["days"])
+
+
+def _ticket(key, ticket_id, updated, done):
+    return {
+        "ticket_id": ticket_id,
+        "key": key,
+        "title": key,
+        "issue_type": "Task",
+        "status": "Done",
+        "updated_at": updated.isoformat(),
+        "done_at": done.isoformat(),
+    }
+
+
+def test_series_buckets_updated_at_not_older_shipped_at():
+    now = datetime(2026, 12, 14, 15, 0, tzinfo=timezone.utc)
+    cards = [
+        {
+            "key": "BIG-9",
+            "project_key": "BIG",
+            "status": "Done",
+            "shipped_at": datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc).isoformat(),
+            "updated_at": datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc).isoformat(),
+            "assignee": {"type": "bot", "id": "hook"},
+        }
+    ]
+    summary = summarize_shipped_cards(cards, days=7, now=now)
+    assert summary["shipped"] == 1
+    last = summary["series"]["days"][-1]
+    assert last["date"] == "2026-12-14"
+    assert last["by_project"].get("BIG") == 1
+    assert last["by_kind"].get("Unassigned") == 1
+    assert _series_total(summary) == summary["shipped"]
+
+
+def test_shipped_dashboard_window_matches_series(monkeypatch):
+    now = datetime(2026, 12, 14, 15, 0, tzinfo=timezone.utc)
+    # Rolling 7*24h would start Dec 7 15:00. The series starts Dec 8 00:00 UTC.
+    gap = datetime(2026, 12, 7, 18, 0, tzinfo=timezone.utc)
+    in_window = datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc)
+    bumped_update = datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc)
+    old_done = datetime(2026, 12, 1, 8, 0, tzinfo=timezone.utc)
+    prior_only = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+    boards = [{"board_id": "b1", "project_key": "BIG"}]
+    tickets = {
+        "b1": [
+            _ticket("BIG-1", "t1", gap, gap),
+            _ticket("BIG-2", "t2", in_window, in_window),
+            _ticket("BIG-3", "t3", bumped_update, old_done),
+            _ticket("BIG-4", "t4", prior_only, prior_only),
+        ]
+    }
+
+    class _Service:
+        def list_boards(self, user_id):
+            return boards
+
+    monkeypatch.setattr("bigas.tickets.service.TicketService", _Service)
+    monkeypatch.setattr(
+        "bigas.cockpit._load_board_tickets",
+        lambda service, loaded, user_id: tickets,
+    )
+    monkeypatch.setattr("bigas.tickets.releases.list_releases", lambda key: [])
+
+    summary = shipped_dashboard(user_id="user-1", days=7, now=now)
+    assert {card["key"] for card in summary["cards"]} == {"BIG-2", "BIG-3"}
+    assert summary["shipped"] == 2
+    assert summary["shipped_prior"] == 2
+    assert _series_total(summary) == summary["shipped"]
+    assert summary["series"]["days"][0]["date"] == "2026-12-08"
+    assert summary["series"]["days"][0]["by_project"].get("BIG") == 1
+    assert summary["series"]["days"][-1]["date"] == "2026-12-14"
+    assert summary["series"]["days"][-1]["by_project"].get("BIG") == 1
+    assert summary["start"].startswith("2026-12-08")
+
+
+def test_cockpit_shipped_reports_board_load_failure(client, monkeypatch):
+    class _Boom:
+        def list_boards(self, user_id):
+            raise RuntimeError("board store down")
+
+    monkeypatch.setattr("bigas.tickets.service.TicketService", _Boom)
+    resp = client.get("/api/cockpit/shipped?days=7", headers=_auth())
+    assert resp.status_code == 500
+    body = resp.get_json()
+    assert body["error"] == "Could not load shipped cards"
+    assert "shipped" not in body
+
+
+def test_cockpit_shipped_reports_ticket_load_failure(client, monkeypatch):
+    class _Boards:
+        def list_boards(self, user_id):
+            return [{"board_id": "b1", "project_key": "BIG"}]
+
+    def _boom(service, boards, user_id):
+        raise RuntimeError("ticket store down")
+
+    monkeypatch.setattr("bigas.tickets.service.TicketService", _Boards)
+    monkeypatch.setattr("bigas.cockpit._load_board_tickets", _boom)
+    resp = client.get("/api/cockpit/shipped?days=7", headers=_auth())
+    assert resp.status_code == 500
+    body = resp.get_json()
+    assert body["error"] == "Could not load shipped cards"
+    assert "shipped" not in body

@@ -1,9 +1,11 @@
-"""Cockpit Cards shipped dashboard: throughput rollups for the last N days.
+"""Cockpit Cards shipped dashboard: throughput rollups for the last N calendar days.
 
-``GET /api/cockpit/shipped`` loads this. Cards that sit in Done or Final approval
-and were last updated in the window count as shipped (same rule as the This week
-tile). Prior-window totals power the WoW change. Cycle medians use stamps on
-those shipped cards when present.
+``GET /api/cockpit/shipped`` loads this. Cards in Done or Final approval whose
+``updated_at`` falls in the window count as shipped (same status rule as the
+This week tile). The window is the calendar days in ``series.days``, from UTC
+midnight through the end of today, and daily buckets use that same stamp.
+Prior-window totals power the WoW change. Cycle medians use stamps on those
+shipped cards when present.
 """
 from __future__ import annotations
 
@@ -42,8 +44,22 @@ def _parse_time(value: Any) -> Optional[datetime]:
     return dt.astimezone(timezone.utc)
 
 
-def _day_key(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).date().isoformat()
+def _as_utc(now: datetime) -> datetime:
+    if now.tzinfo is None:
+        return now.replace(tzinfo=timezone.utc)
+    return now.astimezone(timezone.utc)
+
+
+def _window_start(now: datetime, days: int) -> datetime:
+    """UTC midnight of the first calendar day in the N-day series."""
+    now = _as_utc(now)
+    return (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _window_end(now: datetime) -> datetime:
+    """Exclusive end: UTC midnight after the series' last calendar day."""
+    now = _as_utc(now)
+    return (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 def assignee_kind(assignee: Any) -> str:
@@ -176,9 +192,8 @@ def summarize_shipped_cards(
 ) -> Dict[str, Any]:
     """Roll up shipped cards into chart-ready rows and a daily series."""
     days = max(1, min(int(days or DEFAULT_DAYS), MAX_DAYS))
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
-    start = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    now = _as_utc(now)
+    start = _window_start(now, days)
 
     by_project: Dict[str, int] = defaultdict(int)
     by_kind: Dict[str, int] = defaultdict(int)
@@ -217,7 +232,8 @@ def summarize_shipped_cards(
         project_counts: Dict[str, int] = defaultdict(int)
         kind_counts: Dict[str, int] = defaultdict(int)
         for card in cards:
-            stamp = _parse_time(card.get("shipped_at") or card.get("updated_at"))
+            # Same stamp as collection, so a counted card always lands on a series day.
+            stamp = _parse_time(card.get("updated_at"))
             if stamp is None or stamp.date() != day:
                 continue
             project = str(card.get("project_key") or "").strip().upper() or "—"
@@ -282,22 +298,11 @@ def shipped_dashboard(
     from bigas.tickets.service import TicketService
 
     days = max(1, min(int(days or DEFAULT_DAYS), MAX_DAYS))
-    now = now or datetime.now(timezone.utc)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
+    now = _as_utc(now or datetime.now(timezone.utc))
 
     service = TicketService()
-    try:
-        boards = service.list_boards(user_id)
-    except Exception:
-        logger.warning("Shipped dashboard could not list boards", exc_info=True)
-        boards = []
-
-    try:
-        tickets_by_board = _load_board_tickets(service, boards, user_id)
-    except Exception:
-        logger.warning("Shipped dashboard could not list tickets", exc_info=True)
-        tickets_by_board = {}
+    boards = service.list_boards(user_id)
+    tickets_by_board = _load_board_tickets(service, boards, user_id)
 
     board_keys = {
         (board.get("project_key") or "").strip().upper()
@@ -321,15 +326,15 @@ def shipped_dashboard(
             logger.warning("Shipped dashboard could not list releases for %s", key, exc_info=True)
             releases_by_project[key] = None
 
-    window = timedelta(days=days)
-    since = now - window
-    prior_since = now - (window * 2)
-    cards = _collect_shipped_cards(boards, tickets_by_board, since=since, until=None)
+    start = _window_start(now, days)
+    until = _window_end(now)
+    prior_since = start - timedelta(days=days)
+    cards = _collect_shipped_cards(boards, tickets_by_board, since=start, until=until)
     prior_cards = _collect_shipped_cards(
-        boards, tickets_by_board, since=prior_since, until=since
+        boards, tickets_by_board, since=prior_since, until=start
     )
     releases = _releases_in_window(
-        releases_by_project, tickets_by_project, since=since
+        releases_by_project, tickets_by_project, since=start
     )
     return summarize_shipped_cards(
         cards,
