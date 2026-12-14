@@ -131,7 +131,11 @@ if [ -n "$GA4_PROPERTY_ID" ]; then
 else
     echo "📊 GA4 Property ID: (not set)"
 fi
-echo "🤖 OpenAI API Key: ${OPENAI_API_KEY:0:20}..."
+if [ -n "${OPENAI_API_KEY:-}" ]; then
+    echo "🤖 OpenAI API Key: set"
+else
+    echo "🤖 OpenAI API Key: not set"
+fi
 echo "☁️  Google Project ID: $GOOGLE_PROJECT_ID"
 echo "🔐 Service Account: $GOOGLE_SERVICE_ACCOUNT_EMAIL"
 echo "🐳 Docker Repo: $DOCKER_REPO"
