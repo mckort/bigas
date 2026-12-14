@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   createTicket,
   deleteTicket,
@@ -275,6 +275,21 @@ function KeyResultPanel({ objective, kr, user, onClose, onReload, onShowOnBoard 
   )
 }
 
+function objectiveGoalPhase(status) {
+  const key = String(status || '').trim().toLowerCase()
+  if (!key) return ''
+  if (key === 'research' || key === 'research and describe (ai)' || key.includes('research')) return 'research'
+  if (key === 'plan' || key === 'design and plan (ai)' || key.includes('plan') || key.includes('design')) return 'plan'
+  if (key === 'in progress' || key === 'in progress (ai)' || key.includes('in progress')) return 'in_progress'
+  return ''
+}
+
+function canEvaluateObjective(objective) {
+  if (!objective?.ticket_id) return false
+  if (objectiveGoalPhase(objective.status) !== 'in_progress') return false
+  return (objective.key_results || []).length > 0
+}
+
 function KeyResultRow({ objective, kr, onOpenKr, onOpenBoard }) {
   const [expanded, setExpanded] = useState(false)
   const openTickets = openTicketsForKr(kr)
@@ -333,7 +348,7 @@ function KeyResultRow({ objective, kr, onOpenKr, onOpenBoard }) {
                 type="button"
                 key={ticket.key || ticket.ticket_id}
                 onClick={() => onOpenBoard(objective, kr)}
-                className="w-full text-left rounded-md px-2 py-1.5 hover:bg-elevated transition-colors min-h-[40px]"
+                className="w-full text-left rounded-md px-2 py-1.5 hover:bg-elevated transition-colors min-h-[44px]"
               >
                 <span className="font-mono text-[11px] text-muted">{ticket.key}</span>
                 <span className="text-sm ml-2">{ticket.title}</span>
@@ -355,8 +370,10 @@ function ObjectiveCard({
   onDelete,
   onEvaluate,
   evaluating,
+  evaluateLocked,
   evaluateNote,
 }) {
+  const eligible = canEvaluateObjective(objective)
   return (
     <article
       id={`objective-${objective.key}`}
@@ -441,7 +458,8 @@ function ObjectiveCard({
         <button
           type="button"
           onClick={() => onEvaluate(objective)}
-          disabled={evaluating || !objective.ticket_id}
+          disabled={evaluateLocked || !eligible}
+          title={eligible ? undefined : 'Evaluate runs on In Progress Objectives that have Key Results.'}
           className="text-xs px-3 py-2 rounded-lg border border-border min-h-[44px] bg-elevated hover:bg-surface transition-colors duration-150 disabled:opacity-50"
         >
           {evaluating ? 'Evaluating…' : 'Evaluate'}
@@ -465,20 +483,34 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
   const [activeKr, setActiveKr] = useState(null)
   const [pendingDelete, setPendingDelete] = useState(null)
   const [deleting, setDeleting] = useState(false)
-  const [evaluatingKey, setEvaluatingKey] = useState('')
+  const [evaluatingId, setEvaluatingId] = useState('')
   const [evaluateNotes, setEvaluateNotes] = useState({})
+  const mountedRef = useRef(true)
+  const evaluatingRef = useRef('')
 
   const load = async () => {
+    if (!mountedRef.current) return null
     setError('')
     const payload = await fetchObjectives()
+    if (!mountedRef.current) return null
     setData(payload)
     return payload
   }
 
   useEffect(() => {
+    mountedRef.current = true
     load()
-      .catch((err) => setError(err.message || 'Could not load objectives'))
-      .finally(() => setLoading(false))
+      .catch((err) => {
+        if (!mountedRef.current) return
+        setError(err.message || 'Could not load objectives')
+      })
+      .finally(() => {
+        if (!mountedRef.current) return
+        setLoading(false)
+      })
+    return () => {
+      mountedRef.current = false
+    }
   }, [])
 
   useEffect(() => {
@@ -523,27 +555,32 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
   }
 
   const handleEvaluate = async (objective) => {
-    if (!objective?.ticket_id || evaluatingKey) return
-    setEvaluatingKey(objective.key)
+    const ticketId = objective?.ticket_id
+    if (!ticketId || evaluatingRef.current || !canEvaluateObjective(objective)) return
+    evaluatingRef.current = ticketId
+    setEvaluatingId(ticketId)
     setError('')
-    setEvaluateNotes((prev) => ({ ...prev, [objective.key]: '' }))
+    setEvaluateNotes((prev) => ({ ...prev, [ticketId]: '' }))
     try {
-      const result = await evaluateObjective(objective.ticket_id)
+      const result = await evaluateObjective(ticketId)
+      if (!mountedRef.current) return
       const created = result?.tasks_created || []
       const createdKeys = created.map((row) => row.key).filter(Boolean)
       const note = createdKeys.length
         ? `Evaluate done. Opened ${createdKeys.length} To Do: ${createdKeys.join(', ')}.`
         : 'Evaluate done. No new To Do cards (WIP cap or no new steps).'
-      setEvaluateNotes((prev) => ({ ...prev, [objective.key]: note }))
+      setEvaluateNotes((prev) => ({ ...prev, [ticketId]: note }))
       await load()
     } catch (err) {
+      if (!mountedRef.current) return
       setError(err.message || 'Evaluate failed')
       setEvaluateNotes((prev) => ({
         ...prev,
-        [objective.key]: err.message || 'Evaluate failed',
+        [ticketId]: err.message || 'Evaluate failed',
       }))
     } finally {
-      setEvaluatingKey('')
+      if (evaluatingRef.current === ticketId) evaluatingRef.current = ''
+      if (mountedRef.current) setEvaluatingId('')
     }
   }
 
@@ -689,8 +726,9 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
                   onDiscuss={discuss}
                   onDelete={setPendingDelete}
                   onEvaluate={handleEvaluate}
-                  evaluating={evaluatingKey === objective.key}
-                  evaluateNote={evaluateNotes[objective.key] || ''}
+                  evaluating={evaluatingId === objective.ticket_id}
+                  evaluateLocked={Boolean(evaluatingId)}
+                  evaluateNote={evaluateNotes[objective.ticket_id] || ''}
                 />
               ))}
             </div>
