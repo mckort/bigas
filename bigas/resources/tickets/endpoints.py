@@ -885,6 +885,22 @@ def cockpit_agents():
     return jsonify(agents_dashboard(days=days))
 
 
+@tickets_bp.route("/api/cockpit/shipped", methods=["GET"])
+@require_chat_auth
+def cockpit_shipped():
+    """Cards shipped rollups for the cockpit Cards shipped page."""
+    from bigas.cockpit_shipped_dashboard import DEFAULT_DAYS, MAX_DAYS, shipped_dashboard
+
+    raw_days = request.args.get("days")
+    try:
+        days = int(raw_days) if raw_days not in (None, "") else DEFAULT_DAYS
+    except (TypeError, ValueError):
+        return jsonify({"error": "days must be an integer"}), 400
+    if days < 1 or days > MAX_DAYS:
+        return jsonify({"error": f"days must be between 1 and {MAX_DAYS}"}), 400
+    return jsonify(shipped_dashboard(user_id=g.chat_user["uid"], days=days))
+
+
 @tickets_bp.route("/api/cockpit/sign-off", methods=["POST"])
 @require_chat_auth
 def cockpit_sign_off():

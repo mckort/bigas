@@ -35,6 +35,8 @@ The cockpit **AI and cloud spend** tile opens `/cockpit/spend`: pie charts by bo
 
 The cockpit **Agents** tile opens `/cockpit/agents`: MCP analytics (calls by status/harness/tool, latency, missing capabilities) from `GET /api/cockpit/agents`, plus outside-agent status and internal agent cost/time from money.
 
+The cockpit **Cards shipped** tile opens `/cockpit/shipped`: throughput for Done / Final approval cards (by project, human/AI/unassigned, assignee, reporter), daily series, releases in the window, and a filterable feed from `GET /api/cockpit/shipped`.
+
 ### Board project attribution (`by_project`)
 
 Each event is mapped to a board key (or `SHARED_VM`):

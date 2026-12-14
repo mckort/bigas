@@ -31,7 +31,7 @@ Four surfaces, one loop ([docs/getting-started.md](docs/getting-started.md)):
 
 | Surface | Where | Role |
 |---|---|---|
-| **Cockpit** | `/` | Needs you, AI working, Ship cards, weekly summary |
+| **Cockpit** | `/` | Needs you, AI working, Ship cards, weekly summary (Cards shipped, Agents, and AI spend dashboards) |
 | **Board** | `/board` | Kanban + AI columns (research → plan → implement → PR) |
 | **Chat** | `/chat` | Chief of Staff + specialists (Product, CTO, CFO, DevOps, Marketing) |
 | **Objectives** | `/objectives` | Optional OKRs ([optional areas](docs/reference/optional-areas.md)) |

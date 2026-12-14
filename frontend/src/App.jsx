@@ -8,6 +8,7 @@ import LearningsLayout from './components/LearningsLayout'
 import SocialPostsLayout from './components/SocialPostsLayout'
 import CockpitLayout from './components/CockpitLayout'
 import AgentsDashboard from './components/cockpit/AgentsDashboard'
+import ShippedDashboard from './components/cockpit/ShippedDashboard'
 import SpendDashboard from './components/cockpit/SpendDashboard'
 import AgentSettings from './components/AgentSettings'
 import MobileNav from './components/MobileNav'
@@ -262,6 +263,16 @@ export default function App() {
             onBack={() => navigateTo('/cockpit')}
             onOpenSettings={openSettings}
             onLogout={handleLogout}
+          />
+        ) : locationPath === '/cockpit/shipped' || locationPath.startsWith('/cockpit/shipped/') ? (
+          <ShippedDashboard
+            onBack={() => navigateTo('/cockpit')}
+            onOpenSettings={openSettings}
+            onLogout={handleLogout}
+            onOpenCard={(card) => {
+              if (!card?.key) return
+              switchView('board', `/board?ticket=${encodeURIComponent(card.key)}`)
+            }}
           />
         ) : (
           <CockpitLayout
