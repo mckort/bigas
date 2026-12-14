@@ -173,6 +173,10 @@ def create_app():
     app.config["BIGAS_ACTIVE_MODULES"] = sorted(active_modules)
     logger.info("Active Bigas modules: %s", active_module_list(active_modules))
 
+    from bigas.plugins.loader import log_loaded_plugins
+
+    log_loaded_plugins()
+
     with app.app_context():
         register_module_blueprints(app, active_modules)
         from bigas.auth.endpoints import local_auth_bp

@@ -25,6 +25,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY --chown=bigas:bigas app.py openapi.json ./
 COPY --chown=bigas:bigas bigas/ ./bigas/
+COPY --chown=bigas:bigas plugins/ ./plugins/
 COPY --from=frontend-build --chown=bigas:bigas /frontend/dist ./frontend/dist
 
 USER bigas

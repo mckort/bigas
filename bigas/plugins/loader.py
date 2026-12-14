@@ -138,3 +138,21 @@ def list_plugin_manifest_dirs() -> List[Path]:
         if child.is_dir() and (child / "module.yaml").is_file():
             out.append(child)
     return out
+
+
+def log_loaded_plugins() -> None:
+    """Emit an INFO log of plugin module names discovered under the plugins root."""
+    dirs = list_plugin_manifest_dirs()
+    if not dirs:
+        logger.info("Loaded plugins: none")
+        return
+    from bigas.modules.registry import ManifestValidationError, load_manifest
+
+    names: List[str] = []
+    for directory in dirs:
+        try:
+            manifest = load_manifest(directory / "module.yaml")
+            names.append(manifest.name)
+        except ManifestValidationError:
+            names.append(directory.name)
+    logger.info("Loaded plugins: %s", ", ".join(sorted(names)))
