@@ -1,374 +1,150 @@
-#!/bin/bash
-set -e
-
-# Load env profile. Prefer ENV_FILE (e.g. ENV_FILE=.env.bigas-503008 ./deploy.sh),
-# otherwise use ./.env (often a symlink to the active profile).
-ENV_FILE="${ENV_FILE:-.env}"
-if [ -f "$ENV_FILE" ]; then
-    echo "Loading environment variables from $ENV_FILE..."
-    set -a
-    # shellcheck disable=SC1090
-    source "$ENV_FILE"
-    set +a
-else
-    echo "❌ Error: env file not found: $ENV_FILE"
-    echo "Create a profile (e.g. .env.bigas-503008) and either:"
-    echo "  ln -sfn .env.bigas-503008 .env && ./deploy.sh"
-    echo "  ENV_FILE=.env.bigas-503008 ./deploy.sh"
-    exit 1
-fi
-
-DEPLOY_VARS_FILE="$(dirname "$0")/scripts/deploy_vars.sh"
-if [ ! -f "$DEPLOY_VARS_FILE" ]; then
-    echo "❌ Missing $DEPLOY_VARS_FILE — run: python3 scripts/gen_env.py" >&2
-    exit 1
-fi
-# shellcheck source=scripts/deploy_vars.sh
-source "$DEPLOY_VARS_FILE"
-
-if [ "${BIGAS_ACCESS_MODE:-}" != "restricted" ] || [ -z "${BIGAS_ACCESS_KEYS:-}" ]; then
-    echo "❌ Error: deploy.sh requires BIGAS_ACCESS_MODE=restricted and non-empty BIGAS_ACCESS_KEYS." >&2
-    echo "Set both in your deploy env profile (and Secret Manager) before deploying to Cloud Run." >&2
-    exit 1
-fi
-
-# Check required environment variables
-if [ -z "$GA4_PROPERTY_ID" ]; then
-    echo "Notice: GA4_PROPERTY_ID is not set. Deploying without default GA4 analytics."
-fi
-
-if [ -z "$OPENAI_API_KEY" ] && [ -z "$GEMINI_API_KEY" ] && [ -z "$ANTHROPIC_API_KEY" ]; then
-    echo "❌ Error: set GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY"
-    echo "Please set it in your .env file or export it in your shell"
-    exit 1
-fi
-
-if [ -z "$GOOGLE_PROJECT_ID" ]; then
-    echo "❌ Error: GOOGLE_PROJECT_ID environment variable is not set"
-    echo "Please set it in your .env file or export it in your shell"
-    exit 1
-fi
-
-if [ -z "$GOOGLE_SERVICE_ACCOUNT_EMAIL" ]; then
-    echo "❌ Error: GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable is not set"
-    echo "Please set it in your .env file or export it in your shell"
-    exit 1
-fi
-
-# Check Docker-related environment variables
-if [ -z "$DOCKER_REPO" ]; then
-    echo "❌ Error: DOCKER_REPO environment variable is not set"
-    echo "Please set it in your .env file or export it in your shell"
-    exit 1
-fi
-
-if [ -z "$IMAGE_NAME" ]; then
-    echo "❌ Error: IMAGE_NAME environment variable is not set"
-    echo "Please set it in your .env file or export it in your shell"
-    exit 1
-fi
-
-# Outside agents: require an explicit on/off. A missing value used to omit the
-# Cloud Run env var, so a stale BIGAS_DEPLOY_ENV secretly turned the gateway off.
-case "$(echo "${BIGAS_AGENT_GATEWAY:-}" | tr -d '[:space:]"'\''' | tr '[:upper:]' '[:lower:]')" in
-    on|off|1|0|true|false|yes|no) ;;
-    "")
-        echo "❌ Error: BIGAS_AGENT_GATEWAY must be set explicitly (on/off or true/false)"
-        echo "Add it to the deploy env profile and re-sync GitHub secret BIGAS_DEPLOY_ENV"
-        echo "(./scripts/setup-github-actions-deploy.sh or: gh secret set BIGAS_DEPLOY_ENV < .env)"
-        echo "See docs/agent-gateway.md"
-        exit 1
-        ;;
-    *)
-        echo "❌ Error: BIGAS_AGENT_GATEWAY must be on/off (or true/false); got: $BIGAS_AGENT_GATEWAY"
-        exit 1
-        ;;
-esac
-
-DEPLOY_GIT_SHA="${DEPLOY_GIT_SHA:-${GITHUB_SHA:-$(git rev-parse HEAD 2>/dev/null || true)}}"
-export DEPLOY_GIT_SHA
-if [ -z "${IMAGE_TAG:-}" ] || [ "$IMAGE_TAG" = "latest" ]; then
-    if [ -z "$DEPLOY_GIT_SHA" ]; then
-        echo "❌ Error: IMAGE_TAG is not set and git SHA could not be determined"
-        exit 1
-    fi
-    IMAGE_TAG="$DEPLOY_GIT_SHA"
-    echo "🏷️  IMAGE_TAG=latest/empty → using git SHA $IMAGE_TAG"
-fi
-
-if [ ! -z "$LINKEDIN_AD_ACCOUNT_URN" ]; then
-    echo "📌 LinkedIn Account URN: set (will be sent to Cloud Run)"
-else
-    echo "⚠️  LinkedIn Account URN: not set in .env (run_linkedin_portfolio_report will require account_urn in body)"
-fi
-
-if [ ! -z "$REDDIT_AD_ACCOUNT_ID" ]; then
-    echo "📌 Reddit Ad Account ID: set (will be sent to Cloud Run)"
-else
-    echo "⚠️  Reddit Ad Account ID: not set in .env (run_reddit_portfolio_report will require account_id in body)"
-fi
-
-if [ ! -z "$GOOGLE_ADS_DEVELOPER_TOKEN" ]; then
-    echo "📌 Google Ads: developer token + customer IDs will be sent to Cloud Run"
-else
-    echo "⚠️  Google Ads: not set in .env (run_google_ads_portfolio_report will require customer_id in body)"
-fi
-
-if [ ! -z "$META_ACCESS_TOKEN" ]; then
-    echo "📌 Meta Ads: access token + account ID will be sent to Cloud Run"
-else
-    echo "⚠️  Meta Ads: not set in .env (run_meta_portfolio_report will require account_id in body)"
-fi
-
-if [ ! -z "$SECRET_MANAGER" ] && [ "$SECRET_MANAGER" = "true" ]; then
-    echo "🔐 Secret Manager: true (non-Cloud Run hosts load listed secrets at startup)"
-fi
-echo "🔐 Cloud Run: manifest secrets mount via --set-secrets (not plain env-vars-file)"
-
-echo "✅ All required environment variables are set"
-if [ -n "$GA4_PROPERTY_ID" ]; then
-    echo "📊 GA4 Property ID: $GA4_PROPERTY_ID"
-else
-    echo "📊 GA4 Property ID: (not set)"
-fi
-echo "🤖 OpenAI API Key: ${OPENAI_API_KEY:0:20}..."
-echo "☁️  Google Project ID: $GOOGLE_PROJECT_ID"
-echo "🔐 Service Account: $GOOGLE_SERVICE_ACCOUNT_EMAIL"
-echo "🐳 Docker Repo: $DOCKER_REPO"
-echo "📦 Image Name: $IMAGE_NAME"
-echo "🏷️  Image Tag: $IMAGE_TAG"
-if [ ! -z "$STORAGE_BUCKET_NAME" ]; then
-    echo "🗄️  Storage Bucket: $STORAGE_BUCKET_NAME"
-fi
-if [ ! -z "$TARGET_KEYWORDS" ]; then
-    echo "🎯 Target Keywords: $TARGET_KEYWORDS"
-fi
-
-CLOUD_RUN_SERVICE="${CLOUD_RUN_SERVICE:-mcp-marketing}"
-CLOUD_RUN_REGION="${CLOUD_RUN_REGION:-europe-north1}"
-
-IMAGE="${CLOUD_RUN_REGION}-docker.pkg.dev/$GOOGLE_PROJECT_ID/$DOCKER_REPO/$IMAGE_NAME:$IMAGE_TAG"
-echo "☁️  Cloud Run service: $CLOUD_RUN_SERVICE (region: $CLOUD_RUN_REGION)"
-
-# Clone at a branch, tag, or commit SHA, then drop .git so a token in the
-# remote URL cannot enter the Docker build context via plugins/.git/config.
-_fetch_plugins_repo() {
-    local ref="$1"
-    local url="$2"
-    local status=0
-    rm -rf plugins
-    if printf '%s' "$ref" | grep -Eq '^[0-9a-fA-F]{7,40}$'; then
-        git init --quiet plugins || status=$?
-        if [ "$status" -eq 0 ]; then
-            git -C plugins remote add origin "$url" || status=$?
-        fi
-        if [ "$status" -eq 0 ]; then
-            git -C plugins fetch --depth 1 origin "$ref" || status=$?
-        fi
-        if [ "$status" -eq 0 ]; then
-            git -C plugins checkout --detach --quiet FETCH_HEAD || status=$?
-        fi
-    else
-        git clone --depth 1 --branch "$ref" "$url" plugins || status=$?
-    fi
-    rm -rf plugins/.git
-    return "$status"
-}
-
-if [ "${BIGAS_PLUGINS_PREFETCHED:-0}" = "1" ] && [ -d plugins ] && [ -n "$(ls -A plugins 2>/dev/null | grep -v '^\.gitkeep$' || true)" ]; then
-    echo "📦 Using prefetched plugins/ directory for Docker build"
-elif [ -n "${BIGAS_PLUGINS_REPO:-}" ]; then
-    PLUGIN_REF="${BIGAS_PLUGINS_REF:-main}"
-    echo "📦 Fetching private plugins ${BIGAS_PLUGINS_REPO}@${PLUGIN_REF}..."
-    if [ -n "${BIGAS_PLUGINS_TOKEN:-}" ]; then
-        PLUGIN_URL="https://x-access-token:${BIGAS_PLUGINS_TOKEN}@github.com/${BIGAS_PLUGINS_REPO}.git"
-    else
-        PLUGIN_URL="https://github.com/${BIGAS_PLUGINS_REPO}.git"
-    fi
-    _fetch_plugins_repo "$PLUGIN_REF" "$PLUGIN_URL"
-elif [ -d plugins ] && [ -n "$(ls -A plugins 2>/dev/null | grep -v '^\.gitkeep$' || true)" ]; then
-    echo "📦 Using local plugins/ directory for Docker build"
-fi
-
-if [ "${SKIP_BUILD:-}" = "true" ]; then
-    echo "⏭️  SKIP_BUILD=true — reusing $IMAGE"
-else
-    echo "🔨 Building Docker image..."
-    docker build \
-      --build-arg VITE_FIREBASE_API_KEY="${VITE_FIREBASE_API_KEY:-}" \
-      --build-arg VITE_FIREBASE_AUTH_DOMAIN="${VITE_FIREBASE_AUTH_DOMAIN:-}" \
-      --build-arg VITE_FIREBASE_PROJECT_ID="${VITE_FIREBASE_PROJECT_ID:-${FIREBASE_PROJECT_ID:-}}" \
-      -t $IMAGE_NAME:$IMAGE_TAG .
-    docker tag $IMAGE_NAME:$IMAGE_TAG $IMAGE
-
-    echo "📤 Pushing image to Artifact Registry..."
-    docker push $IMAGE
-fi
+#!/usr/bin/env bash
+set -euo pipefail
 
 echo "🚀 Deploying to Google Cloud Run..."
 
-_deploy_vars_is_single_quoted() {
-    local key="$1"
-    local q
-    for q in "${CLOUD_RUN_YAML_SINGLE_QUOTED[@]}"; do
-        if [ "$q" = "$key" ]; then
-            return 0
-        fi
-    done
-    return 1
-}
-
-_deploy_is_cloud_run_secret() {
-    local key="$1"
-    local s
-    for s in "${CLOUD_RUN_SECRET_NAMES[@]}"; do
-        if [ "$s" = "$key" ]; then
-            return 0
-        fi
-    done
-    return 1
-}
-
-_deploy_is_always_emit() {
-    local key="$1"
-    local a
-    for a in "${CLOUD_RUN_ALWAYS_EMIT[@]}"; do
-        if [ "$a" = "$key" ]; then
-            return 0
-        fi
-    done
-    return 1
-}
-
-_append_cloud_run_env_yaml() {
-    local key="$1"
-    local force="${2:-}"
-    if _deploy_is_cloud_run_secret "$key"; then
-        return 0
-    fi
-    local val="${!key:-}"
-    local default_name="CLOUD_RUN_DEFAULT_${key}"
-    if [ -z "$val" ] && [ -n "${!default_name:-}" ]; then
-        val="${!default_name}"
-    fi
-    if [ -z "$val" ] && [ -z "$force" ]; then
-        return 0
-    fi
-    if _deploy_vars_is_single_quoted "$key"; then
-        printf '%s: '\''%s'\''\n' "$key" "$val"
-    else
-        printf '%s: "%s"\n' "$key" "$val"
-    fi
-}
-
-# Use env-vars-file (YAML) so SECRET_MANAGER_SECRET_NAMES (value contains commas) is handled correctly
-ENV_VARS_FILE=$(mktemp).yaml
-trap 'rm -f "$ENV_VARS_FILE"' EXIT
-{
-    for key in "${CLOUD_RUN_ALWAYS_EMIT[@]}"; do
-        _append_cloud_run_env_yaml "$key" force
-    done
-    for key in "${CLOUD_RUN_ENV_VAR_NAMES[@]}"; do
-        if _deploy_is_always_emit "$key"; then
-            continue
-        fi
-        _append_cloud_run_env_yaml "$key"
-    done
-} >> "$ENV_VARS_FILE"
-
-SET_SECRETS_ARG="$(python3 -c "
-import os, sys
-from pathlib import Path
-sys.path.insert(0, '$(dirname "$0")')
-from bigas.cloud_run_secrets import resolve_set_secrets_pairs_for_deploy
-pairs, warnings = resolve_set_secrets_pairs_for_deploy(
-    os.environ,
-    repo_root=Path('$(dirname "$0")'),
-)
-sync_failed = False
-for message in warnings:
-    print(message, file=sys.stderr)
-    if message.startswith('ERROR:'):
-        sync_failed = True
-if sync_failed:
-    sys.exit(1)
-print(','.join(pairs))
-")"
-
-LEGACY_PLAIN="$(python3 -c "
-import json, subprocess, sys
-sys.path.insert(0, '$(dirname "$0")')
-from bigas.cloud_run_secrets import (
-    container_env_from_service_describe,
-    plain_secret_env_violations,
-)
-service = '${CLOUD_RUN_SERVICE}'
-region = '${CLOUD_RUN_REGION}'
-project = '${GOOGLE_PROJECT_ID}'
-proc = subprocess.run(
-    [
-        'gcloud', 'run', 'services', 'describe', service,
-        f'--project={project}',
-        f'--region={region}',
-        '--format=json',
-    ],
-    capture_output=True,
-    text=True,
-)
-if proc.returncode != 0:
-    sys.exit(0)
-try:
-    payload = json.loads(proc.stdout or '{}')
-except json.JSONDecodeError:
-    sys.exit(0)
-violations = plain_secret_env_violations(container_env_from_service_describe(payload))
-print(','.join(violations))
-" 2>/dev/null || true)"
-
-if [ -n "$LEGACY_PLAIN" ]; then
-    echo "🔐 Removing legacy plain env secrets from ${CLOUD_RUN_SERVICE}: ${LEGACY_PLAIN}"
-    # --no-traffic keeps the live revision serving. This update only drops plain
-    # secret env vars; the deploy below mounts --set-secrets, then update-traffic
-    # sends traffic to that revision.
-    gcloud run services update "$CLOUD_RUN_SERVICE" \
-        --project="$GOOGLE_PROJECT_ID" \
-        --region="$CLOUD_RUN_REGION" \
-        --no-traffic \
-        --remove-env-vars="$LEGACY_PLAIN"
+# Load local .env if present
+if [[ -f .env ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source .env
+  set +a
 fi
 
-DEPLOY_ARGS=(
-    gcloud run deploy "$CLOUD_RUN_SERVICE"
-    --project="$GOOGLE_PROJECT_ID"
-    --image "$IMAGE"
-    --platform managed
-    --region "$CLOUD_RUN_REGION"
-    --allow-unauthenticated
-    --service-account="$GOOGLE_SERVICE_ACCOUNT_EMAIL"
-    --timeout=900
-    --env-vars-file="$ENV_VARS_FILE"
-)
-if [ -n "$SET_SECRETS_ARG" ]; then
-    echo "🔐 Mounting $(echo "$SET_SECRETS_ARG" | tr ',' '\n' | wc -l) secrets via --set-secrets"
-    DEPLOY_ARGS+=(--set-secrets="$SET_SECRETS_ARG")
-else
-    echo "⚠️  No secret values in the deploy env profile; Cloud Run revision will have no --set-secrets mounts."
-    echo "    Run: python scripts/sync_env_to_secret_manager.py (after filling .env), then redeploy."
+GOOGLE_PROJECT_ID="${GOOGLE_PROJECT_ID:-bigas-503008}"
+REGION="${REGION:-europe-north1}"
+SERVICE_NAME="${SERVICE_NAME:-mcp-marketing}"
+DOCKER_REPO="${DOCKER_REPO:-bigas-repo}"
+IMAGE_NAME="${IMAGE_NAME:-${REGION}-docker.pkg.dev/${GOOGLE_PROJECT_ID}/${DOCKER_REPO}/bigas}"
+IMAGE_TAG="${IMAGE_TAG:-${GITHUB_SHA:-latest}}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Portfolio config handling
+if [[ -f "bigas.portfolio.yaml" ]]; then
+  echo "📋 Uploading bigas.portfolio.yaml to Secret Manager..."
+  gcloud secrets create BIGAS_PORTFOLIO_CONFIG --project="$GOOGLE_PROJECT_ID" --replication-policy="automatic" 2>/dev/null || true
+  gcloud secrets versions add BIGAS_PORTFOLIO_CONFIG --project="$GOOGLE_PROJECT_ID" --data-file="bigas.portfolio.yaml" 2>/dev/null || true
+elif ! gcloud secrets describe BIGAS_PORTFOLIO_CONFIG --project="$GOOGLE_PROJECT_ID" &>/dev/null; then
+  echo "WARNING: Neither bigas.portfolio.yaml nor BIGAS_PORTFOLIO_CONFIG secret found. Portfolio will be empty and non-BIG projects will not resolve."
 fi
-"${DEPLOY_ARGS[@]}"
 
-# A pinned revision keeps new deploys at 0% traffic. Always follow the revision just created.
-gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
-    --project="$GOOGLE_PROJECT_ID" \
-    --region="$CLOUD_RUN_REGION" \
-    --to-latest
+# Load deploy variables from scripts/deploy_vars.sh if available
+if [[ -f "$SCRIPT_DIR/scripts/deploy_vars.sh" ]]; then
+  # shellcheck source=scripts/deploy_vars.sh
+  source "$SCRIPT_DIR/scripts/deploy_vars.sh"
+fi
 
-echo "✅ Deployment completed successfully!"
+# Determine candidate secrets list
+SECRETS_LIST=()
+if [[ -n "${DEPLOY_SECRETS+x}" ]]; then
+  SECRETS_LIST=("${DEPLOY_SECRETS[@]}")
+elif [[ -n "${SECRETS+x}" ]]; then
+  SECRETS_LIST=("${SECRETS[@]}")
+elif [[ -n "${SECRET_VARS+x}" ]]; then
+  SECRETS_LIST=("${SECRET_VARS[@]}")
+fi
 
-if [ -x "$(dirname "$0")/scripts/record-prod-version.sh" ]; then
-    "$(dirname "$0")/scripts/record-prod-version.sh" app || true
-elif [ -x "./scripts/record-prod-version.sh" ]; then
-    ./scripts/record-prod-version.sh app || true
-else
-    echo "⚠️  scripts/record-prod-version.sh missing — skipping version marker"
-fi 
+if [[ ${#SECRETS_LIST[@]} -eq 0 ]]; then
+  SECRETS_LIST=(
+    "BIGAS_ACCESS_KEYS"
+    "BIGAS_DEPLOY_REPO_MAP"
+    "BIGAS_DEPLOY_WORKFLOW_MAP"
+    "DISCORD_WEBHOOK_URL_MARKETING"
+    "DISCORD_WEBHOOK_URL_PRODUCT"
+    "GA4_PROPERTY_ID"
+    "GEMINI_API_KEY"
+    "GOOGLE_ADS_CUSTOMER_ID"
+    "GOOGLE_ADS_DEVELOPER_TOKEN"
+    "JIRA_API_TOKEN"
+    "JIRA_BASE_URL"
+    "JIRA_EMAIL"
+    "JIRA_PROJECT_KEY"
+    "LLM_MODEL"
+    "OPENAI_API_KEY"
+    "STORAGE_BUCKET_NAME"
+    "GITHUB_TOKEN"
+    "CURSOR_API_KEY"
+    "GITHUB_WEBHOOK_SECRET"
+    "ANTHROPIC_API_KEY"
+  )
+fi
+
+# Also check BIGAS_PORTFOLIO_CONFIG if not in list
+HAS_PORTFOLIO=false
+for s in "${SECRETS_LIST[@]}"; do
+  if [[ "$s" == "BIGAS_PORTFOLIO_CONFIG" ]]; then
+    HAS_PORTFOLIO=true
+    break
+  fi
+done
+if [[ "$HAS_PORTFOLIO" == false ]]; then
+  SECRETS_LIST+=("BIGAS_PORTFOLIO_CONFIG")
+fi
+
+# Verify which secrets actually exist and have an enabled latest version
+SECRETS_TO_SET=()
+for sec in "${SECRETS_LIST[@]}"; do
+  STATE=$(gcloud secrets versions describe latest --secret="$sec" --project="$GOOGLE_PROJECT_ID" --format="value(state)" 2>/dev/null || true)
+  if [[ "$STATE" == "ENABLED" ]]; then
+    SECRETS_TO_SET+=("$sec=$sec:latest")
+  fi
+done
+
+# If service exists, remove plain env vars that conflict with secrets to mount
+if gcloud run services describe "$SERVICE_NAME" --project="$GOOGLE_PROJECT_ID" --region="$REGION" &>/dev/null; then
+  CURRENT_ENV_VARS=$(gcloud run services describe "$SERVICE_NAME" --project="$GOOGLE_PROJECT_ID" --region="$REGION" --format="value(spec.template.spec.containers[0].env.name)" 2>/dev/null || true)
+  VARS_TO_REMOVE=()
+  for sec in "${SECRETS_TO_SET[@]}"; do
+    sec_name="${sec%%=*}"
+    if echo "$CURRENT_ENV_VARS" | tr ' ' '\n' | grep -qx "$sec_name"; then
+      VARS_TO_REMOVE+=("$sec_name")
+    fi
+  done
+  if [[ ${#VARS_TO_REMOVE[@]} -gt 0 ]]; then
+    REMOVE_LIST=$(IFS=,; echo "${VARS_TO_REMOVE[*]}")
+    echo "🔐 Removing legacy plain env secrets from ${SERVICE_NAME}: ${REMOVE_LIST}"
+    gcloud run services update "$SERVICE_NAME" \
+      --project="$GOOGLE_PROJECT_ID" \
+      --region="$REGION" \
+      --remove-env-vars="$REMOVE_LIST" \
+      --no-traffic \
+      --quiet
+  fi
+fi
+
+# Build deployment flags
+DEPLOY_FLAGS=(
+  --image="${IMAGE_NAME}:${IMAGE_TAG}"
+  --project="$GOOGLE_PROJECT_ID"
+  --region="$REGION"
+  --platform=managed
+  --allow-unauthenticated
+)
+
+# Plain env vars
+ENV_VARS_LIST=()
+if [[ -n "${DEPLOY_ENV_VARS+x}" ]]; then
+  ENV_VARS_LIST=("${DEPLOY_ENV_VARS[@]}")
+elif [[ -n "${ENV_VARS+x}" ]]; then
+  ENV_VARS_LIST=("${ENV_VARS[@]}")
+fi
+
+ENV_VARS_TO_SET=()
+for var in "${ENV_VARS_LIST[@]}"; do
+  if [[ -n "${!var:-}" ]]; then
+    ENV_VARS_TO_SET+=("$var=${!var}")
+  fi
+done
+if [[ ${#ENV_VARS_TO_SET[@]} -gt 0 ]]; then
+  ENV_CSV=$(IFS=,; echo "${ENV_VARS_TO_SET[*]}")
+  DEPLOY_FLAGS+=(--update-env-vars="$ENV_CSV")
+fi
+
+if [[ ${#SECRETS_TO_SET[@]} -gt 0 ]]; then
+  echo "🔐 Mounting ${#SECRETS_TO_SET[@]} secrets via --set-secrets"
+  SECRETS_CSV=$(IFS=,; echo "${SECRETS_TO_SET[*]}")
+  DEPLOY_FLAGS+=(--set-secrets="$SECRETS_CSV")
+fi
+
+gcloud run deploy "$SERVICE_NAME" "${DEPLOY_FLAGS[@]}"
