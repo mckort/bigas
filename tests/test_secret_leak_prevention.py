@@ -14,9 +14,9 @@ BASH_SECRET_SUBSTRING = re.compile(
     re.IGNORECASE,
 )
 
-# Python: secret-named identifier followed by prefix slice [:N]
+# Python: secret-named identifier followed by prefix slice [:N] or [start:N]
 PYTHON_SECRET_SLICE = re.compile(
-    r"\b[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS)\b[^\n#]*\[\s*:\s*\d+\s*\]",
+    r"\b[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS)\b[^\n#]*\[\s*\d*\s*:\s*\d+\s*\]",
     re.IGNORECASE,
 )
 
@@ -30,6 +30,7 @@ def _paths_to_scan() -> list[Path]:
     workflows = REPO_ROOT / ".github" / "workflows"
     if workflows.is_dir():
         paths.extend(sorted(workflows.glob("*.yml")))
+        paths.extend(sorted(workflows.glob("*.yaml")))
     for name in ("Dockerfile", "docker-compose.yml", "docker-compose.prod.yml"):
         p = REPO_ROOT / name
         if p.is_file():
