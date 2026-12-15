@@ -15,6 +15,18 @@
 
 **Bigas** (Latin for *team*) gives a solo founder one place to run several products: drop a card on the built-in board, the AI researches, plans and opens a reviewed pull request, and you approve each step and ship. Live instance: **[bigas.me](https://bigas.me)** · [Product walkthrough video](https://youtu.be/8PfE5r0wRM8)
 
+## AI readiness — how close is each product to running itself?
+
+You approve the OKRs. After that, Bigas scores every board on the cockpit **[Agents](https://bigas.me/cockpit/agents)** page:
+
+| Signal | What it means |
+|---|---|
+| **Autonomy %** | Share of the post-OKR loop agents *can* run (create tickets → implement → review → heal → deploy → marketing → reports). **Missing steps count as 0%** — a manual deploy keeps the project honest. |
+| **Observed work by AI** | Of the events that already ran this week, how much agents drove. Secondary only — empty deploy traffic must not look like “100% autonomous.” |
+| **Per-project cards** | One card per board with gaps listed; expand for step detail and which agent did the work. |
+
+OKR approval stays a human gate. Closing gaps (wire deploy, daily plan, X, conflict heal) is the path to **100% autonomy** for a project — without pretending you are already there.
+
 ## Try it in 5 minutes (only an LLM key)
 
 ```bash
@@ -31,7 +43,7 @@ Four surfaces, one loop ([docs/getting-started.md](docs/getting-started.md)):
 
 | Surface | Where | Role |
 |---|---|---|
-| **Cockpit** | `/` | Needs you, AI working, Ship cards, weekly summary (Cards shipped, Agents, and AI spend dashboards) |
+| **Cockpit** | `/` | Needs you, AI working, Ship cards, weekly summary (Cards shipped, [Agents / AI readiness](https://bigas.me/cockpit/agents), and AI spend dashboards) |
 | **Board** | `/board` | Kanban + AI columns (research → plan → implement → PR) |
 | **Chat** | `/chat` | Chief of Staff + specialists (Product, CTO, CFO, DevOps, Marketing) |
 | **Objectives** | `/objectives` | Optional OKRs ([optional areas](docs/reference/optional-areas.md)) |

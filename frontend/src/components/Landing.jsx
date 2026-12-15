@@ -13,12 +13,28 @@ const DEMO_VIDEO_WATCH_URL = `https://youtu.be/${DEMO_VIDEO_ID}`
 const NAV_LINKS = [
   { href: '#how-it-works', label: 'How it works' },
   { href: '#demo', label: 'Demo' },
+  { href: '#ai-readiness', label: 'AI readiness' },
   { href: '#modes', label: 'Dev → prod' },
   { href: '#surfaces', label: 'Surfaces' },
   { href: '#team', label: 'Team' },
   { href: '#outside-agents', label: 'Outside agents' },
   { href: '#quickstart', label: 'Quickstart' },
   { href: '#faq', label: 'FAQ' },
+]
+
+const AI_READINESS = [
+  {
+    title: 'Approve the OKRs',
+    body: 'You set the quarter. Agents research Key Results; you approve them. That gate stays human — everything after is what readiness measures.',
+  },
+  {
+    title: 'Score every project',
+    body: 'The Agents cockpit shows one card per board: autonomy %, gaps (daily plan, deploy, marketing…), and who drove the work. Missing steps count as 0% — not “100% AI” just because tickets moved.',
+  },
+  {
+    title: 'Close the gaps to 100%',
+    body: 'Wire deploy, heal conflicts, post on X, run the daily plan. When a project can execute end-to-end after OKRs without you, autonomy hits 100%. Observed AI work stays a separate check so manual deploys never inflate the headline.',
+  },
 ]
 
 const OUTSIDE_AGENT_LEVELS = [
@@ -87,7 +103,7 @@ const SURFACES = [
     title: 'Cockpit',
     path: '/',
     summary: 'What needs you.',
-    body: 'Approvals and deploy confirms, what the AI is working on, one Ship card per project with live status and GitHub links, and the week in numbers — including Cards shipped, Agents, and AI spend dashboards. Built for desktop and phone.',
+    body: 'Approvals and deploy confirms, what the AI is working on, one Ship card per project with live status and GitHub links, and the week in numbers — including Cards shipped, Agents (AI readiness per project), and AI spend dashboards. Built for desktop and phone.',
   },
   {
     id: 'board',
@@ -164,8 +180,12 @@ const FAQ = [
     a: 'Only what you put in front of them. Drag a card, or mark it Up next so the queue starts research. You still approve the gates that need a human, and nothing reaches production without your yes.',
   },
   {
+    q: 'What is AI readiness?',
+    a: 'A score on the cockpit Agents page for each project: how close agents are to running the full loop after you approve OKRs — create and move tickets, implement, review, heal conflicts, deploy, marketing, reports. Gaps (for example no deploy workflow) count as 0%. “Observed work by AI” is separate: it only looks at events that already ran, so a manual deploy does not make the project look 100% autonomous.',
+  },
+  {
     q: 'What are outside agents?',
-    a: 'Grok, Claude Code, Cursor, or any other MCP client you connect with a limited token. Policies (Look, Propose, Operate), plus per-project and per-service caps, rate limits and tool allowlists are set in the cockpit and enforced on every MCP call. The cockpit Agents page shows per-project autonomy (readiness vs work agents actually drove), MCP traffic, latency, and missing-tool attempts. Your own Cursor and Claude keep full access; pause or remove an outside agent without touching them.',
+    a: 'Grok, Claude Code, Cursor, or any other MCP client you connect with a limited token. Policies (Look, Propose, Operate), plus per-project and per-service caps, rate limits and tool allowlists are set in the cockpit and enforced on every MCP call. The cockpit Agents page shows AI readiness cards per project, MCP traffic, latency, and missing-tool attempts. Your own Cursor and Claude keep full access; pause or remove an outside agent without touching them.',
   },
   {
     q: 'What is Up next?',
@@ -401,8 +421,43 @@ export default function Landing({ onSignIn }) {
           </div>
         </section>
 
+        {/* AI readiness */}
+        <section className="py-12 sm:py-16 border-b border-border bg-surface/40" aria-labelledby="ai-readiness-heading">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <SectionHeading
+              id="ai-readiness"
+              headingId="ai-readiness-heading"
+              eyebrow="AI readiness"
+              title="See how close each product is to running itself"
+              lead="After you approve OKRs, Bigas scores every board: can agents create work, ship PRs, heal CI, deploy, and report — without you in the loop? Gaps stay visible until autonomy is honestly 100%."
+            />
+            <ol className="mt-10 grid sm:grid-cols-3 gap-4">
+              {AI_READINESS.map(({ title, body }, index) => (
+                <li key={title} className="card p-5 flex flex-col gap-3">
+                  <span
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-muted text-accent text-sm font-semibold border border-accent/20"
+                    aria-hidden="true"
+                  >
+                    {index + 1}
+                  </span>
+                  <h3 className="font-semibold">{title}</h3>
+                  <p className="text-sm text-muted leading-relaxed">{body}</p>
+                </li>
+              ))}
+            </ol>
+            <p className="mt-8 text-sm text-muted max-w-3xl leading-relaxed">
+              Open{' '}
+              <a href="/cockpit/agents" className="underline hover:text-text font-medium text-text">
+                /cockpit/agents
+              </a>{' '}
+              on your instance: one card per project, step gaps called out, agent breakdown underneath. OKR
+              approval is the permanent human gate — readiness is everything after that.
+            </p>
+          </div>
+        </section>
+
         {/* Development and production */}
-        <section className="py-12 sm:py-16 border-b border-border bg-surface/40" aria-labelledby="modes-heading">
+        <section className="py-12 sm:py-16 border-b border-border" aria-labelledby="modes-heading">
           <div className="max-w-6xl mx-auto px-4 sm:px-6">
             <SectionHeading
               id="modes"
@@ -554,8 +609,8 @@ export default function Landing({ onSignIn }) {
                   decoding="async"
                 />
                 <figcaption className="mt-3 text-xs text-muted">
-                  Per-agent level, projects, services, limits — plus the cockpit Agents dashboard for MCP
-                  traffic, latency, and missing-tool attempts.
+                  Per-agent level, projects, services, limits — plus the Agents page for AI readiness cards,
+                  MCP traffic, latency, and missing-tool attempts.
                 </figcaption>
               </figure>
             </div>
