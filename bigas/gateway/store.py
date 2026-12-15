@@ -791,6 +791,19 @@ class FirestoreGatewayStore:
             query = query.where("outcome", "==", outcome)
         if status:
             query = query.where("status", "==", status)
+        after_ts: Optional[float] = None
+        after_id = ""
+        if cursor:
+            parts = str(cursor).split(":", 1)
+            try:
+                after_ts = float(parts[0])
+            except (TypeError, ValueError):
+                after_ts = 0.0
+            else:
+                after_id = parts[1] if len(parts) > 1 else ""
+            # Bound the ordered read before the 500-document batch. Without
+            # this, every page re-reads the newest 500 and drops older runs.
+            query = query.where("started_at", "<=", after_ts)
         ordered_query = query.order_by(
             "started_at", direction=self._firestore.Query.DESCENDING
         )
@@ -800,13 +813,7 @@ class FirestoreGatewayStore:
             # Missing composite index (or similar): equality filters only, sort here.
             items = self._stream_receipts(query, ordered=False)
         items.sort(key=lambda r: (as_epoch(r.get("started_at")), r.get("id") or ""), reverse=True)
-        if cursor:
-            parts = str(cursor).split(":", 1)
-            try:
-                after_ts = float(parts[0])
-            except (TypeError, ValueError):
-                after_ts = 0.0
-            after_id = parts[1] if len(parts) > 1 else ""
+        if after_ts is not None:
             items = [
                 r
                 for r in items

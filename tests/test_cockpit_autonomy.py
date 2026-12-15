@@ -16,6 +16,8 @@ os.environ.setdefault("CHAT_DEV_TOKEN", "test-dev-token")
 from app import create_app
 from bigas.cockpit_autonomy import (
     AUTONOMY_STEPS,
+    RECEIPT_MAX_PAGES,
+    RECEIPT_PAGE_SIZE,
     summarize_project_autonomy,
 )
 from bigas.tickets import store as ticket_store_module
@@ -80,6 +82,10 @@ def test_summarize_readiness_excludes_daily_plan_until_enabled(monkeypatch):
     # Without Cursor key, implement/review stay blocked.
     impl = next(s for s in row["steps"] if s["id"] == "claim_implement")
     assert impl["ready"] is False
+    for sid in ("heal_conflicts", "ci_heal", "review_autofix"):
+        step = next(s for s in row["steps"] if s["id"] == sid)
+        assert step["ready"] is False
+        assert "CURSOR_API_KEY" in step["blocker"]
 
 
 def test_summarize_realized_agent_share_and_by_agent(monkeypatch):
@@ -226,6 +232,105 @@ def test_cockpit_agents_api_includes_autonomy(client, monkeypatch):
     autonomy = body["autonomy"]
     assert autonomy["pilot_project"] == "MYL"
     assert autonomy["manual_gate"]["id"] == "okr_approval"
+    assert autonomy["truncated"] is False
+    assert autonomy["receipt_scan_cap"] == RECEIPT_PAGE_SIZE * RECEIPT_MAX_PAGES
     assert len(autonomy["catalog"]) == len(AUTONOMY_STEPS)
     assert "totals" in autonomy
     assert "projects" in autonomy
+
+
+def test_parse_time_rejects_bool():
+    from bigas.cockpit_autonomy import _parse_time
+
+    assert _parse_time(True) is None
+    assert _parse_time(False) is None
+    parsed = _parse_time(1_700_000_000)
+    assert parsed is not None
+    assert parsed.tzinfo is not None
+
+
+def test_heal_and_ci_need_a_mapped_repo(monkeypatch):
+    monkeypatch.setenv("CURSOR_API_KEY", "cursor-test")
+    monkeypatch.delenv("BIGAS_JIRA_PROJECT_REPO_MAP", raising=False)
+    monkeypatch.delenv("BIGAS_PORTFOLIO_FILE", raising=False)
+
+    row = summarize_project_autonomy(
+        project_key="ZZZ",
+        tickets=[],
+        days=7,
+        now=datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc),
+        pilot="MYL",
+    )
+    for sid in ("heal_conflicts", "ci_heal", "claim_implement"):
+        step = next(s for s in row["steps"] if s["id"] == sid)
+        assert step["ready"] is False
+        assert "No GitHub repo" in step["blocker"]
+
+
+def test_load_gateway_receipts_pages_until_window(monkeypatch):
+    from bigas.cockpit_autonomy import RECEIPT_PAGE_SIZE, _load_gateway_receipts, _window_start
+    from bigas.gateway.store import get_gateway_store, reset_gateway_store_for_tests
+
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    monkeypatch.setenv("BIGAS_STORAGE", "memory")
+    reset_gateway_store_for_tests()
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    start = _window_start(now, 7)
+    store = get_gateway_store()
+    try:
+        for i in range(130):
+            store.put_receipt(
+                {
+                    "id": f"run_{i:04d}",
+                    "started_at": (now - timedelta(minutes=i)).timestamp(),
+                    "status": "completed",
+                    "agent_id": "grok",
+                    "tools_used": {},
+                }
+            )
+        for i in range(20):
+            store.put_receipt(
+                {
+                    "id": f"old_{i:04d}",
+                    "started_at": (start - timedelta(days=1, minutes=i)).timestamp(),
+                    "status": "completed",
+                    "agent_id": "grok",
+                    "tools_used": {},
+                }
+            )
+        rows, truncated = _load_gateway_receipts(start)
+        assert truncated is False
+        assert len(rows) == 130
+        assert all(str(row["id"]).startswith("run_") for row in rows)
+        assert len(rows) > RECEIPT_PAGE_SIZE
+    finally:
+        reset_gateway_store_for_tests()
+
+
+def test_load_gateway_receipts_flags_page_cap(monkeypatch):
+    from bigas import cockpit_autonomy as ca
+    from bigas.gateway.store import get_gateway_store, reset_gateway_store_for_tests
+
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    monkeypatch.setenv("BIGAS_STORAGE", "memory")
+    monkeypatch.setattr(ca, "RECEIPT_MAX_PAGES", 1)
+    reset_gateway_store_for_tests()
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    start = ca._window_start(now, 7)
+    store = get_gateway_store()
+    try:
+        for i in range(130):
+            store.put_receipt(
+                {
+                    "id": f"run_{i:04d}",
+                    "started_at": (now - timedelta(minutes=i)).timestamp(),
+                    "status": "completed",
+                    "agent_id": "grok",
+                    "tools_used": {},
+                }
+            )
+        rows, truncated = ca._load_gateway_receipts(start)
+        assert truncated is True
+        assert len(rows) == ca.RECEIPT_PAGE_SIZE
+    finally:
+        reset_gateway_store_for_tests()

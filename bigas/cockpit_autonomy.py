@@ -17,7 +17,12 @@ logger = logging.getLogger(__name__)
 DEFAULT_DAYS = 7
 MAX_DAYS = 30
 DEFAULT_PILOT = "MYL"
-RECEIPT_SCAN_LIMIT = 400
+# ``list_receipts`` refuses a page larger than 100. Keep reading newer-first
+# pages until a receipt falls outside the window, or this many pages, whichever
+# comes first. Hitting the page cap sets ``truncated`` so the UI can say the
+# scorecard is short.
+RECEIPT_PAGE_SIZE = 100
+RECEIPT_MAX_PAGES = 20
 _WEEK_SKIP_TYPES = ("Epic",)
 
 # Post-OKR steps that must be agent-capable for 100% readiness.
@@ -118,7 +123,8 @@ def _as_utc(now: datetime) -> datetime:
 
 
 def _parse_time(value: Any) -> Optional[datetime]:
-    if value is None:
+    if value is None or isinstance(value, bool):
+        # bool is a subclass of int; reject it before the numeric branch.
         return None
     if isinstance(value, datetime):
         dt = value
@@ -294,22 +300,14 @@ def _step_readiness(project_key: str) -> Dict[str, Dict[str, Any]]:
             ready = automation_ok
             if not ready:
                 blocker = f"{key} is not in the AI automation allow-list"
-        elif sid == "claim_implement":
+        elif sid in {"claim_implement", "review_autofix", "heal_conflicts", "ci_heal"}:
+            # Conflict heals and deploy hotfixes open Cursor agents on the
+            # mapped repo, same prerequisites as claim and review.
             ready = cursor_ok and bool(repo)
             if not cursor_ok:
                 blocker = "CURSOR_API_KEY is not set"
             elif not repo:
                 blocker = f"No GitHub repo mapped for {key}"
-        elif sid == "review_autofix":
-            ready = cursor_ok and bool(repo)
-            if not cursor_ok:
-                blocker = "CURSOR_API_KEY is not set"
-            elif not repo:
-                blocker = f"No GitHub repo mapped for {key}"
-        elif sid == "heal_conflicts":
-            ready = True
-        elif sid == "ci_heal":
-            ready = True
         elif sid == "production_deploy":
             ready = deploy_ok
             if not ready:
@@ -611,6 +609,40 @@ def summarize_project_autonomy(
     }
 
 
+def _receipt_started_before(receipt: Dict[str, Any], start: datetime) -> bool:
+    ts = _parse_time(receipt.get("started_at") or receipt.get("created_at"))
+    return ts is not None and ts < start
+
+
+def _load_gateway_receipts(start: datetime) -> Tuple[List[Dict[str, Any]], bool]:
+    """Page gateway receipts newest-first until the window starts.
+
+    Returns ``(rows, truncated)``. ``truncated`` is true only when the page
+    cap is hit while a further page still exists inside the window.
+    """
+    from bigas.gateway.receipts import list_receipts
+
+    collected: List[Dict[str, Any]] = []
+    cursor: Optional[str] = None
+    for _page in range(RECEIPT_MAX_PAGES):
+        rows, cursor = list_receipts(limit=RECEIPT_PAGE_SIZE, cursor=cursor)
+        if not rows:
+            cursor = None
+            break
+        reached_window_start = False
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if _receipt_started_before(row, start):
+                reached_window_start = True
+                break
+            collected.append(row)
+        if reached_window_start or not cursor:
+            cursor = None
+            break
+    return collected, bool(cursor)
+
+
 def autonomy_dashboard(
     *,
     user_id: str,
@@ -642,13 +674,12 @@ def autonomy_dashboard(
         )
 
     receipts: List[Dict[str, Any]] = []
+    receipts_truncated = False
     try:
         from bigas.gateway import service as gw
-        from bigas.gateway.receipts import list_receipts
 
         if gw.gateway_enabled():
-            rows, _cursor = list_receipts(limit=RECEIPT_SCAN_LIMIT)
-            receipts = rows
+            receipts, receipts_truncated = _load_gateway_receipts(start)
     except Exception:
         logger.warning("Autonomy dashboard could not load gateway receipts", exc_info=True)
 
@@ -698,6 +729,8 @@ def autonomy_dashboard(
         "end": now.isoformat().replace("+00:00", "Z"),
         "pilot_project": pilot,
         "manual_gate": dict(MANUAL_GATE),
+        "truncated": receipts_truncated,
+        "receipt_scan_cap": RECEIPT_PAGE_SIZE * RECEIPT_MAX_PAGES,
         "catalog": [dict(step) for step in AUTONOMY_STEPS],
         "projects": projects,
         "totals": {

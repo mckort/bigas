@@ -70,12 +70,12 @@ function ago(ts) {
 }
 
 function pctLabel(value) {
-  if (value == null || Number.isNaN(Number(value))) return '—'
+  if (value == null || value === '' || Number.isNaN(Number(value))) return '—'
   return `${Number(value).toFixed(Number(value) % 1 ? 1 : 0)}%`
 }
 
 function autonomyTone(pct) {
-  if (pct == null || Number.isNaN(Number(pct))) return ''
+  if (pct == null || pct === '' || Number.isNaN(Number(pct))) return ''
   const n = Number(pct)
   if (n >= 100) return 'text-emerald-700 dark:text-emerald-300'
   if (n >= 70) return 'text-sky-700 dark:text-sky-300'
@@ -84,7 +84,10 @@ function autonomyTone(pct) {
 }
 
 function AutonomyMeter({ label, value, hint }) {
-  const pct = value == null || Number.isNaN(Number(value)) ? null : Math.max(0, Math.min(100, Number(value)))
+  const pct =
+    value == null || value === '' || Number.isNaN(Number(value))
+      ? null
+      : Math.max(0, Math.min(100, Number(value)))
   return (
     <div className="min-w-0">
       <div className="flex items-baseline justify-between gap-2 mb-1">
@@ -260,7 +263,8 @@ export default function AgentsDashboard({ onBack, onOpenSettings, onLogout }) {
   const [loading, setLoading] = useState(true)
   const [seriesDim, setSeriesDim] = useState('by_status')
   const [runsAgent, setRunsAgent] = useState('')
-  const [openProject, setOpenProject] = useState('')
+  // null = not chosen yet (open the pilot on first load). '' = user collapsed.
+  const [openProject, setOpenProject] = useState(null)
   const abortRef = useRef(null)
 
   const load = useCallback(async () => {
@@ -285,7 +289,7 @@ export default function AgentsDashboard({ onBack, onOpenSettings, onLogout }) {
         projects.find((p) => p.project_key === pilot)?.project_key ||
         projects[0]?.project_key ||
         ''
-      setOpenProject((current) => current || preferred)
+      setOpenProject((current) => (current == null ? preferred : current))
       return agentsRes
     } catch (err) {
       if (signal.aborted || err?.name === 'AbortError') return null
@@ -397,6 +401,12 @@ export default function AgentsDashboard({ onBack, onOpenSettings, onLogout }) {
               {autonomy?.manual_gate && (
                 <p className="text-[11px] text-muted mb-3">
                   Manual gate: {autonomy.manual_gate.label}. {autonomy.manual_gate.description}
+                </p>
+              )}
+              {autonomy?.truncated && (
+                <p className="text-[11px] text-muted mb-3">
+                  Showing the newest {formatCount(autonomy.receipt_scan_cap || 0)} gateway receipts
+                  in this window. Older runs are omitted, so realized % may be low.
                 </p>
               )}
               {autonomyProjects.length === 0 ? (

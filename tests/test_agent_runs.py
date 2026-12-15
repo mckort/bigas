@@ -361,6 +361,32 @@ def test_firestore_list_receipts_orders_by_started_at_before_limit():
     assert "expire_at" not in rows[0]
 
 
+def test_firestore_list_receipts_bounds_cursor_before_batch_limit():
+    from bigas.gateway.store import FirestoreGatewayStore
+
+    store = object.__new__(FirestoreGatewayStore)
+    query = mock.Mock()
+    query.where.return_value = query
+    query.order_by.return_value = query
+    query.limit.return_value = query
+    older = mock.Mock()
+    older.to_dict.return_value = {"id": "run_old", "started_at": 1.0}
+    boundary = mock.Mock()
+    boundary.to_dict.return_value = {"id": "run_new", "started_at": 9.0}
+    query.stream.return_value = [boundary, older]
+    store._receipts = mock.Mock()
+    store._receipts.where.return_value = query
+    store._firestore = mock.Mock()
+    store._firestore.Query.DESCENDING = "DESCENDING"
+
+    rows = store.list_receipts(limit=10, cursor="9.000000:run_new")
+
+    store._receipts.where.assert_called_once_with("started_at", "<=", 9.0)
+    query.order_by.assert_called_once_with("started_at", direction="DESCENDING")
+    query.limit.assert_called_once_with(500)
+    assert [row["id"] for row in rows] == ["run_old"]
+
+
 def test_firestore_list_receipts_falls_back_when_ordered_query_fails():
     from bigas.gateway.store import FirestoreGatewayStore
 
