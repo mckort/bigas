@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { fetchCockpitAgents, fetchCockpitMoney } from '../../lib/api'
 import { agentTimeLabel, mergeAgentStatus } from '../../lib/agentStatus'
 import { SettingsButton } from '../AgentSettings'
@@ -108,10 +108,11 @@ function AutonomyMeter({ label, value, hint }) {
 }
 
 function gapLabels(project) {
-  return (project.steps || [])
-    .filter((s) => !s.ready)
-    .map((s) => s.label)
-    .slice(0, 3)
+  const gaps = (project.steps || []).filter((s) => !s.ready).map((s) => s.label)
+  const shown = gaps.slice(0, 3)
+  const extra = gaps.length - shown.length
+  if (extra > 0) shown.push(`+${extra} more`)
+  return shown
 }
 
 function AutonomyProjectCard({ project, selected, onSelect }) {
@@ -162,7 +163,7 @@ function AutonomyProjectCard({ project, selected, onSelect }) {
         {' · '}
         Observed AI {pctLabel(project.observed_pct ?? project.realized_pct)}
       </p>
-      <p className="text-[11px] text-muted mt-0.5 truncate">
+      <p className="text-[11px] text-muted mt-0.5">
         {okr.approved ? 'OKRs approved' : okr.proposed ? 'OKRs pending' : 'No OKRs'}
         {blockers.length
           ? ` · Gaps: ${blockers.join(', ')}`
@@ -172,11 +173,11 @@ function AutonomyProjectCard({ project, selected, onSelect }) {
   )
 }
 
-function AutonomyProjectDetail({ project }) {
+function AutonomyProjectDetail({ project, className = '' }) {
   if (!project) return null
   const autonomy = project.autonomy_pct ?? project.readiness_pct
   return (
-    <div className="mt-3 rounded-xl border border-border bg-surface/40 p-3.5 space-y-3 min-w-0">
+    <div className={`rounded-xl border border-border bg-surface/40 p-3.5 space-y-3 min-w-0 ${className}`}>
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 className="text-sm font-semibold">
           {project.project_key}
@@ -432,7 +433,7 @@ export default function AgentsDashboard({ onBack, onOpenSettings, onLogout }) {
               {autonomy?.truncated && (
                 <p className="text-[11px] text-muted mb-3">
                   Showing the newest {formatCount(autonomy.receipt_scan_cap || 0)} gateway receipts
-                  in this window. Older runs are omitted, so realized % may be low.
+                  in this window. Older runs are omitted, so Observed work by AI and Autonomy may be low.
                 </p>
               )}
               {autonomyProjects.length === 0 ? (
@@ -441,15 +442,19 @@ export default function AgentsDashboard({ onBack, onOpenSettings, onLogout }) {
                 <>
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {autonomyProjects.map((project) => (
-                      <AutonomyProjectCard
-                        key={project.project_key}
-                        project={project}
-                        selected={selectedAutonomy?.project_key === project.project_key}
-                        onSelect={() => setOpenProject(project.project_key)}
-                      />
+                      <Fragment key={project.project_key}>
+                        <AutonomyProjectCard
+                          project={project}
+                          selected={selectedAutonomy?.project_key === project.project_key}
+                          onSelect={() => setOpenProject(project.project_key)}
+                        />
+                        {selectedAutonomy?.project_key === project.project_key ? (
+                          <AutonomyProjectDetail project={project} className="sm:hidden" />
+                        ) : null}
+                      </Fragment>
                     ))}
                   </div>
-                  <AutonomyProjectDetail project={selectedAutonomy} />
+                  <AutonomyProjectDetail project={selectedAutonomy} className="mt-3 hidden sm:block" />
                 </>
               )}
             </Card>

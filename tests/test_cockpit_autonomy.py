@@ -151,7 +151,7 @@ def test_summarize_realized_agent_share_and_by_agent(monkeypatch):
     )
     assert row["okr"]["approved"] is True
     assert row["readiness_pct"] == 100.0
-    assert row["autonomy_pct"] == 100.0 or row["autonomy_pct"] >= 90.0
+    assert row["autonomy_pct"] >= 90.0
     assert row["agent_events"] > 0
     assert row["human_events"] >= 1
     assert row["realized_pct"] is not None
@@ -193,7 +193,7 @@ def test_autonomy_pct_penalizes_gaps_even_when_observed_is_all_ai(monkeypatch):
         now=now,
         pilot="MYL",
     )
-    assert row["observed_pct"] == 100.0 or row["realized_pct"] == 100.0
+    assert row["observed_pct"] == 100.0 and row["realized_pct"] == 100.0
     assert row["gap_steps"] >= 3
     assert row["autonomy_pct"] == row["readiness_pct"]
     assert row["autonomy_pct"] < 100.0
