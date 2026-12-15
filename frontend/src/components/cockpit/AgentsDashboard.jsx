@@ -107,146 +107,170 @@ function AutonomyMeter({ label, value, hint }) {
   )
 }
 
-function AutonomyProject({ project, open, onToggle }) {
-  const blockers = (project.steps || []).filter((s) => !s.ready)
+function gapLabels(project) {
+  return (project.steps || [])
+    .filter((s) => !s.ready)
+    .map((s) => s.label)
+    .slice(0, 3)
+}
+
+function AutonomyProjectCard({ project, selected, onSelect }) {
+  const blockers = gapLabels(project)
   const okr = project.okr || {}
+  const autonomy = project.autonomy_pct ?? project.readiness_pct
   return (
-    <li className="border-t border-border first:border-0 pt-3 first:pt-0 min-w-0">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="w-full flex flex-wrap items-start gap-2 text-left min-h-[36px]"
-        aria-expanded={open}
-      >
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-pressed={selected}
+      className={`rounded-xl border p-3.5 text-left min-w-0 min-h-[36px] transition-colors ${
+        selected
+          ? 'border-accent bg-accent-muted/40'
+          : 'border-border bg-elevated hover:bg-surface'
+      }`}
+    >
+      <div className="flex items-start gap-2 min-w-0">
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-sm">{project.project_key}</span>
-            {project.name && project.name !== project.project_key ? (
-              <span className="text-[11px] text-muted truncate">{project.name}</span>
-            ) : null}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold text-sm truncate">{project.project_key}</span>
             {project.pilot ? (
               <span className="text-[10px] font-semibold uppercase tracking-wide rounded px-1.5 py-px bg-accent-muted text-accent">
                 Pilot
               </span>
             ) : null}
-            {okr.approved ? (
-              <span className="text-[10px] font-semibold rounded px-1.5 py-px bg-emerald-500/15 text-emerald-800 dark:text-emerald-300">
-                OKRs approved
-              </span>
-            ) : okr.proposed ? (
-              <span className="text-[10px] font-semibold rounded px-1.5 py-px bg-amber-500/15 text-amber-800 dark:text-amber-300">
-                OKRs pending
-              </span>
-            ) : (
-              <span className="text-[10px] font-semibold rounded px-1.5 py-px bg-surface-muted text-muted">
-                No OKRs
-              </span>
-            )}
           </div>
-          <p className="text-[11px] text-muted mt-0.5">
-            {project.ready_steps}/{project.total_steps} steps ready
-            {blockers.length ? ` · ${blockers.length} gap${blockers.length === 1 ? '' : 's'}` : ''}
-          </p>
+          {project.name && project.name !== project.project_key ? (
+            <p className="text-[11px] text-muted truncate mt-0.5">{project.name}</p>
+          ) : null}
         </div>
-        <div className="flex gap-4 flex-none tabular-nums text-sm">
-          <div className="text-right">
-            <p className="text-[10px] uppercase tracking-wide text-muted">Ready</p>
-            <p className={`font-semibold ${autonomyTone(project.readiness_pct)}`}>
-              {pctLabel(project.readiness_pct)}
-            </p>
-          </div>
-          <div className="text-right">
-            <p className="text-[10px] uppercase tracking-wide text-muted">Done by AI</p>
-            <p className={`font-semibold ${autonomyTone(project.realized_pct)}`}>
-              {pctLabel(project.realized_pct)}
-            </p>
-          </div>
+        <p className={`text-2xl font-semibold tabular-nums leading-none flex-none ${autonomyTone(autonomy)}`}>
+          {pctLabel(autonomy)}
+        </p>
+      </div>
+
+      <div className="mt-3">
+        <div className="h-1.5 rounded-full bg-surface-muted overflow-hidden" aria-hidden>
+          <div
+            className="h-full rounded-full bg-accent"
+            style={{ width: `${Math.max(0, Math.min(100, Number(autonomy) || 0))}%` }}
+          />
         </div>
-      </button>
+      </div>
 
-      {open && (
-        <div className="mt-3 space-y-3 pl-0 sm:pl-1">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <AutonomyMeter
-              label="Readiness"
-              value={project.readiness_pct}
-              hint="Can agents run each post-OKR step?"
-            />
-            <AutonomyMeter
-              label="Realized"
-              value={project.realized_pct}
-              hint={
-                project.agent_events || project.human_events
-                  ? `${formatCount(project.agent_events)} agent · ${formatCount(project.human_events)} human events`
-                  : 'No scored events in this window'
-              }
-            />
-          </div>
+      <p className="text-[11px] text-muted mt-2">
+        Ready {pctLabel(project.readiness_pct)}
+        {' · '}
+        Observed AI {pctLabel(project.observed_pct ?? project.realized_pct)}
+      </p>
+      <p className="text-[11px] text-muted mt-0.5 truncate">
+        {okr.approved ? 'OKRs approved' : okr.proposed ? 'OKRs pending' : 'No OKRs'}
+        {blockers.length
+          ? ` · Gaps: ${blockers.join(', ')}`
+          : ` · ${project.ready_steps}/${project.total_steps} steps`}
+      </p>
+    </button>
+  )
+}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-left text-[10px] uppercase tracking-wider text-muted">
-                  <th className="py-1 pr-2 font-semibold">Step</th>
-                  <th className="py-1 pr-2 font-semibold">Ready</th>
-                  <th className="py-1 pr-2 font-semibold">AI / human</th>
-                  <th className="py-1 font-semibold">Realized</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(project.steps || []).map((step) => (
-                  <tr key={step.id} className="border-t border-border align-top">
-                    <td className="py-1.5 pr-2 min-w-0">
-                      <p className="font-medium">{step.label}</p>
-                      {!step.ready && step.blocker ? (
-                        <p className="text-[10px] text-amber-700 dark:text-amber-300 mt-0.5">{step.blocker}</p>
-                      ) : (
-                        <p className="text-[10px] text-muted mt-0.5">{step.description}</p>
-                      )}
-                    </td>
-                    <td className="py-1.5 pr-2 whitespace-nowrap">
-                      {step.ready ? (
-                        <span className="text-emerald-700 dark:text-emerald-300">Yes</span>
-                      ) : (
-                        <span className="text-amber-700 dark:text-amber-300">No</span>
-                      )}
-                    </td>
-                    <td className="py-1.5 pr-2 tabular-nums text-muted whitespace-nowrap">
-                      {formatCount(step.agent_events)} / {formatCount(step.human_events)}
-                    </td>
-                    <td className={`py-1.5 tabular-nums ${autonomyTone(step.realized_pct)}`}>
-                      {pctLabel(step.realized_pct)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+function AutonomyProjectDetail({ project }) {
+  if (!project) return null
+  const autonomy = project.autonomy_pct ?? project.readiness_pct
+  return (
+    <div className="mt-3 rounded-xl border border-border bg-surface/40 p-3.5 space-y-3 min-w-0">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h3 className="text-sm font-semibold">
+          {project.project_key}
+          {project.name && project.name !== project.project_key ? (
+            <span className="text-muted font-normal"> · {project.name}</span>
+          ) : null}
+        </h3>
+        <span className={`text-sm font-semibold tabular-nums ${autonomyTone(autonomy)}`}>
+          Autonomy {pctLabel(autonomy)}
+        </span>
+      </div>
 
-          {(project.by_agent || []).length > 0 && (
-            <div>
-              <p className="text-[10px] uppercase tracking-wider text-muted font-semibold mb-1.5">
-                By agent
-              </p>
-              <ul className="space-y-1">
-                {project.by_agent.map((agent) => (
-                  <li
-                    key={agent.id}
-                    className="flex items-center gap-2 text-xs border-t border-border first:border-0 pt-1.5 first:pt-0"
-                  >
-                    <span className="font-medium truncate min-w-0">{agent.label || agent.id}</span>
-                    <span className="text-muted tabular-nums ml-auto flex-none">
-                      {formatCount(agent.events)}
-                      {agent.share_pct != null ? ` · ${pctLabel(agent.share_pct)}` : ''}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <AutonomyMeter
+          label="Autonomy"
+          value={autonomy}
+          hint="Gaps count as 0%; ready steps average in"
+        />
+        <AutonomyMeter
+          label="Capability ready"
+          value={project.readiness_pct}
+          hint={`${project.ready_steps}/${project.total_steps} post-OKR steps`}
+        />
+        <AutonomyMeter
+          label="Observed work by AI"
+          value={project.observed_pct ?? project.realized_pct}
+          hint={
+            project.agent_events || project.human_events
+              ? `${formatCount(project.agent_events)} agent · ${formatCount(project.human_events)} human — only steps with traffic`
+              : 'No scored events in this window'
+          }
+        />
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-[10px] uppercase tracking-wider text-muted">
+              <th className="py-1 pr-2 font-semibold">Step</th>
+              <th className="py-1 pr-2 font-semibold">Ready</th>
+              <th className="py-1 pr-2 font-semibold">AI / human</th>
+              <th className="py-1 font-semibold">Score</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(project.steps || []).map((step) => (
+              <tr key={step.id} className="border-t border-border align-top">
+                <td className="py-1.5 pr-2 min-w-0">
+                  <p className="font-medium">{step.label}</p>
+                  {!step.ready && step.blocker ? (
+                    <p className="text-[10px] text-amber-700 dark:text-amber-300 mt-0.5">{step.blocker}</p>
+                  ) : (
+                    <p className="text-[10px] text-muted mt-0.5">{step.description}</p>
+                  )}
+                </td>
+                <td className="py-1.5 pr-2 whitespace-nowrap">
+                  {step.ready ? (
+                    <span className="text-emerald-700 dark:text-emerald-300">Yes</span>
+                  ) : (
+                    <span className="text-amber-700 dark:text-amber-300">No</span>
+                  )}
+                </td>
+                <td className="py-1.5 pr-2 tabular-nums text-muted whitespace-nowrap">
+                  {formatCount(step.agent_events)} / {formatCount(step.human_events)}
+                </td>
+                <td className={`py-1.5 tabular-nums ${autonomyTone(step.autonomy_pct ?? step.realized_pct)}`}>
+                  {pctLabel(step.autonomy_pct ?? step.realized_pct)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {(project.by_agent || []).length > 0 && (
+        <div>
+          <p className="text-[10px] uppercase tracking-wider text-muted font-semibold mb-1.5">By agent</p>
+          <ul className="space-y-1">
+            {project.by_agent.map((agent) => (
+              <li
+                key={agent.id}
+                className="flex items-center gap-2 text-xs border-t border-border first:border-0 pt-1.5 first:pt-0"
+              >
+                <span className="font-medium truncate min-w-0">{agent.label || agent.id}</span>
+                <span className="text-muted tabular-nums ml-auto flex-none">
+                  {formatCount(agent.events)}
+                  {agent.share_pct != null ? ` · ${pctLabel(agent.share_pct)}` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
-    </li>
+    </div>
   )
 }
 
@@ -313,6 +337,8 @@ export default function AgentsDashboard({ onBack, onOpenSettings, onLogout }) {
   const outsideAgents = gateway?.agents || []
   const autonomyProjects = autonomy?.projects || []
   const autonomyTotals = autonomy?.totals || {}
+  const selectedAutonomy =
+    autonomyProjects.find((p) => p.project_key === openProject) || autonomyProjects[0] || null
 
   return (
     <div className="min-h-screen-safe bg-bg text-text flex flex-col mobile-nav-offset">
@@ -348,24 +374,24 @@ export default function AgentsDashboard({ onBack, onOpenSettings, onLogout }) {
           <>
             <div className="grid gap-2 grid-cols-2 lg:grid-cols-4">
               <Stat
-                label="Portfolio readiness"
-                value={pctLabel(autonomyTotals.readiness_pct)}
+                label="Portfolio autonomy"
+                value={pctLabel(autonomyTotals.autonomy_pct ?? autonomyTotals.readiness_pct)}
                 sub={
                   autonomy?.pilot_project
-                    ? `Pilot ${autonomy.pilot_project} · after OKR approval`
-                    : 'After OKR approval'
+                    ? `Pilot ${autonomy.pilot_project} · gaps count as 0%`
+                    : 'Gaps count as 0%'
                 }
-                tone={autonomyTone(autonomyTotals.readiness_pct)}
+                tone={autonomyTone(autonomyTotals.autonomy_pct ?? autonomyTotals.readiness_pct)}
               />
               <Stat
-                label="Work done by AI"
-                value={pctLabel(autonomyTotals.realized_pct)}
+                label="Observed work by AI"
+                value={pctLabel(autonomyTotals.observed_pct ?? autonomyTotals.realized_pct)}
                 sub={
                   autonomyTotals.agent_events || autonomyTotals.human_events
                     ? `${formatCount(autonomyTotals.agent_events)} agent · ${formatCount(autonomyTotals.human_events)} human`
-                    : 'No scored events yet'
+                    : 'Only steps with traffic'
                 }
-                tone={autonomyTone(autonomyTotals.realized_pct)}
+                tone={autonomyTone(autonomyTotals.observed_pct ?? autonomyTotals.realized_pct)}
               />
               <Stat
                 label="MCP tool calls"
@@ -395,7 +421,7 @@ export default function AgentsDashboard({ onBack, onOpenSettings, onLogout }) {
 
             <Card
               title="Autonomy by project"
-              hint="Readiness = can agents run each step. Realized = share of scored work agents drove. OKR approval stays manual."
+              hint="Big number = autonomy after OKR approval (missing steps = 0). Observed AI is only among events that actually ran — deploy you still do by hand does not inflate it."
             >
               {autonomy?.error && <p className="text-sm text-red-600 mb-2">{autonomy.error}</p>}
               {autonomy?.manual_gate && (
@@ -412,20 +438,19 @@ export default function AgentsDashboard({ onBack, onOpenSettings, onLogout }) {
               {autonomyProjects.length === 0 ? (
                 <p className="text-sm text-muted">No project boards yet.</p>
               ) : (
-                <ul className="space-y-0">
-                  {autonomyProjects.map((project) => (
-                    <AutonomyProject
-                      key={project.project_key}
-                      project={project}
-                      open={openProject === project.project_key}
-                      onToggle={() =>
-                        setOpenProject((current) =>
-                          current === project.project_key ? '' : project.project_key
-                        )
-                      }
-                    />
-                  ))}
-                </ul>
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {autonomyProjects.map((project) => (
+                      <AutonomyProjectCard
+                        key={project.project_key}
+                        project={project}
+                        selected={selectedAutonomy?.project_key === project.project_key}
+                        onSelect={() => setOpenProject(project.project_key)}
+                      />
+                    ))}
+                  </div>
+                  <AutonomyProjectDetail project={selectedAutonomy} />
+                </>
               )}
             </Card>
 
