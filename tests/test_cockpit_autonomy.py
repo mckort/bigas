@@ -1,0 +1,171 @@
+"""Project autonomy scorecard for the cockpit Agents page."""
+from __future__ import annotations
+
+import os
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+os.environ.setdefault("GA4_PROPERTY_ID", "test-property")
+os.environ.setdefault("OPENAI_API_KEY", "test-key")
+os.environ.setdefault("CHAT_ENABLED", "true")
+os.environ.setdefault("CHAT_STORAGE_MODE", "memory")
+os.environ.setdefault("CHAT_AUTH_MODE", "dev")
+os.environ.setdefault("CHAT_DEV_TOKEN", "test-dev-token")
+
+from app import create_app
+from bigas.cockpit_autonomy import (
+    AUTONOMY_STEPS,
+    summarize_project_autonomy,
+)
+from bigas.tickets import store as ticket_store_module
+from bigas.tickets.release_store import reset_release_store_for_tests
+
+_JIRA_ENV_KEYS = (
+    "JIRA_BASE_URL",
+    "JIRA_EMAIL",
+    "JIRA_API_TOKEN",
+    "JIRA_PROJECT_KEY",
+    "JIRA_PROJECT_KEYS",
+    "USE_INTERNAL_BOARD",
+)
+
+
+def _auth():
+    return {"Authorization": "Bearer test-dev-token", "Content-Type": "application/json"}
+
+
+@pytest.fixture
+def client(monkeypatch):
+    for key in _JIRA_ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("SECRET_MANAGER", "false")
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    monkeypatch.setenv("BIGAS_STORAGE", "memory")
+    monkeypatch.setenv("BIGAS_AGENT_GATEWAY", "off")
+    monkeypatch.setenv("BIGAS_AUTONOMY_PILOT", "MYL")
+    monkeypatch.delenv("BIGAS_DAILY_AUTONOMY_PLAN", raising=False)
+    ticket_store_module._store = None
+    reset_release_store_for_tests()
+    app = create_app()
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        yield c
+    ticket_store_module._store = None
+    reset_release_store_for_tests()
+
+
+def test_summarize_readiness_excludes_daily_plan_until_enabled(monkeypatch):
+    monkeypatch.delenv("CURSOR_API_KEY", raising=False)
+    monkeypatch.delenv("BIGAS_DEPLOY_WORKFLOW_MAP", raising=False)
+    monkeypatch.setenv("BIGAS_JIRA_AUTOMATION_ALLOWED_PROJECTS", "MYL")
+    monkeypatch.setenv("BIGAS_JIRA_PROJECT_REPO_MAP", "MYL:mckort/mylifesdeed")
+    monkeypatch.delenv("BIGAS_DAILY_AUTONOMY_PLAN", raising=False)
+
+    row = summarize_project_autonomy(
+        project_key="MYL",
+        tickets=[],
+        days=7,
+        now=datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc),
+        pilot="MYL",
+        name="My Life's Deed",
+    )
+    assert row["pilot"] is True
+    assert row["total_steps"] == len(AUTONOMY_STEPS)
+    daily = next(s for s in row["steps"] if s["id"] == "daily_plan")
+    assert daily["ready"] is False
+    assert "7am" in daily["blocker"]
+    create = next(s for s in row["steps"] if s["id"] == "create_tickets")
+    assert create["ready"] is True
+    # Without Cursor key, implement/review stay blocked.
+    impl = next(s for s in row["steps"] if s["id"] == "claim_implement")
+    assert impl["ready"] is False
+
+
+def test_summarize_realized_agent_share_and_by_agent(monkeypatch):
+    monkeypatch.setenv("CURSOR_API_KEY", "cursor-test")
+    monkeypatch.setenv("BIGAS_JIRA_AUTOMATION_ALLOWED_PROJECTS", "MYL")
+    monkeypatch.setenv("BIGAS_JIRA_PROJECT_REPO_MAP", "MYL:mckort/mylifesdeed")
+    monkeypatch.setenv("BIGAS_DEPLOY_WORKFLOW_MAP", "MYL:deploy.yml")
+    monkeypatch.setenv("BIGAS_DAILY_AUTONOMY_PLAN", "on")
+    monkeypatch.setenv("X_ACCOUNT_PROJECT_MAP", "mylifesdeed:MYL")
+    monkeypatch.setenv("X_ACCOUNTS", "mylifesdeed")
+    monkeypatch.setattr(
+        "bigas.resources.product.x_posts.service.configured_x_accounts",
+        lambda: ["mylifesdeed"],
+    )
+
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    day = now - timedelta(hours=6)
+    tickets = [
+        {
+            "key": "MYL-1",
+            "issue_type": "Task",
+            "created_at": day.isoformat(),
+            "reporter": {"type": "agent", "id": "grok", "display_name": "Grok"},
+            "assignee": {"type": "agent", "id": "cursor", "display_name": "Cursor"},
+            "in_progress_at": day.isoformat(),
+            "pr_created_at": day.isoformat(),
+            "claim_audit": [
+                {"event": "claim", "at": day.isoformat(), "by": "grok"},
+            ],
+        },
+        {
+            "key": "MYL-2",
+            "issue_type": "Task",
+            "created_at": day.isoformat(),
+            "reporter": {"type": "human", "id": "owner-key", "display_name": "Owner"},
+            "assignee": None,
+        },
+        {
+            "key": "MYL-99",
+            "issue_type": "Objective",
+            "status": "In Progress",
+            "title": "Grow MYL",
+            "key_results": [{"id": "kr-1", "title": "Sessions"}],
+        },
+    ]
+    receipts = [
+        {
+            "card_id": "MYL-1",
+            "agent_id": "grok-1",
+            "agent_name": "Grok Growth",
+            "started_at": day.timestamp(),
+            "tools_used": {"heal_base_conflicts": 1, "trigger_deployment": 1},
+        }
+    ]
+
+    row = summarize_project_autonomy(
+        project_key="MYL",
+        tickets=tickets,
+        receipts=receipts,
+        days=7,
+        now=now,
+        pilot="MYL",
+    )
+    assert row["okr"]["approved"] is True
+    assert row["readiness_pct"] == 100.0
+    assert row["agent_events"] > 0
+    assert row["human_events"] >= 1
+    assert row["realized_pct"] is not None
+    assert row["realized_pct"] > 50
+    assert any(a["id"] == "grok" for a in row["by_agent"]) or any(
+        a["id"] == "grok-1" for a in row["by_agent"]
+    )
+    heal = next(s for s in row["steps"] if s["id"] == "heal_conflicts")
+    assert heal["agent_events"] >= 1
+    deploy = next(s for s in row["steps"] if s["id"] == "production_deploy")
+    assert deploy["agent_events"] >= 1
+
+
+def test_cockpit_agents_api_includes_autonomy(client, monkeypatch):
+    monkeypatch.setenv("BIGAS_AUTONOMY_PILOT", "MYL")
+    resp = client.get("/api/cockpit/agents?days=7", headers=_auth())
+    assert resp.status_code == 200
+    body = resp.get_json()
+    autonomy = body["autonomy"]
+    assert autonomy["pilot_project"] == "MYL"
+    assert autonomy["manual_gate"]["id"] == "okr_approval"
+    assert len(autonomy["catalog"]) == len(AUTONOMY_STEPS)
+    assert "totals" in autonomy
+    assert "projects" in autonomy

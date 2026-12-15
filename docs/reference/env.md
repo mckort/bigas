@@ -48,6 +48,8 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_MCP_ANALYTICS_ENABLED` | Optional |  | `` |  |
 | `BIGAS_MCP_ANALYTICS_LOG_ARGS` | Optional |  | `` |  |
 | `BIGAS_MCP_ANALYTICS_PERSIST` | Optional |  | `` |  |
+| `BIGAS_AUTONOMY_PILOT` | Optional | Project key highlighted as the autonomy pilot on `/cockpit/agents`. | `MYL` |  |
+| `BIGAS_DAILY_AUTONOMY_PLAN` | Optional | When `on`, the daily 7am/10am plan step counts as ready in the autonomy scorecard. | `` |  |
 | `BIGAS_MODULES` | Optional | Fas 2 capability modules (see bigas/modules/*/module.yaml). Unset or all = every module. none or an empty value = no modules. | `all` |  |
 | `BIGAS_PROJECT_BRANCH_MAPPING` | Optional |  | `` |  |
 | `BIGAS_PROJECT_LOCAL_PATH_MAP` | Optional |  | `` |  |
