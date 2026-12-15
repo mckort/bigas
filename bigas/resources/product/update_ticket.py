@@ -10,7 +10,7 @@ from bigas.resources.product.create_release_notes.jira_client import (
     adf_to_plain_text,
     normalize_issue_key,
 )
-from bigas.tickets.constants import resolve_column_status
+from bigas.tickets.constants import resolve_column_status, unknown_column_error
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +125,62 @@ class UpdateTicketService:
     (current values, including fields this call did not change).
     """
 
+    def validate(
+        self,
+        *,
+        issue_key: str,
+        status: Optional[str] = None,
+        description: Optional[str] = None,
+        assignee_set: bool = False,
+        up_next_set: bool = False,
+        labels_set: bool = False,
+    ) -> None:
+        """Reject an update that cannot be applied, without writing.
+
+        A missing card is not an error here. Callers that auto-claim report
+        not-found themselves, and ``update`` still does when the card is gone.
+        Unknown columns, disallowed Objective transitions, and an empty
+        payload fail here so a claim is not taken for a request that will
+        be rejected.
+        """
+        key = normalize_issue_key(issue_key)
+        if not key:
+            raise UpdateTicketError("issue_key is required")
+        raw_status = str(status or "").strip()
+        has_description = description is not None
+        if (
+            not raw_status
+            and not has_description
+            and not assignee_set
+            and not up_next_set
+            and not labels_set
+        ):
+            raise UpdateTicketError(
+                "status, description, assignee, up_next, or labels is required"
+            )
+
+        from bigas.tickets.config import use_internal_board
+        from bigas.tickets.store import get_ticket_store
+
+        ticket = get_ticket_store().get_ticket_by_key(key)
+        if use_internal_board() or ticket:
+            if not ticket or not raw_status:
+                return
+            board = get_ticket_store().get_board(ticket.get("board_id") or "")
+            proj = (board or {}).get("project_key") or ticket.get("project_key")
+            resolved = resolve_column_status(raw_status, project_key=proj)
+            if not resolved:
+                raise UpdateTicketError(unknown_column_error(raw_status, project_key=proj))
+            from bigas.okr.model import objective_terminal_block_reason
+
+            blocked = objective_terminal_block_reason(ticket, resolved)
+            if blocked:
+                raise UpdateTicketError(blocked)
+            return
+
+        if up_next_set:
+            raise UpdateTicketError("up_next is only supported on the internal board")
+
     def update(
         self,
         *,
@@ -141,15 +197,17 @@ class UpdateTicketService:
         labels_set: bool = False,
         user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        self.validate(
+            issue_key=issue_key,
+            status=status,
+            description=description,
+            assignee_set=assignee_set,
+            up_next_set=up_next_set,
+            labels_set=labels_set,
+        )
         key = normalize_issue_key(issue_key)
-        if not key:
-            raise UpdateTicketError("issue_key is required")
         raw_status = str(status or "").strip()
         has_description = description is not None
-        if not raw_status and not has_description and not assignee_set and not up_next_set and not labels_set:
-            raise UpdateTicketError(
-                "status, description, assignee, up_next, or labels is required"
-            )
 
         from bigas.tickets.config import use_internal_board
         from bigas.tickets.store import get_ticket_store

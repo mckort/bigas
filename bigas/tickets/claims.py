@@ -368,7 +368,8 @@ class TicketClaimService:
             raise TicketClaimError(f"Ticket {key} not found")
         guard_outside_agent_claim(existing, claimer_id)
         ttl = ttl_seconds if ttl_seconds is not None else default_claim_ttl_seconds()
-        # keep_assignee leaves the card's assignee alone (internal automation).
+        # keep_assignee leaves the card's assignee alone (internal automation,
+        # or an outside agent refreshing a lease it already holds).
         actor = None if keep_assignee else (assignee or _claim_assignee(claimer_id))
         ticket = self._store.claim_ticket(
             key,
@@ -592,6 +593,10 @@ def ensure_outside_agent_card_claim(issue_key: str) -> Optional[Dict[str, Any]]:
     - No gateway agent / owner / privileged → no-op (returns None).
     - Card free or held by this agent → claim (or refresh) and return the ticket.
     - Card held by someone else (or active Implement) → raises TicketClaimConflict.
+
+    Assignee is set to this agent only when taking a new or expired lease.
+    Refreshing a lease this agent already holds leaves the assignee unchanged,
+    so a handoff to someone else survives a later comment or update.
     """
     agent = current_gateway_agent()
     if not is_outside_gateway_agent(agent):
@@ -602,11 +607,20 @@ def ensure_outside_agent_card_claim(issue_key: str) -> Optional[Dict[str, Any]]:
     key = (issue_key or "").strip().upper()
     if not key:
         raise TicketClaimError("issue_key is required")
-    assignee = agent_actor_from_gateway(agent)
+
+    from bigas.tickets.store import get_ticket_store
+
+    existing = get_ticket_store().get_ticket_by_key(key)
+    refreshing = bool(
+        existing
+        and claim_is_active(existing)
+        and str(existing.get("claimed_by") or "").strip().lower() == claimer_id
+    )
     return TicketClaimService().claim(
         key,
         claimer_id=claimer_id,
-        assignee=assignee,
+        assignee=None if refreshing else agent_actor_from_gateway(agent),
+        keep_assignee=refreshing,
     )
 
 

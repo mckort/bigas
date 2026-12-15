@@ -828,8 +828,91 @@ def _ensure_outside_agent_claim_response(issue_key: str):
             409,
         )
     except TicketClaimError as exc:
-        return jsonify({"ok": False, "error": sanitize_error_message(str(exc))}), 400
+        msg = str(exc)
+        status = 404 if "not found" in msg.lower() else 400
+        return jsonify({"ok": False, "error": sanitize_error_message(msg)}), status
     return None
+
+
+def _update_ticket_error_response(exc: UpdateTicketError):
+    """Map ``UpdateTicketError`` the same way ``update_ticket`` always has."""
+    msg = str(exc)
+    status = 400 if any(
+        s in msg.lower()
+        for s in [
+            "required",
+            "unknown column",
+            "not found",
+            "not accessible",
+        ]
+    ) else 500
+    return jsonify({"ok": False, "error": sanitize_error_message(msg)}), status
+
+
+def _outside_agent_claim_baseline(issue_key: str):
+    """Claim and assignee before auto-claim, so a rejected update can undo a new lease."""
+    from bigas.tickets.claims import (
+        claim_is_active,
+        current_gateway_agent,
+        is_outside_gateway_agent,
+    )
+    from bigas.tickets.store import get_ticket_store
+
+    agent = current_gateway_agent()
+    if not is_outside_gateway_agent(agent):
+        return None
+    claimer_id = str(agent.get("id") or "").strip().lower()
+    key = (issue_key or "").strip().upper()
+    ticket = get_ticket_store().get_ticket_by_key(key) if key else None
+    raw_assignee = ticket.get("assignee") if isinstance(ticket, dict) else None
+    assignee = dict(raw_assignee) if isinstance(raw_assignee, dict) else raw_assignee
+    held = bool(
+        ticket
+        and claimer_id
+        and claim_is_active(ticket)
+        and str(ticket.get("claimed_by") or "").strip().lower() == claimer_id
+    )
+    return {
+        "key": key,
+        "claimer_id": claimer_id,
+        "held": held,
+        "assignee": assignee,
+    }
+
+
+def _rollback_rejected_update_claim(baseline) -> None:
+    """Release a lease this request just took when ``update_ticket`` is rejected.
+
+    A refresh of a lease the agent already held is left in place. Assignee is
+    restored when this call's new claim is what changed it.
+    """
+    if not baseline or baseline.get("held"):
+        return
+    key = str(baseline.get("key") or "")
+    claimer_id = str(baseline.get("claimer_id") or "")
+    if not key or not claimer_id:
+        return
+    from bigas.tickets.claims import TicketClaimService, claim_is_active
+    from bigas.tickets.store import get_ticket_store
+
+    try:
+        store = get_ticket_store()
+        ticket = store.get_ticket_by_key(key)
+        if not ticket or not claim_is_active(ticket):
+            return
+        if str(ticket.get("claimed_by") or "").strip().lower() != claimer_id:
+            return
+        TicketClaimService().release(key, caller_id=claimer_id)
+        current = store.get_ticket_by_key(key)
+        if not current:
+            return
+        previous = baseline.get("assignee")
+        store.update_ticket(
+            current["ticket_id"],
+            assignee=previous if previous is not None else "",
+        )
+    except Exception:
+        logger.warning("Could not roll back auto-claim on %s", key, exc_info=True)
 
 
 @product_bp.route('/create_ticket', methods=['POST'])
@@ -963,6 +1046,19 @@ def update_ticket():
         return jsonify({"ok": False, "error": label_error}), 400
 
     issue_key = str(data.get("issue_key") or "")
+    try:
+        UpdateTicketService().validate(
+            issue_key=issue_key,
+            status=None if status_raw is None else str(status_raw),
+            description=None if description is None else str(description),
+            assignee_set=assignee_set,
+            up_next_set=up_next_set,
+            labels_set=labels_set,
+        )
+    except UpdateTicketError as e:
+        return _update_ticket_error_response(e)
+
+    claim_baseline = _outside_agent_claim_baseline(issue_key)
     claim_error = _ensure_outside_agent_claim_response(issue_key)
     if claim_error is not None:
         return claim_error
@@ -984,18 +1080,10 @@ def update_ticket():
         )
         return jsonify(result)
     except UpdateTicketError as e:
-        msg = str(e)
-        status = 400 if any(
-            s in msg.lower()
-            for s in [
-                "required",
-                "unknown column",
-                "not found",
-                "not accessible",
-            ]
-        ) else 500
-        return jsonify({"ok": False, "error": sanitize_error_message(msg)}), status
+        _rollback_rejected_update_claim(claim_baseline)
+        return _update_ticket_error_response(e)
     except Exception as e:
+        _rollback_rejected_update_claim(claim_baseline)
         logger.error("Error in update_ticket", exc_info=True)
         return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 500
 

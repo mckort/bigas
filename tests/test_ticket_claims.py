@@ -689,6 +689,25 @@ def test_ensure_outside_agent_card_claim_same_agent_refreshes():
     assert "claim_refresh" in events
 
 
+def test_ensure_outside_agent_card_claim_refresh_keeps_reassigned_assignee():
+    from flask import Flask, g
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-941")
+    TicketClaimService().claim("BIG-941", claimer_id="grok-growth", ttl_seconds=600)
+    human = {"type": "human", "id": "marcus", "display_name": "Marcus"}
+    seeded = store.get_ticket_by_key("BIG-941")
+    store.update_ticket(seeded["ticket_id"], assignee=human)
+    app = Flask(__name__)
+    with app.test_request_context():
+        g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
+        ticket = ensure_outside_agent_card_claim("BIG-941")
+    assert ticket.get("claimed_by") == "grok-growth"
+    assert ticket.get("assignee", {}).get("id") == "marcus"
+    events = [row.get("event") for row in ticket.get("claim_audit") or []]
+    assert "claim_refresh" in events
+
+
 def test_ensure_outside_agent_card_claim_skips_owner():
     from flask import Flask, g
 
@@ -770,6 +789,23 @@ def test_ensure_outside_agent_claim_response_noop_for_owner():
         g.gateway_agent = {"id": "owner-key", "name": "You (access key)", "kind": "owner"}
         assert _ensure_outside_agent_claim_response("BIG-936") is None
     assert not claim_is_active(store.get_ticket_by_key("BIG-936"))
+
+
+def test_ensure_outside_agent_claim_response_maps_missing_ticket_to_404():
+    from flask import Flask, g
+
+    from bigas.resources.product.endpoints import _ensure_outside_agent_claim_response
+
+    app = Flask(__name__)
+    with app.test_request_context():
+        g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
+        response = _ensure_outside_agent_claim_response("BIG-4040")
+    assert response is not None
+    body, status = response
+    assert status == 404
+    payload = body.get_json()
+    assert payload["ok"] is False
+    assert "not found" in payload["error"].lower()
 
 
 _OUTSIDE_GATEWAY_AGENT = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
@@ -876,3 +912,132 @@ def test_comment_ticket_route_returns_409_when_another_agent_holds_claim(client)
     ticket = store.get_ticket_by_key("BIG-940")
     assert ticket.get("claimed_by") == "other-bot"
     assert ticket.get("comments") in (None, [])
+
+
+def test_comment_after_handoff_keeps_human_assignee(client):
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-942")
+    assigned = _post_as_outside_agent(
+        client,
+        "/mcp/tools/update_ticket",
+        {"issue_key": "BIG-942", "assignee": "marcus"},
+    )
+    assert assigned.status_code == 200, assigned.get_data(as_text=True)
+    assert assigned.get_json()["assignee"]["id"] == "marcus"
+    resp = _post_as_outside_agent(
+        client,
+        "/mcp/tools/comment_ticket",
+        {"issue_key": "BIG-942", "comment": "Handing this to Marcus"},
+    )
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    ticket = store.get_ticket_by_key("BIG-942")
+    assert ticket.get("claimed_by") == "grok-growth"
+    assert claim_is_active(ticket)
+    assert ticket.get("assignee", {}).get("id") == "marcus"
+
+
+def test_update_ticket_route_rejects_unknown_column_without_claiming(client):
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-943")
+    human = {"type": "human", "id": "marcus", "display_name": "Marcus"}
+    seeded = store.get_ticket_by_key("BIG-943")
+    store.update_ticket(seeded["ticket_id"], assignee=human)
+    resp = _post_as_outside_agent(
+        client,
+        "/mcp/tools/update_ticket",
+        {"issue_key": "BIG-943", "status": "Not a column"},
+    )
+    assert resp.status_code == 400, resp.get_data(as_text=True)
+    assert "unknown column" in resp.get_json()["error"].lower()
+    ticket = store.get_ticket_by_key("BIG-943")
+    assert not claim_is_active(ticket)
+    assert ticket.get("assignee", {}).get("id") == "marcus"
+
+
+def test_update_ticket_route_rejects_empty_payload_without_claiming(client):
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-944")
+    resp = _post_as_outside_agent(
+        client,
+        "/mcp/tools/update_ticket",
+        {"issue_key": "BIG-944"},
+    )
+    assert resp.status_code == 400, resp.get_data(as_text=True)
+    assert "required" in resp.get_json()["error"].lower()
+    assert not claim_is_active(store.get_ticket_by_key("BIG-944"))
+
+
+def test_update_ticket_route_blocked_objective_does_not_claim(client):
+    store = get_ticket_store()
+    board = store.create_board("dev-user", name="Bigas", project_key="BIG")
+    store.create_ticket(
+        board["board_id"],
+        title="Grow the board",
+        key="BIG-945",
+        issue_type="Objective",
+    )
+    resp = _post_as_outside_agent(
+        client,
+        "/mcp/tools/update_ticket",
+        {"issue_key": "BIG-945", "status": "Done"},
+    )
+    assert resp.status_code == 500, resp.get_data(as_text=True)
+    assert "key result" in resp.get_json()["error"].lower()
+    ticket = store.get_ticket_by_key("BIG-945")
+    assert ticket.get("status") == "To Do"
+    assert not claim_is_active(ticket)
+
+
+def test_update_ticket_route_releases_new_claim_when_update_fails(client, monkeypatch):
+    from bigas.resources.product.update_ticket import UpdateTicketError
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-946")
+    human = {"type": "human", "id": "marcus", "display_name": "Marcus"}
+    seeded = store.get_ticket_by_key("BIG-946")
+    store.update_ticket(seeded["ticket_id"], assignee=human)
+
+    def boom(self, **kwargs):
+        raise UpdateTicketError("status write failed")
+
+    monkeypatch.setattr(
+        "bigas.resources.product.endpoints.UpdateTicketService.update",
+        boom,
+    )
+    resp = _post_as_outside_agent(
+        client,
+        "/mcp/tools/update_ticket",
+        {"issue_key": "BIG-946", "description": "Should not stick a claim"},
+    )
+    assert resp.status_code == 500, resp.get_data(as_text=True)
+    ticket = store.get_ticket_by_key("BIG-946")
+    assert not claim_is_active(ticket)
+    assert ticket.get("assignee", {}).get("id") == "marcus"
+    assert ticket.get("description") in ("", None)
+
+
+def test_update_ticket_failure_keeps_claim_the_agent_already_held(client, monkeypatch):
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-947")
+    TicketClaimService().claim("BIG-947", claimer_id="grok-growth", ttl_seconds=600)
+    human = {"type": "human", "id": "marcus", "display_name": "Marcus"}
+    seeded = store.get_ticket_by_key("BIG-947")
+    store.update_ticket(seeded["ticket_id"], assignee=human)
+
+    def boom(self, **kwargs):
+        raise RuntimeError("store unavailable")
+
+    monkeypatch.setattr(
+        "bigas.resources.product.endpoints.UpdateTicketService.update",
+        boom,
+    )
+    resp = _post_as_outside_agent(
+        client,
+        "/mcp/tools/update_ticket",
+        {"issue_key": "BIG-947", "description": "nope"},
+    )
+    assert resp.status_code == 500, resp.get_data(as_text=True)
+    ticket = store.get_ticket_by_key("BIG-947")
+    assert ticket.get("claimed_by") == "grok-growth"
+    assert claim_is_active(ticket)
+    assert ticket.get("assignee", {}).get("id") == "marcus"
