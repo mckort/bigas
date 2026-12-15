@@ -905,7 +905,7 @@ def cockpit_money():
 @tickets_bp.route("/api/cockpit/agents", methods=["GET"])
 @require_chat_auth
 def cockpit_agents():
-    """Outside agents + MCP analytics rollups for the cockpit Agents page."""
+    """Outside agents + MCP analytics + autonomy scorecard for the Agents page."""
     from bigas.cockpit_agents_dashboard import DEFAULT_DAYS, MAX_DAYS, agents_dashboard
 
     raw_days = request.args.get("days")
@@ -915,7 +915,7 @@ def cockpit_agents():
         return jsonify({"error": "days must be an integer"}), 400
     if days < 1 or days > MAX_DAYS:
         return jsonify({"error": f"days must be between 1 and {MAX_DAYS}"}), 400
-    return jsonify(agents_dashboard(days=days))
+    return jsonify(agents_dashboard(days=days, user_id=g.chat_user["uid"]))
 
 
 @tickets_bp.route("/api/cockpit/shipped", methods=["GET"])

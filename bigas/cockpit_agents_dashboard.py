@@ -1,9 +1,10 @@
-"""Cockpit Agents dashboard: MCP analytics rollups + outside-agent snapshot.
+"""Cockpit Agents dashboard: MCP analytics, outside agents, autonomy scorecard.
 
 ``GET /api/cockpit/agents`` loads this. MCP events come from the analytics store
 (Firestore ``mcp_analytics_events``, or the in-memory ring when persist is off /
 tests). Gateway agents and pending approvals come from the agent gateway when
-it is enabled.
+it is enabled. Autonomy (readiness vs realized per project) comes from
+``cockpit_autonomy`` when ``user_id`` is provided.
 """
 from __future__ import annotations
 
@@ -287,7 +288,7 @@ def _gateway_snapshot() -> Dict[str, Any]:
         }
 
 
-def agents_dashboard(*, days: int = DEFAULT_DAYS) -> Dict[str, Any]:
+def agents_dashboard(*, days: int = DEFAULT_DAYS, user_id: Optional[str] = None) -> Dict[str, Any]:
     """Build the Agents dashboard payload."""
     from bigas.gateway import mcp_analytics as ma
 
@@ -346,8 +347,29 @@ def agents_dashboard(*, days: int = DEFAULT_DAYS) -> Dict[str, Any]:
                 summarize_mcp_events([], days=days, now=now, truncated=False)
             )
 
+    autonomy_block: Dict[str, Any] = {
+        "days": days,
+        "projects": [],
+        "totals": {
+            "projects": 0,
+            "readiness_pct": None,
+            "realized_pct": None,
+            "agent_events": 0,
+            "human_events": 0,
+        },
+    }
+    if user_id:
+        try:
+            from bigas.cockpit_autonomy import autonomy_dashboard
+
+            autonomy_block = autonomy_dashboard(user_id=user_id, days=days, now=now)
+        except Exception as exc:
+            logger.exception("Cockpit autonomy scorecard failed")
+            autonomy_block["error"] = str(exc)
+
     return {
         "days": days,
         "gateway": _gateway_snapshot(),
         "mcp": mcp_block,
+        "autonomy": autonomy_block,
     }

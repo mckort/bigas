@@ -33,7 +33,7 @@ Adding Claude (or any LLM) later usually needs **no new history provider** if ca
 
 The cockpit **AI and cloud spend** tile opens `/cockpit/spend`: pie charts by board project and area, bar charts by feature/provider/app/model, and daily stacked time series (list-price distribution) plus list-price vs GCP invoice. `/api/cockpit/money` includes `ai.breakdown.projects`, `areas`, and `series.days` for that page (Discord/weekly text stays unchanged).
 
-The cockpit **Agents** tile opens `/cockpit/agents`: MCP analytics (calls by status/harness/tool, latency, missing capabilities) from `GET /api/cockpit/agents`, plus outside-agent status and internal agent cost/time from money.
+The cockpit **Agents** tile opens `/cockpit/agents`: per-project autonomy scorecard (readiness vs realized work after OKR approval, with agent breakdown), MCP analytics (calls by status/harness/tool, latency, missing capabilities) from `GET /api/cockpit/agents`, plus outside-agent status and internal agent cost/time from money.
 
 The cockpit **Cards shipped** tile opens `/cockpit/shipped`: throughput for Done / Final approval cards (by project, human/AI/unassigned, assignee, reporter), daily series, releases in the window, and a filterable feed from `GET /api/cockpit/shipped`.
 

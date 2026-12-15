@@ -35,9 +35,17 @@ env:
     example: restricted
     help: deploy.sh requires restricted.
     where_to_get: ''
+  - name: BIGAS_AUTONOMY_PILOT
+    example: ''
+    help: Project key highlighted as the autonomy pilot on /cockpit/agents. Unset means no pilot.
+    where_to_get: ''
   - name: BIGAS_CHAT_MODEL
     example: ''
     help: ''
+    where_to_get: ''
+  - name: BIGAS_DAILY_AUTONOMY_PLAN
+    example: ''
+    help: When on, the daily 7am/10am plan step counts as ready in the autonomy scorecard.
     where_to_get: ''
   - name: BIGAS_DEFAULT_REPORTER_ID
     example: ''
