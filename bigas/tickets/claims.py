@@ -368,7 +368,8 @@ class TicketClaimService:
             raise TicketClaimError(f"Ticket {key} not found")
         guard_outside_agent_claim(existing, claimer_id)
         ttl = ttl_seconds if ttl_seconds is not None else default_claim_ttl_seconds()
-        # keep_assignee leaves the card's assignee alone (internal automation).
+        # keep_assignee leaves the card's assignee alone (internal automation,
+        # or an outside agent refreshing a lease it already holds).
         actor = None if keep_assignee else (assignee or _claim_assignee(claimer_id))
         ticket = self._store.claim_ticket(
             key,
@@ -543,6 +544,83 @@ def guard_outside_agent_claim(ticket: Dict[str, Any], claimer_id: str) -> None:
         ),
         claimed_by=holder or INTERNAL_AUTOMATION_AGENT,
         claim_expires_at=str(ticket.get("claim_expires_at") or ""),
+    )
+
+
+def current_gateway_agent() -> Optional[Dict[str, Any]]:
+    """Gateway agent bound for this MCP tool dispatch, if any."""
+    try:
+        from flask import g, has_request_context
+
+        if not has_request_context():
+            return None
+        agent = getattr(g, "gateway_agent", None)
+        if isinstance(agent, dict) and (agent.get("id") or agent.get("name")):
+            return agent
+    except Exception:
+        return None
+    return None
+
+
+def is_outside_gateway_agent(agent: Optional[Dict[str, Any]]) -> bool:
+    """True for limited Outside Agents (not owner credentials)."""
+    if not isinstance(agent, dict):
+        return False
+    kind = str(agent.get("kind") or "").strip().lower()
+    if kind == "owner":
+        return False
+    agent_id = str(agent.get("id") or "").strip().lower()
+    if not agent_id or is_privileged_claimer(agent_id):
+        return False
+    return True
+
+
+def outside_agent_assignee_if_needed(
+    explicit_assignee: Optional[Dict[str, str]] = None,
+) -> Optional[Dict[str, str]]:
+    """Default assignee for create_ticket when an Outside Agent omits assignee."""
+    if explicit_assignee is not None:
+        return explicit_assignee
+    agent = current_gateway_agent()
+    if not is_outside_gateway_agent(agent):
+        return None
+    return agent_actor_from_gateway(agent)
+
+
+def ensure_outside_agent_card_claim(issue_key: str) -> Optional[Dict[str, Any]]:
+    """Auto-claim a card before Outside Agent writes (update/comment).
+
+    - No gateway agent / owner / privileged → no-op (returns None).
+    - Card free or held by this agent → claim (or refresh) and return the ticket.
+    - Card held by someone else (or active Implement) → raises TicketClaimConflict.
+
+    Assignee is set to this agent only when taking a new or expired lease.
+    Refreshing a lease this agent already holds leaves the assignee unchanged,
+    so a handoff to someone else survives a later comment or update.
+    """
+    agent = current_gateway_agent()
+    if not is_outside_gateway_agent(agent):
+        return None
+    claimer_id = str(agent.get("id") or "").strip().lower()
+    if not claimer_id:
+        return None
+    key = (issue_key or "").strip().upper()
+    if not key:
+        raise TicketClaimError("issue_key is required")
+
+    from bigas.tickets.store import get_ticket_store
+
+    existing = get_ticket_store().get_ticket_by_key(key)
+    refreshing = bool(
+        existing
+        and claim_is_active(existing)
+        and str(existing.get("claimed_by") or "").strip().lower() == claimer_id
+    )
+    return TicketClaimService().claim(
+        key,
+        claimer_id=claimer_id,
+        assignee=None if refreshing else agent_actor_from_gateway(agent),
+        keep_assignee=refreshing,
     )
 
 
