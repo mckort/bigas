@@ -36,8 +36,8 @@ env:
     help: deploy.sh requires restricted.
     where_to_get: ''
   - name: BIGAS_AUTONOMY_PILOT
-    example: MYL
-    help: Project key highlighted as the autonomy pilot on /cockpit/agents.
+    example: ''
+    help: Project key highlighted as the autonomy pilot on /cockpit/agents. Unset means no pilot.
     where_to_get: ''
   - name: BIGAS_CHAT_MODEL
     example: ''

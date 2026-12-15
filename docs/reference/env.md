@@ -11,7 +11,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_ACCESS_HEADER` | Optional |  | `` |  |
 | `BIGAS_ACCESS_KEYS` | Optional | Comma-separated API keys. deploy.sh requires a non-empty value. | `your_bigas_access_key_here` |  |
 | `BIGAS_ACCESS_MODE` | Optional | deploy.sh requires restricted. | `restricted` |  |
-| `BIGAS_AUTONOMY_PILOT` | Optional | Project key highlighted as the autonomy pilot on /cockpit/agents. | `MYL` |  |
+| `BIGAS_AUTONOMY_PILOT` | Optional | Project key highlighted as the autonomy pilot on /cockpit/agents. Unset means no pilot. | `` |  |
 | `BIGAS_CHAT_MODEL` | Optional |  | `` |  |
 | `BIGAS_DAILY_AUTONOMY_PLAN` | Optional | When on, the daily 7am/10am plan step counts as ready in the autonomy scorecard. | `` |  |
 | `BIGAS_DEFAULT_REPORTER_ID` | Optional |  | `your_bigas_default_reporter_id_here` |  |

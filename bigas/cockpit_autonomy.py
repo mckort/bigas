@@ -16,7 +16,6 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_DAYS = 7
 MAX_DAYS = 30
-DEFAULT_PILOT = "MYL"
 # ``list_receipts`` refuses a page larger than 100. Keep reading newer-first
 # pages until a receipt falls outside the window, or this many pages, whichever
 # comes first. Hitting the page cap sets ``truncated`` so the UI can say the
@@ -199,8 +198,8 @@ def daily_plan_enabled() -> bool:
 
 
 def pilot_project_key() -> str:
-    raw = (os.environ.get("BIGAS_AUTONOMY_PILOT") or DEFAULT_PILOT).strip().upper()
-    return raw or DEFAULT_PILOT
+    """Project highlighted on the scorecard. Empty until ``BIGAS_AUTONOMY_PILOT`` is set."""
+    return (os.environ.get("BIGAS_AUTONOMY_PILOT") or "").strip().upper()
 
 
 def _empty_step_stats() -> Dict[str, Any]:
