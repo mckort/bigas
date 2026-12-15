@@ -158,6 +158,66 @@ def test_summarize_realized_agent_share_and_by_agent(monkeypatch):
     assert deploy["agent_events"] >= 1
 
 
+def test_human_assignee_pipeline_stamps_count_as_human(monkeypatch):
+    monkeypatch.setenv("CURSOR_API_KEY", "cursor-test")
+    monkeypatch.setenv("BIGAS_JIRA_AUTOMATION_ALLOWED_PROJECTS", "MYL")
+    monkeypatch.setenv("BIGAS_JIRA_PROJECT_REPO_MAP", "MYL:mckort/mylifesdeed")
+    monkeypatch.setenv("BIGAS_DEPLOY_WORKFLOW_MAP", "MYL:deploy.yml")
+    monkeypatch.setenv("X_ACCOUNT_PROJECT_MAP", "mylifesdeed:MYL")
+    monkeypatch.setenv("BIGAS_DAILY_AUTONOMY_PLAN", "on")
+
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    day = now - timedelta(hours=3)
+    row = summarize_project_autonomy(
+        project_key="MYL",
+        tickets=[
+            {
+                "key": "MYL-7",
+                "issue_type": "Task",
+                "assignee": {"type": "human", "id": "owner-key", "display_name": "Owner"},
+                "in_progress_at": day.isoformat(),
+                "pr_created_at": day.isoformat(),
+            }
+        ],
+        days=7,
+        now=now,
+        pilot="MYL",
+    )
+    impl = next(s for s in row["steps"] if s["id"] == "claim_implement")
+    review = next(s for s in row["steps"] if s["id"] == "review_autofix")
+    assert impl["human_events"] >= 1
+    assert impl["agent_events"] == 0
+    assert review["human_events"] >= 1
+    assert review["agent_events"] == 0
+
+
+def test_done_objective_does_not_mark_okrs_approved():
+    row = summarize_project_autonomy(
+        project_key="MYL",
+        tickets=[
+            {
+                "key": "MYL-1",
+                "issue_type": "Objective",
+                "status": "Done",
+                "title": "Old goal",
+                "key_results": [{"id": "kr-old"}],
+            },
+            {
+                "key": "MYL-2",
+                "issue_type": "Objective",
+                "status": "Description approval (manual)",
+                "title": "New goal",
+                "key_results": [{"id": "kr-new"}],
+            },
+        ],
+        days=7,
+        now=datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc),
+        pilot="MYL",
+    )
+    assert row["okr"]["approved"] is False
+    assert row["okr"]["proposed"] is True
+
+
 def test_cockpit_agents_api_includes_autonomy(client, monkeypatch):
     monkeypatch.setenv("BIGAS_AUTONOMY_PILOT", "MYL")
     resp = client.get("/api/cockpit/agents?days=7", headers=_auth())

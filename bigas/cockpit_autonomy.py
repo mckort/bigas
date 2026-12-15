@@ -340,11 +340,14 @@ def _okr_status(tickets: List[Dict[str, Any]]) -> Dict[str, Any]:
         status = str(ticket.get("status") or "").strip().lower()
         krs = ticket.get("key_results") or []
         has_krs = isinstance(krs, list) and len(krs) > 0
+        if status == "done":
+            # Past Objectives do not count as the active approved set.
+            continue
         if "description approval" in status or "design approval" in status:
             if has_krs:
                 proposed = True
             continue
-        if status in in_progress_statuses or status == "done":
+        if status in in_progress_statuses:
             if has_krs:
                 approved = True
                 active_title = str(ticket.get("title") or ticket.get("summary") or "").strip()
@@ -390,20 +393,18 @@ def _collect_ticket_events(
             if not _in_window(ts, start=start, end=end):
                 continue
             assignee = ticket.get("assignee")
-            agent = _actor_is_agent(assignee)
-            # Pipeline stamps from board automation without an agent assignee still
-            # count as agent work (internal worker / Cursor cloud).
-            if not agent and stamp_key in {
-                "research_started_at",
-                "design_started_at",
-                "in_progress_at",
-                "pr_created_at",
-                "pr_merged_at",
-            }:
+            if _actor_is_agent(assignee):
+                agent = True
+                aid, label = _actor_label(assignee)
+            elif isinstance(assignee, dict) and str(assignee.get("type") or "").strip().lower() == "human":
+                # Explicit human owner — do not reclassify as internal automation.
+                agent = False
+                aid, label = "", ""
+            else:
+                # Unassigned / missing assignee with a pipeline stamp is board automation
+                # (research/design/implement columns or Cursor cloud).
                 agent = True
                 aid, label = "bigas-internal-worker", "Bigas"
-            else:
-                aid, label = _actor_label(assignee) if agent else ("", "")
             _bump(stats, step_id, agent=agent, agent_id=aid, agent_label=label)
 
         for entry in ticket.get("claim_audit") or []:
@@ -429,7 +430,17 @@ def _tools_from_receipt(receipt: Dict[str, Any]) -> List[str]:
     tools = receipt.get("tools_used")
     names: List[str] = []
     if isinstance(tools, dict):
-        names.extend(str(k) for k in tools.keys() if k)
+        for key, value in tools.items():
+            name = str(key or "").strip()
+            if not name:
+                continue
+            try:
+                count = int(value)
+            except (TypeError, ValueError):
+                count = 1 if value else 0
+            if count <= 0:
+                continue
+            names.extend([name] * count)
     elif isinstance(tools, list):
         for item in tools:
             if isinstance(item, str) and item.strip():
