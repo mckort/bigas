@@ -11,7 +11,9 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_ACCESS_HEADER` | Optional |  | `` |  |
 | `BIGAS_ACCESS_KEYS` | Optional | Comma-separated API keys. deploy.sh requires a non-empty value. | `your_bigas_access_key_here` |  |
 | `BIGAS_ACCESS_MODE` | Optional | deploy.sh requires restricted. | `restricted` |  |
+| `BIGAS_AUTONOMY_PILOT` | Optional | Project key highlighted as the autonomy pilot on /cockpit/agents. | `MYL` |  |
 | `BIGAS_CHAT_MODEL` | Optional |  | `` |  |
+| `BIGAS_DAILY_AUTONOMY_PLAN` | Optional | When on, the daily 7am/10am plan step counts as ready in the autonomy scorecard. | `` |  |
 | `BIGAS_DEFAULT_REPORTER_ID` | Optional |  | `your_bigas_default_reporter_id_here` |  |
 | `BIGAS_DEFAULT_REPORTER_NAME` | Optional |  | `` |  |
 | `BIGAS_EMAIL_IMAP_MAILBOX` | Optional |  | `` |  |
@@ -48,8 +50,6 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_MCP_ANALYTICS_ENABLED` | Optional |  | `` |  |
 | `BIGAS_MCP_ANALYTICS_LOG_ARGS` | Optional |  | `` |  |
 | `BIGAS_MCP_ANALYTICS_PERSIST` | Optional |  | `` |  |
-| `BIGAS_AUTONOMY_PILOT` | Optional | Project key highlighted as the autonomy pilot on `/cockpit/agents`. | `MYL` |  |
-| `BIGAS_DAILY_AUTONOMY_PLAN` | Optional | When `on`, the daily 7am/10am plan step counts as ready in the autonomy scorecard. | `` |  |
 | `BIGAS_MODULES` | Optional | Fas 2 capability modules (see bigas/modules/*/module.yaml). Unset or all = every module. none or an empty value = no modules. | `all` |  |
 | `BIGAS_PROJECT_BRANCH_MAPPING` | Optional |  | `` |  |
 | `BIGAS_PROJECT_LOCAL_PATH_MAP` | Optional |  | `` |  |
