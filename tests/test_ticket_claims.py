@@ -770,3 +770,109 @@ def test_ensure_outside_agent_claim_response_noop_for_owner():
         g.gateway_agent = {"id": "owner-key", "name": "You (access key)", "kind": "owner"}
         assert _ensure_outside_agent_claim_response("BIG-936") is None
     assert not claim_is_active(store.get_ticket_by_key("BIG-936"))
+
+
+_OUTSIDE_GATEWAY_AGENT = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
+
+
+def _post_as_outside_agent(client, path, payload):
+    """POST a tool route with the gateway agent copied onto ``g.gateway_agent``."""
+    from bigas.tickets.claims import bound_gateway_agent
+
+    with bound_gateway_agent(_OUTSIDE_GATEWAY_AGENT):
+        return client.post(path, json=payload)
+
+
+def test_create_ticket_route_defaults_assignee_for_outside_agent(client):
+    resp = _post_as_outside_agent(
+        client,
+        "/mcp/tools/create_ticket",
+        {
+            "project_key": "BIG",
+            "summary": "Outside agent card",
+            "description": "Created without an assignee",
+        },
+    )
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    body = resp.get_json()
+    assert body["ok"] is True
+    assert body["assignee"] == {
+        "type": "agent",
+        "id": "grok-growth",
+        "display_name": "Grok Growth",
+    }
+    stored = get_ticket_store().get_ticket_by_key(body["key"])
+    assert stored["assignee"]["id"] == "grok-growth"
+    assert not claim_is_active(stored)
+
+
+def test_update_ticket_route_auto_claims_for_outside_agent(client):
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-937")
+    resp = _post_as_outside_agent(
+        client,
+        "/mcp/tools/update_ticket",
+        {"issue_key": "BIG-937", "description": "Updated by outside agent"},
+    )
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    body = resp.get_json()
+    assert body["ok"] is True
+    assert body["description"] == "Updated by outside agent"
+    ticket = store.get_ticket_by_key("BIG-937")
+    assert ticket.get("claimed_by") == "grok-growth"
+    assert ticket.get("assignee", {}).get("id") == "grok-growth"
+    assert claim_is_active(ticket)
+
+
+def test_comment_ticket_route_auto_claims_for_outside_agent(client):
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-938")
+    resp = _post_as_outside_agent(
+        client,
+        "/mcp/tools/comment_ticket",
+        {"issue_key": "BIG-938", "comment": "Noted by outside agent"},
+    )
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    body = resp.get_json()
+    assert body["ok"] is True
+    assert body["comment"]["body"] == "Noted by outside agent"
+    ticket = store.get_ticket_by_key("BIG-938")
+    assert ticket.get("claimed_by") == "grok-growth"
+    assert claim_is_active(ticket)
+    assert ticket["comments"][-1]["body"] == "Noted by outside agent"
+
+
+def test_update_ticket_route_returns_409_when_another_agent_holds_claim(client):
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-939")
+    TicketClaimService().claim("BIG-939", claimer_id="other-bot", ttl_seconds=600)
+    resp = _post_as_outside_agent(
+        client,
+        "/mcp/tools/update_ticket",
+        {"issue_key": "BIG-939", "description": "Should not land"},
+    )
+    assert resp.status_code == 409, resp.get_data(as_text=True)
+    body = resp.get_json()
+    assert body["ok"] is False
+    assert body.get("claimed_by") == "other-bot"
+    ticket = store.get_ticket_by_key("BIG-939")
+    assert ticket.get("claimed_by") == "other-bot"
+    assert ticket.get("description") != "Should not land"
+
+
+def test_comment_ticket_route_returns_409_when_another_agent_holds_claim(client):
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-940")
+    TicketClaimService().claim("BIG-940", claimer_id="other-bot", ttl_seconds=600)
+    resp = _post_as_outside_agent(
+        client,
+        "/mcp/tools/comment_ticket",
+        {"issue_key": "BIG-940", "comment": "Should not land"},
+    )
+    assert resp.status_code == 409, resp.get_data(as_text=True)
+    body = resp.get_json()
+    assert body["ok"] is False
+    assert body.get("claimed_by") == "other-bot"
+    ticket = store.get_ticket_by_key("BIG-940")
+    assert ticket.get("claimed_by") == "other-bot"
+    assert ticket.get("comments") in (None, [])
