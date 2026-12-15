@@ -544,6 +544,7 @@ def summarize_project_autonomy(
     ready_n = 0
     agent_total = 0
     human_total = 0
+    autonomy_sum = 0.0
     agent_shares: Dict[str, Dict[str, Any]] = {}
 
     for step in AUTONOMY_STEPS:
@@ -558,6 +559,17 @@ def summarize_project_autonomy(
         events = int(st["events"])
         agent_total += agent_events
         human_total += human_events
+        realized = _pct(agent_events, events)
+        # Headline autonomy: gaps score 0. Ready steps with traffic use agent
+        # share. Ready steps with no traffic credit full capability (no
+        # counter-evidence) so deploy/marketing gaps still pull the total down.
+        if not ready:
+            step_autonomy = 0.0
+        elif events > 0:
+            step_autonomy = float(realized or 0.0)
+        else:
+            step_autonomy = 100.0
+        autonomy_sum += step_autonomy
         for aid, bucket in st["by_agent"].items():
             share = agent_shares.setdefault(
                 aid, {"id": aid, "label": bucket["label"] or aid, "events": 0}
@@ -574,7 +586,8 @@ def summarize_project_autonomy(
                 "events": events,
                 "agent_events": agent_events,
                 "human_events": human_events,
-                "realized_pct": _pct(agent_events, events),
+                "realized_pct": realized,
+                "autonomy_pct": round(step_autonomy, 1),
             }
         )
 
@@ -592,15 +605,21 @@ def summarize_project_autonomy(
 
     okr = _okr_status(tickets)
     total_steps = len(AUTONOMY_STEPS)
+    readiness_pct = _pct(ready_n, total_steps) or 0.0
+    observed_pct = _pct(agent_total, agent_total + human_total)
+    autonomy_pct = round(autonomy_sum / total_steps, 1) if total_steps else 0.0
     return {
         "project_key": key,
         "name": name or key,
         "pilot": key == pilot_key,
         "okr": okr,
-        "readiness_pct": _pct(ready_n, total_steps) or 0.0,
-        "realized_pct": _pct(agent_total, agent_total + human_total),
+        "autonomy_pct": autonomy_pct,
+        "readiness_pct": readiness_pct,
+        "realized_pct": observed_pct,
+        "observed_pct": observed_pct,
         "ready_steps": ready_n,
         "total_steps": total_steps,
+        "gap_steps": total_steps - ready_n,
         "agent_events": agent_total,
         "human_events": human_total,
         "steps": step_rows,
@@ -708,11 +727,11 @@ def autonomy_dashboard(
             )
         )
 
-    # Pilot first, then lowest readiness (gaps surface), then key.
+    # Pilot first, then lowest autonomy (gaps surface), then key.
     projects.sort(
         key=lambda row: (
             0 if row.get("pilot") else 1,
-            float(row.get("readiness_pct") or 0),
+            float(row.get("autonomy_pct") if row.get("autonomy_pct") is not None else row.get("readiness_pct") or 0),
             str(row.get("project_key") or ""),
         )
     )
@@ -721,6 +740,9 @@ def autonomy_dashboard(
     step_capacity = sum(int(p.get("total_steps") or 0) for p in projects)
     agent_sum = sum(int(p.get("agent_events") or 0) for p in projects)
     human_sum = sum(int(p.get("human_events") or 0) for p in projects)
+    autonomy_vals = [float(p.get("autonomy_pct") or 0) for p in projects]
+    autonomy_avg = round(sum(autonomy_vals) / len(autonomy_vals), 1) if autonomy_vals else None
+    observed = _pct(agent_sum, agent_sum + human_sum)
 
     return {
         "days": days,
@@ -734,8 +756,10 @@ def autonomy_dashboard(
         "projects": projects,
         "totals": {
             "projects": len(projects),
+            "autonomy_pct": autonomy_avg,
             "readiness_pct": _pct(ready_sum, step_capacity),
-            "realized_pct": _pct(agent_sum, agent_sum + human_sum),
+            "realized_pct": observed,
+            "observed_pct": observed,
             "agent_events": agent_sum,
             "human_events": human_sum,
         },
