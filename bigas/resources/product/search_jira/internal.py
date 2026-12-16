@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 from bigas.tickets.actors import actor_matches_filter
-from bigas.tickets.claims import ticket_is_unclaimed
+from bigas.tickets.claims import claim_is_active, ticket_is_unclaimed
 from bigas.tickets.labels import resolve_ticket_labels
 from bigas.tickets.service import ticket_url
 from bigas.tickets.store import get_ticket_store
@@ -235,6 +235,7 @@ def ticket_matches_filters(ticket: Dict[str, Any], filters: Dict[str, Any]) -> b
 def compact_internal_ticket(ticket: Dict[str, Any], *, project_key: str = "") -> Dict[str, Any]:
     key = str(ticket.get("key") or "").strip().upper()
     proj = (project_key or ticket.get("project_key") or "").strip().upper()
+    claimed_by = str(ticket.get("claimed_by") or "").strip() or None
     return {
         "key": key,
         "summary": str(ticket.get("title") or key).strip(),
@@ -250,8 +251,8 @@ def compact_internal_ticket(ticket: Dict[str, Any], *, project_key: str = "") ->
         "reporter": ticket.get("reporter"),
         "assignee": ticket.get("assignee"),
         "owner": ticket.get("assignee"),
-        "claimed_by": str(ticket.get("claimed_by") or "").strip() or None,
-        "implementer": str(ticket.get("claimed_by") or "").strip() or None,
+        "claimed_by": claimed_by,
+        "implementer": claimed_by if claim_is_active(ticket) else None,
         "claim_expires_at": str(ticket.get("claim_expires_at") or "").strip() or None,
     }
 

@@ -994,7 +994,7 @@ def create_ticket():
 @require_bigas_access_key
 def update_ticket():
     """
-    Update an existing ticket's board column, description, assignee, Up next flag, and/or labels.
+    Update an existing ticket's board column, description, owner (assignee), Up next flag, and/or labels.
 
     Request JSON:
       {
@@ -1007,7 +1007,7 @@ def update_ticket():
         "remove_labels": ["wontfix"]
       }
 
-    At least one of status, description, assignee, up_next, labels, add_labels,
+    At least one of status, description, owner, assignee, up_next, labels, add_labels,
     or remove_labels is required. ``labels`` replaces the full list.
     ``add_labels`` and ``remove_labels`` change it. Non-list label values
     are rejected. The response includes the current status and description
