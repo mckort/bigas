@@ -213,7 +213,7 @@ def comment_author_name(user: Optional[Dict[str, Any]]) -> str:
 
 def ticket_to_api(ticket: Dict[str, Any], *, include_comments: bool = True) -> Dict[str, Any]:
     from bigas.tickets.actors import normalize_ticket_actors
-    from bigas.tickets.claims import claim_display_name
+    from bigas.tickets.claims import claim_display_name, claim_is_active
     from bigas.tickets.review import infer_agent_url, normalize_review
 
     ticket = normalize_ticket_actors(ticket)
@@ -222,6 +222,9 @@ def ticket_to_api(ticket: Dict[str, Any], *, include_comments: bool = True) -> D
     attachments = list(ticket.get("attachments") or [])
     labels = resolve_ticket_labels(ticket)
     claimed_by = str(ticket.get("claimed_by") or "").strip()
+    # Expired leases keep claimed_by on the document. Implementer is only the
+    # holder of a lease that has not expired.
+    implementer = claimed_by if claim_is_active(ticket) else None
     assignee = ticket.get("assignee")
     payload = {
         **ticket,
@@ -235,8 +238,8 @@ def ticket_to_api(ticket: Dict[str, Any], *, include_comments: bool = True) -> D
         # Owner is stored as assignee; Implementer is the active claim holder.
         "owner": assignee,
         "assignee": assignee,
-        "implementer": claimed_by or None,
-        "claimed_by_label": claim_display_name(claimed_by, ticket=ticket) if claimed_by else "",
+        "implementer": implementer,
+        "claimed_by_label": claim_display_name(claimed_by, ticket=ticket) if implementer else "",
     }
     if include_comments:
         payload["comments"] = comments
@@ -799,7 +802,7 @@ class TicketService:
         max_comments: int = 5,
     ) -> List[Dict[str, Any]]:
         from bigas.gateway.mcp_text import COMMENT_BODY_MAX, DESCRIPTION_MAX, clip_text
-        from bigas.tickets.claims import claim_display_name
+        from bigas.tickets.claims import claim_display_name, claim_is_active
         from bigas.tickets.review import infer_agent_url, normalize_review
 
         out = []
@@ -835,13 +838,13 @@ class TicketService:
                     "pr_url": review.get("pr_url") or "",
                     "pr_title": review.get("pr_title") or "",
                 }
-                claimed_by = str(ticket.get("claimed_by") or "").strip()
-                if claimed_by:
+                if claim_is_active(raw):
+                    claimed_by = str(raw.get("claimed_by") or "").strip()
                     row["claim"] = {
                         "claimed_by": claimed_by,
                         "claimed_by_label": ticket.get("claimed_by_label")
                         or claim_display_name(claimed_by, ticket=raw),
-                        "claim_expires_at": str(ticket.get("claim_expires_at") or "").strip(),
+                        "claim_expires_at": str(raw.get("claim_expires_at") or "").strip(),
                     }
                 if include_description:
                     row["description"] = clip_text(ticket.get("description"), DESCRIPTION_MAX)

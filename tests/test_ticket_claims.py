@@ -292,8 +292,47 @@ def test_claim_ticket_uses_bound_gateway_agent(client):
     assert resp.status_code == 200, resp.get_data(as_text=True)
     ticket = resp.get_json()["ticket"]
     assert ticket["claimed_by"] == "grok-growth"
+    assert ticket["implementer"] == "grok-growth"
     # Claim is Implementer only — Owner (assignee) stays unset.
     assert not (ticket.get("assignee") or {}).get("id")
+    assert not (ticket.get("owner") or {}).get("id")
+
+
+def test_expired_claim_is_not_reported_as_implementer():
+    from datetime import datetime, timedelta, timezone
+
+    from bigas.resources.product.search_jira.internal import compact_internal_ticket
+    from bigas.resources.product.update_ticket import _result_from_ticket
+    from bigas.tickets.service import ticket_to_api
+
+    past = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    future = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    ticket = {
+        "key": "BIG-1",
+        "title": "Expired",
+        "claimed_by": "grok-growth",
+        "claim_expires_at": past,
+        "assignee": {"type": "human", "id": "marcus", "display_name": "Marcus"},
+    }
+    api = ticket_to_api(ticket, include_comments=False)
+    assert api["claimed_by"] == "grok-growth"
+    assert api["implementer"] is None
+    assert api["claimed_by_label"] == ""
+    assert api["owner"]["id"] == "marcus"
+
+    compact = compact_internal_ticket(ticket, project_key="BIG")
+    assert compact["claimed_by"] == "grok-growth"
+    assert compact["implementer"] is None
+    assert compact["claim_expires_at"] == past
+
+    result = _result_from_ticket(ticket, key="BIG-1")
+    assert result["claimed_by"] == "grok-growth"
+    assert result["implementer"] is None
+    assert result["claim_expires_at"] == past
+
+    active = ticket_to_api({**ticket, "claim_expires_at": future}, include_comments=False)
+    assert active["implementer"] == "grok-growth"
+    assert active["claimed_by_label"] == "Grok Growth"
 
 
 def test_release_claim_forbidden_when_board_missing(client, memory_ticket_store):
