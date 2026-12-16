@@ -231,6 +231,8 @@ def _prepare_agent_policy(agent: Optional[Dict[str, Any]]) -> Optional[Dict[str,
             k: level for k in gw_services.portfolio_keys_for_ui()
         }
         agent["needs_project_confirmation"] = True
+    if "outbound" not in agent or not isinstance(agent.get("outbound"), dict):
+        agent["outbound"] = {}
     return agent
 
 
@@ -282,6 +284,7 @@ def connect_agent(
     created_by: str = "",
     projects: Optional[Dict[str, str]] = None,
     services: Optional[Dict[str, str]] = None,
+    outbound: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], str]:
     """Create an agent and its token. The token is returned once and never stored."""
     name = (name or "").strip()
@@ -321,6 +324,7 @@ def connect_agent(
         "warning_80_sent_month": None,
         "projects": gw_services.normalize_project_map(projects),
         "services": gw_services.normalize_service_map(services, level=level),
+        "outbound": gw_services.normalize_outbound_map(outbound),
         "needs_project_confirmation": False,
     }
     store.put_token(token_hash, agent_id)
@@ -441,6 +445,8 @@ def update_agent(agent_id: str, **changes: Any) -> Dict[str, Any]:
         agent["services"] = gw_services.normalize_service_map(
             changes.get("services"), level=agent.get("level") or "look"
         )
+    if "outbound" in changes:
+        agent["outbound"] = gw_services.normalize_outbound_map(changes.get("outbound"))
     if changes.get("clear_project_confirmation"):
         agent["needs_project_confirmation"] = False
     if changes.get("apply_level_preset"):
@@ -1063,24 +1069,29 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
     tips = working_agreement_tips(intent_arg=INTENT_ARG)
     if irreversible or financial:
         direct_deploy = policy.trigger_deployment_runs_direct(agent, "trigger_deployment", None)
-        direct_release = policy.operate_release_deploy_runs_direct(
-            agent, "prepare_deploy", None
-        )
+        direct_release = policy.operate_release_deploy_runs_direct(agent, "prepare_deploy", None)
         if ("trigger_deployment" in groups["runs"] and direct_deploy) or (
             "prepare_deploy" in groups["runs"] and direct_release
         ):
             tips.append(
-                "trigger_deployment and prepare_deploy / confirm_deploy run directly on Operate "
-                "projects when Deploy / sites is on Write. Other irreversible and financial tools "
-                "still need owner approval."
+                "Deploy, release, and hotfix tools run directly on Operate projects when the "
+                "matching service is on Write. trigger_deployment and prepare_deploy / confirm_deploy "
+                "run directly when Deploy / sites is on Write. Live publish follows External communication "
+                "(email never Auto)."
             )
         else:
             tips.append(
-                "Irreversible and financial tools always need owner approval, even at Operate level."
+                "Irreversible and financial tools need owner approval unless Operate direct-run "
+                "or External communication Auto applies."
             )
+    tips.append(
+        "Cursor implement follows Propose/Operate on the project (not a separate service). "
+        "Live X/Discord/Dev.to/email uses the outbound matrix; default Off."
+    )
     services_map = dict(agent.get("services") or gw_services.preset_services_for_level(agent.get("level") or "look"))
     services_map["cursor_implement"] = gw_services.effective_cursor_implement_mode(agent)
     projects_map = dict(agent.get("projects") or {})
+    outbound_map = dict(agent.get("outbound") or {})
     visible_count = len(groups["runs"]) + len(groups["needs_approval"])
     return {
         "agent": agent.get("name"),
@@ -1089,6 +1100,7 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
         "paused": bool(agent.get("suspended")) or is_paused(),
         "allowed_projects": projects_map,
         "services": services_map,
+        "outbound": outbound_map,
         "needs_project_confirmation": bool(agent.get("needs_project_confirmation")),
         "tools_summary": {
             "direct_execution_count": len(groups["runs"]),
@@ -1160,8 +1172,10 @@ def agent_view(agent: Dict[str, Any], tool_names: Optional[List[str]] = None) ->
         "deny_tools": agent.get("deny_tools") or [],
         "projects": dict(agent.get("projects") or {}),
         "services": dict(agent.get("services") or gw_services.preset_services_for_level(agent.get("level") or "look")),
+        "outbound": dict(agent.get("outbound") or {}),
         "needs_project_confirmation": bool(agent.get("needs_project_confirmation")),
         "portfolio_keys": gw_services.portfolio_keys_for_ui(),
+        "outbound_channels": gw_services.outbound_catalog_for_api(),
         "token_hint": agent.get("token_hint") or "",
         "created_at": agent.get("created_at"),
         "last_used_at": agent.get("last_used_at"),

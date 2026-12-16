@@ -47,11 +47,13 @@ def _app():
     deploy.__name__ = "h_deploy"
     app.add_url_rule("/mcp/tools/trigger_deployment", view_func=deploy, methods=["POST"])
 
-    def hotfix():
-        return jsonify({"summary": "cherry_pick_hotfix ran"})
+    def crawler():
+        return jsonify({"summary": "update_cloudflare_crawler_policy ran"})
 
-    hotfix.__name__ = "h_hotfix"
-    app.add_url_rule("/mcp/tools/cherry_pick_hotfix", view_func=hotfix, methods=["POST"])
+    crawler.__name__ = "h_crawler"
+    app.add_url_rule(
+        "/mcp/tools/update_cloudflare_crawler_policy", view_func=crawler, methods=["POST"]
+    )
 
     def manifest():
         return {
@@ -71,9 +73,9 @@ def _app():
                     "parameters": {"type": "object", "properties": {}},
                 },
                 {
-                    "name": "cherry_pick_hotfix",
+                    "name": "update_cloudflare_crawler_policy",
                     "description": "x",
-                    "path": "/mcp/tools/cherry_pick_hotfix",
+                    "path": "/mcp/tools/update_cloudflare_crawler_policy",
                     "method": "POST",
                     "parameters": {"type": "object", "properties": {}},
                 },
@@ -269,7 +271,7 @@ def test_approved_operate_call_counts_once(_env):
     _, token = gw.connect_agent("grok", "operate", projects={"GPWW": "operate"})
     gw.update_agent("grok", monthly_operate_limit=1, monthly_call_limit=10)
     client = app.test_client()
-    held = _call(client, token, "cherry_pick_hotfix")
+    held = _call(client, token, "update_cloudflare_crawler_policy")
     assert held["isError"] is False
     pending = held["structuredContent"]
     assert pending["status"] == "pending_approval"
@@ -286,7 +288,7 @@ def test_approved_operate_call_counts_once(_env):
     assert usage["calls_total"] == 1
     assert usage["calls_operate"] == 1
 
-    again = _call(client, token, "cherry_pick_hotfix")
+    again = _call(client, token, "update_cloudflare_crawler_policy")
     assert again["isError"] is True
     assert again["structuredContent"].get("code") == "budget_exhausted"
 
@@ -294,7 +296,7 @@ def test_approved_operate_call_counts_once(_env):
 def test_denied_operate_call_does_not_count(_env):
     _, token = gw.connect_agent("grok", "operate", projects={"GPWW": "operate"})
     gw.update_agent("grok", monthly_operate_limit=2)
-    pending = _call(_app().test_client(), token, "cherry_pick_hotfix")["structuredContent"]
+    pending = _call(_app().test_client(), token, "update_cloudflare_crawler_policy")["structuredContent"]
     gw.deny_approval(pending["approval_id"], by="me", note="no")
     usage = budget.get_monthly_usage("grok")
     assert usage["calls_total"] == 0

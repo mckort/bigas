@@ -45,27 +45,30 @@ Pick one level per agent. Start low; you can change the level later without a ne
 | Level | The agent can | Needs you for | Limits |
 |---|---|---|---|
 | **Look** | Read reports, analytics, tickets, deploy status | nothing | 300 calls/hour and 10 approval requests/day |
-| **Propose** | Look, plus create tickets, PRs, drafts, PR reviews | nothing (all reviewable or reversible) | + 20 proposals/day (defaults; editable per agent) |
-| **Operate** | Propose, plus deploy (when Deploy / sites is Write), versioned prepare/confirm, release, cherry-pick | cherry-pick and other Act tools; not `trigger_deployment` / `prepare_deploy` / `confirm_deploy` when Deploy / sites is Write on an Operate project | same defaults; editable per agent |
+| **Propose** | Look, plus create/move cards, open PRs, launch Cursor implement through merge, draft X/email/Dev.to | nothing for reviewable work; never live-publishes or deploys | + 20 proposals/day (defaults; editable per agent) |
+| **Operate** | Propose, plus deploy / release / hotfix **directly** on Operate projects, including versioned `prepare_deploy` / `confirm_deploy` when Deploy / sites is Write | Live publish per **External communication** matrix (Off / Needs you / Auto); email never Auto; Cloudflare crawler changes still Needs you | same defaults; editable per agent |
+
+Levels are cumulative. Per-project mode can raise a single product to Operate while the agent stays Propose globally (for example `MYL=operate`).
 
 Every tool has a tier: **Look**, **Propose**, **Act** or **Never** (`bigas/gateway/tiers.py`). A new tool that is not classified counts as **Act**, so it waits for you until someone gives it a tier. **Never** tools (cleanup jobs, OAuth code exchange, webhooks) are off for every outside agent.
 
-Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). Most never run directly: when the project's level allows that tier and the service is on Write, the call waits for your approval with policy code `approval_required_safety_tier`. **Exception:** on a project where the agent has **Operate** and **Deploy / sites** is **Write**, `trigger_deployment` runs immediately (no `apr_*` approval). The policy uses each call's resolved project (not only the agent's global level), so an agent at global Propose with `MYL=operate` can deploy MYL directly. A Look or Propose project still cannot trigger deploys; Deploy left on Read cannot run `trigger_deployment`. Each approval request counts toward **10 approval requests per day**, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag and whether deploy runs directly. Owner credentials still run everything directly.
+Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). Most never run directly: when the project's level allows that tier and the service is on Write, the call waits for your approval with policy code `approval_required_safety_tier`. **Exception:** on a project where the agent has **Operate** and the matching service is **Write**, `trigger_deployment`, `fix_failed_deployment`, `create_release_notes`, and `cherry_pick_hotfix` run immediately (no `apr_*` approval) via `policy.operate_act_runs_direct`. `prepare_deploy`, `get_deploy_risk_report`, `confirm_deploy`, and `cancel_deploy` run the same way when Deploy / sites is Write (`policy.operate_release_deploy_runs_direct`). Live `publish_external_channel` / Discord side-posts / email recipient tools follow the outbound matrix instead of a blanket irreversible hold. The policy uses each call's resolved project (not only the agent's global level), so an agent at global Propose with `MYL=operate` can deploy MYL directly. A Look or Propose project still cannot trigger deploys; Deploy left on Read cannot run `trigger_deployment`. Each approval request counts toward **10 approval requests per day**, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag and whether deploy runs directly. Owner credentials still run everything directly.
 
 Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit tier in `TOOL_TIERS` (no prefix fallback for catalog tools). Unlisted manifest-only tools still default to **Act**.
 
 | Irreversible (safety hold) | Tier | Notes |
 |---|---|---|
-| `fix_failed_deployment` | Propose | Retries a failed deploy |
-| `cherry_pick_hotfix` | Act | Production hotfix path |
-| `create_release_notes` | Act | Can publish a GitHub release |
-| `publish_external_channel` | Act | Posts to Dev.to / X when keys exist |
-| `trigger_deployment` | Act | Production or staging deploy (runs directly on Operate + Deploy Write) |
-| `prepare_deploy` | Act | Versioned prepare: release PR staging-x.y.z → main, review, merge, risk-check (Operate + Deploy Write; not visible to Look/Propose) |
+| `fix_failed_deployment` | Propose | Retries a failed deploy (**direct** on Operate + Deploy Write) |
+| `cherry_pick_hotfix` | Act | Production hotfix path (**direct** on Operate + Releases Write) |
+| `create_release_notes` | Act | Can publish a GitHub release (**direct** on Operate + Releases Write) |
+| `trigger_deployment` | Act | Production or staging deploy (**direct** on Operate + Deploy Write) |
+| `prepare_deploy` | Act | Versioned prepare: release PR staging-x.y.z → main, review, merge, risk-check (Operate + Deploy Write; not visible to Look/Propose; runs directly) |
 | `get_deploy_risk_report` | Look | Risk report for the current prepared deploy after `prepare_deploy` (Operate + Deploy Write only) |
 | `confirm_deploy` | Act | Ship the prepared release to production (Operate + Deploy Write; runs directly) |
 | `cancel_deploy` | Act | Abort prepare / close release PR without deploying (Operate + Deploy Write; runs directly) |
-| `update_cloudflare_crawler_policy` | Act | Cloudflare AI crawler / managed robots.txt for a portfolio site |
+| `update_cloudflare_crawler_policy` | Act | Cloudflare AI crawler / managed robots.txt for a portfolio site (always Needs you) |
+
+`publish_external_channel` is Act but **not** in `IRREVERSIBLE_TOOLS`; the outbound matrix gates it (Off / Needs you / Auto). A channel that is not a connected outbound target is denied (`outbound_channel_unsupported`) instead of falling through to a generic Act hold.
 
 | Financial (safety hold) | Tier | Notes |
 |---|---|---|
@@ -96,8 +99,9 @@ Look, Propose and Operate are still **presets**, but the gateway enforces a matr
 
 | Axis | Modes | What it controls |
 |---|---|---|
-| **Projects** | Off · Look · Propose · Operate | Tickets, GitHub, deploys, GA4, and other project-scoped tools for that portfolio key (`bigas/gateway/services.py` extracts `project_key`, issue keys, repos, and sites from each call). |
-| **Services** | Off · Read · Write | GA4, ads platforms, board, GitHub, deploy, Cloudflare edge, Discord side-effects, X drafts, **Cursor implement**, and the rest of the catalog in `bigas/gateway/services.py`. Write routes most irreversible and financial tools through **Needs you**, except `trigger_deployment` on Operate projects as above. |
+| **Projects** | Off · Look · Propose · Operate | Tickets, GitHub, deploys, GA4, Cursor implement (Propose+), and other project-scoped tools for that portfolio key (`bigas/gateway/services.py` extracts `project_key`, issue keys, repos, and sites from each call). |
+| **Services** | Off · Read · Write | GA4, ads platforms, board, GitHub, deploy, Cloudflare edge, X drafts, and the rest of the catalog. **Cursor implement is not a separate service** — it follows Propose/Operate on the project. |
+| **External communication** | Off · Needs you · Auto (per Operate project × channel) | Live X, Discord, Dev.to, email, Instagram. Default **Off**. Email never Auto. Instagram shows until a publish tool exists. Drafts stay Propose without this matrix. |
 
 ### Cloudflare managed robots.txt (portfolio sites)
 
@@ -111,14 +115,14 @@ For sites on Cloudflare (for example MYL / `mylifesdeed.com`), outside agents ca
 
 Per project, add `cloudflare.zone_id` in `bigas.portfolio.yaml` (or `BIGAS_CLOUDFLARE_ZONE_MAP`). The API token stays on the Bigas server as `CLOUDFLARE_API_TOKEN` and is never returned to MCP clients. If the token or zone mapping is missing, read tools return a structured `not_configured` response with owner setup steps.
 
-- **Connect:** after picking a level, choose projects (default **none**) and optionally expand **Customize services**.
+- **Connect:** after picking a level, choose projects (default **none**) and optionally expand **Customize services**. On Operate, that editor also sets **External communication**; those choices are stored on the new agent.
 - **New agents** start with no projects until you pick them. **Legacy agents** without a stored project list are treated as “all projects at the current level” once, with a cockpit prompt to confirm and save.
-- A project-scoped call must name a project, issue, repo, or site. An empty argument object is refused. A call that names several projects is limited to the strictest of those levels, and each project must allow the tool's tier.
+- A project-scoped call must name a project, issue, repo, or site. An empty argument object is refused. A call that names several projects is limited to the strictest of those levels, and each project must allow the tool's tier. Live publish uses the same rule on the outbound matrix: any non-Operate project or **Off** channel denies, any **Needs you** holds, and **Auto** applies only when every named project is Auto.
 - `get_job_status` and `get_job_result` are global gateway tools. They poll any async job and do not need a project or Google Analytics.
 - **`gateway_whoami`** returns `allowed_projects`, `services`, and `tools_summary` so the agent can see its effective surface.
-- **`post_to_discord: true`** on analytics tools requires **Discord** on Write; otherwise the call is denied (not silently stripped).
+- **`post_to_discord: true`** follows the Discord row of **External communication** for every project in the call. **Off** or a non-Operate project denies the call. **Needs you** holds it. **Auto** on every project does not skip the tool's own tier: safety holds and proposal caps still apply. The flag is not silently stripped. `publish_external_channel` with an unknown channel (or one that is not connected, such as Instagram) is denied. `dev.to` is accepted as Dev.to.
 - **Accounted** stays Off with copy that the gateway does not proxy books yet.
-- **Cursor implement** — at **Operate** preset, outside agents get **Write** when the **development** module is active, `CURSOR_API_KEY` is set, and the optional monthly Cursor run cap (`monthly_cursor_runs_limit`) is not exceeded. `gateway_whoami` reports the **effective** mode (Write may show as Off when any prerequisite is missing). Moving a card into **In Progress (AI)** via `update_ticket` (or `run_up_next` auto-advance) requires Cursor implement on Write; the mapped GitHub repo for that portfolio key must exist in `bigas.portfolio.yaml`.
+- **Cursor implement** — derived from **Propose or Operate** on the ticket’s project when the **development** module is active, `CURSOR_API_KEY` is set, and the optional monthly Cursor run cap (`monthly_cursor_runs_limit`) is not exceeded. Not owner-tunable in Services. `gateway_whoami` reports the **effective** mode (Write may show as Off when any prerequisite is missing). Moving a card into **In Progress (AI)** via `update_ticket` (or `run_up_next` auto-advance) uses that rule; the mapped GitHub repo for that portfolio key must exist in `bigas.portfolio.yaml`.
 
 ### X queued posts (`/social-posts`)
 
@@ -132,7 +136,7 @@ Outside agents with **X (Twitter)** on **Write** and **Propose** or **Operate** 
 
 `scheduled_at` on create, and on outside-agent updates, must be an ISO-8601 timestamp. Outside agents cannot override `account` (the project handle is used) or list, queue, or edit a `channel` other than `x`.
 
-`seed_social_posts` and `post_scheduled_social` stay owner-only (catalog seed and cron publish). `publish_external_channel` remains **Act** / irreversible.
+`seed_social_posts` and `post_scheduled_social` stay owner-only (catalog seed and cron publish). Live `publish_external_channel` is Act and follows the outbound matrix for that channel.
 
 ## Approvals
 

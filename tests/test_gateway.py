@@ -45,6 +45,7 @@ TOOLS = [
     "get_latest_report",
     "create_ticket",
     "trigger_deployment",
+    "update_cloudflare_crawler_policy",
     "prepare_deploy",
     "get_deploy_risk_report",
     "confirm_deploy",
@@ -144,12 +145,23 @@ def test_irreversible_and_financial_tools_are_cataloged():
         assert name in TOOL_TIERS, name
 
 
+_OPERATE_DIRECT = frozenset(
+    {
+        "trigger_deployment",
+        "fix_failed_deployment",
+        "create_release_notes",
+        "cherry_pick_hotfix",
+        "prepare_deploy",
+        "confirm_deploy",
+        "cancel_deploy",
+        "get_deploy_risk_report",
+    }
+)
+
+
 @pytest.mark.parametrize(
     "tool",
-    sorted(
-        (IRREVERSIBLE_TOOLS | FINANCIAL_TOOLS)
-        - {"trigger_deployment", "prepare_deploy", "confirm_deploy"}
-    ),
+    sorted((IRREVERSIBLE_TOOLS | FINANCIAL_TOOLS) - _OPERATE_DIRECT),
 )
 def test_safety_tagged_tools_hold_at_operate_with_write(tool):
     agent = _agent("operate")
@@ -159,6 +171,16 @@ def test_safety_tagged_tools_hold_at_operate_with_write(tool):
     d = policy.decide(agent, tool, arguments={"project_key": "BIG"})
     assert d.outcome == policy.HOLD, (tool, d.code, d.reason)
     assert d.code == "approval_required_safety_tier"
+
+
+@pytest.mark.parametrize("tool", sorted(_OPERATE_DIRECT))
+def test_operate_direct_tools_allow_on_operate_project(tool):
+    agent = _agent("operate")
+    defn = gw_services.service_for_tool(tool)
+    assert defn is not None, tool
+    agent["services"] = {**agent["services"], defn.id: gw_services.SERVICE_WRITE}
+    d = policy.decide(agent, tool, arguments={"project_key": "BIG"})
+    assert d.outcome == policy.ALLOW, (tool, d.code, d.reason)
 
 
 def test_social_post_tools_visible_with_x_twitter_write():
@@ -202,7 +224,8 @@ def test_unknown_tools_need_approval_and_reads_are_look():
     assert tool_tier("cleanup_old_reports") == NEVER
     assert tool_tier("draft_external_publish") == PROPOSE
     assert tool_tier("publish_external_channel") == ACT
-    assert "publish_external_channel" in IRREVERSIBLE_TOOLS
+    assert "publish_external_channel" not in IRREVERSIBLE_TOOLS
+    assert "update_cloudflare_crawler_policy" in IRREVERSIBLE_TOOLS
 
 
 def test_levels_decide_in_plain_words():
@@ -362,11 +385,11 @@ def test_higher_tier_safety_tools_stay_hidden_unless_allowed():
     look = _agent("look")
     assert policy.tool_visible(look, "get_latest_report")
     assert not policy.tool_visible(look, "trigger_deployment")
-    assert not policy.tool_visible(look, "cherry_pick_hotfix")
+    assert not policy.tool_visible(look, "update_cloudflare_crawler_policy")
     assert not policy.tool_visible(look, "create_github_pr")
     granted = dict(look, allow_tools=["trigger_deployment"])
     assert policy.tool_visible(granted, "trigger_deployment")
-    assert not policy.tool_visible(granted, "cherry_pick_hotfix")
+    assert not policy.tool_visible(granted, "update_cloudflare_crawler_policy")
     propose = _agent("propose")
     assert policy.tool_visible(propose, "create_github_pr")
     assert policy.tool_visible(propose, "fix_failed_deployment")
@@ -384,8 +407,7 @@ def test_irreversible_deploy_retry_held_or_denied_by_level(level):
     if level == "look":
         assert d.outcome == policy.DENY
     else:
-        assert d.outcome == policy.HOLD
-        assert d.code == "approval_required_safety_tier"
+        assert d.outcome == policy.ALLOW
 
 
 @pytest.mark.parametrize("level", ["look", "propose"])
@@ -437,11 +459,20 @@ def test_financial_tool_always_held(monkeypatch):
     assert "financial" in d.reason
 
 
-def test_operate_act_still_held_for_safety_untagged_act():
+def test_operate_email_recipients_follow_outbound_matrix():
     agent = _agent("operate")
     assert "list_board_recipients" not in IRREVERSIBLE_TOOLS
-    assert policy.decide(agent, "list_board_recipients").outcome == policy.HOLD
-    assert policy.decide(agent, "list_board_recipients").code == "needs_approval"
+    denied = policy.decide(
+        agent, "list_board_recipients", arguments={"project_key": "BIG"}
+    )
+    assert denied.outcome == policy.DENY
+    assert denied.code == "outbound_off"
+    agent["outbound"] = {"BIG": {"email": "approve"}}
+    held = policy.decide(
+        agent, "list_board_recipients", arguments={"project_key": "BIG"}
+    )
+    assert held.outcome == policy.HOLD
+    assert held.code == "outbound_approve"
 
 
 # ------------------------------------------------------------------ /mcp integration
@@ -511,13 +542,13 @@ def test_gateway_whoami_writes_audit_row():
 def test_approve_recheck_deny_writes_audit(monkeypatch):
     app = _app()
     _, token = _connect("grok", "operate")
-    pending = _call(app.test_client(), token, "cherry_pick_hotfix", {"project_key": "BIG"})[
+    pending = _call(app.test_client(), token, "update_cloudflare_crawler_policy", {"project_key": "BIG"})[
         "structuredContent"
     ]
     real_check = gw.check
 
     def deny_hotfix(agent, tool, arguments=None):
-        if tool == "cherry_pick_hotfix":
+        if tool == "update_cloudflare_crawler_policy":
             return policy.Decision(policy.DENY, ACT, "Paused now", "paused")
         return real_check(agent, tool, arguments=arguments)
 
@@ -525,7 +556,7 @@ def test_approve_recheck_deny_writes_audit(monkeypatch):
     with pytest.raises(gw.GatewayError, match="Can't run"):
         gw.approve_approval(pending["approval_id"], dispatch=gw.dispatch_with_owner_key(app))
     rows = gw.recent_activity("grok")
-    assert any(r["decision"] == "denied" and r["tool"] == "cherry_pick_hotfix" for r in rows)
+    assert any(r["decision"] == "denied" and r["tool"] == "update_cloudflare_crawler_policy" for r in rows)
 
 
 def test_mutating_tool_aborts_when_pre_audit_fails(monkeypatch):
@@ -689,11 +720,11 @@ def test_act_tool_is_held_then_runs_exactly_as_sent_after_approval():
     app = _app()
     client = app.test_client()
     _, token = _connect("grok", "operate")
-    result = _call(client, token, "cherry_pick_hotfix", {"project_key": "BIG", "_intent": "hotfix"})
+    result = _call(client, token, "update_cloudflare_crawler_policy", {"project_key": "BIG", "_intent": "hotfix"})
     assert result["isError"] is False
     pending = result["structuredContent"]
     assert pending["status"] == "pending_approval"
-    assert not any(c[0] == "cherry_pick_hotfix" for c in app.config["CALLS"])
+    assert not any(c[0] == "update_cloudflare_crawler_policy" for c in app.config["CALLS"])
 
     queue = gw.pending_approvals()
     assert len(queue) == 1 and queue[0]["intent"] == "hotfix"
@@ -701,18 +732,18 @@ def test_act_tool_is_held_then_runs_exactly_as_sent_after_approval():
     with app.app_context():
         done = gw.approve_approval(pending["approval_id"], by="me", dispatch=gw.dispatch_with_owner_key(app))
     assert done["status"] == "succeeded"
-    assert app.config["CALLS"][-1][:2] == ("cherry_pick_hotfix", {"project_key": "BIG"})
+    assert app.config["CALLS"][-1][:2] == ("update_cloudflare_crawler_policy", {"project_key": "BIG"})
 
     status = _call(client, token, "get_approval_status", {"approval_id": pending["approval_id"]})
     assert status["structuredContent"]["status"] == "succeeded"
-    assert "cherry_pick_hotfix ran" in status["structuredContent"]["result"]
+    assert "update_cloudflare_crawler_policy ran" in status["structuredContent"]["result"]
 
 
 def test_denied_request_tells_agent_the_note():
     app = _app()
     client = app.test_client()
     _, token = _connect("grok", "operate")
-    pending = _call(client, token, "cherry_pick_hotfix", {"project_key": "BIG"})["structuredContent"]
+    pending = _call(client, token, "update_cloudflare_crawler_policy", {"project_key": "BIG"})["structuredContent"]
     gw.deny_approval(pending["approval_id"], by="me", note="not on a Friday")
     status = _call(client, token, "get_approval_status", {"approval_id": pending["approval_id"]})
     assert status["structuredContent"]["status"] == "denied"
@@ -722,7 +753,7 @@ def test_denied_request_tells_agent_the_note():
 def test_tampered_approval_cannot_run():
     app = _app()
     _, token = _connect("grok", "operate")
-    pending = _call(app.test_client(), token, "cherry_pick_hotfix", {"project_key": "BIG"})[
+    pending = _call(app.test_client(), token, "update_cloudflare_crawler_policy", {"project_key": "BIG"})[
         "structuredContent"
     ]
     store_approval = gw.get_approval(pending["approval_id"])
@@ -737,11 +768,12 @@ def test_tampered_approval_cannot_run():
 def test_expired_request_cannot_be_approved(monkeypatch):
     app = _app()
     _, token = _connect("grok", "operate")
-    pending = _call(app.test_client(), token, "cherry_pick_hotfix", {"project_key": "BIG"})[
+    pending = _call(app.test_client(), token, "update_cloudflare_crawler_policy", {"project_key": "BIG"})[
         "structuredContent"
     ]
     real = gw.time.time
-    monkeypatch.setattr(gw.time, "time", lambda: real() + 3 * 3600)
+    # Cloudflare Act holds expire after 24h (deploy/hotfix holds are 2h).
+    monkeypatch.setattr(gw.time, "time", lambda: real() + 25 * 3600)
     with pytest.raises(gw.GatewayError, match="expired"):
         gw.approve_approval(pending["approval_id"], dispatch=gw.dispatch_with_owner_key(app))
 
@@ -750,7 +782,7 @@ def test_pause_all_stops_agents_and_cancels_pending_but_not_owner():
     app = _app()
     client = app.test_client()
     _, token = _connect("grok", "operate")
-    pending = _call(client, token, "cherry_pick_hotfix", {"project_key": "BIG"})["structuredContent"]
+    pending = _call(client, token, "update_cloudflare_crawler_policy", {"project_key": "BIG"})["structuredContent"]
     gw.set_paused(True, by="me")
     assert gw.get_approval(pending["approval_id"])["status"] == "cancelled"
     assert _call(client, token, "get_latest_report")["isError"] is True
@@ -808,7 +840,9 @@ def test_whoami_explains_level_and_limits():
     assert "open questions" in tips.lower()
     assert "ready to merge" in tips.lower()
     assert "claim_ticket" in tips
+    assert "Deploy, release, and hotfix" in tips
     assert "trigger_deployment" in tips and "run directly" in tips
+    assert "outbound matrix" in tips.lower()
 
 
 def test_whoami_omits_direct_deploy_tip_when_trigger_deployment_is_denied():
@@ -828,8 +862,10 @@ def test_whoami_omits_direct_deploy_tip_when_trigger_deployment_is_denied():
     assert "trigger_deployment" not in data["runs_directly"]
     assert "prepare_deploy" not in data["runs_directly"]
     tips = " ".join(data.get("tips") or [])
+    assert "Deploy, release, and hotfix tools run directly" not in tips
     assert "runs directly on Operate projects" not in tips
-    assert "Irreversible and financial" in tips
+    assert "Irreversible and financial tools need owner approval" in tips
+    assert "outbound matrix" in tips.lower()
 
 
 def test_initialize_returns_working_agreement_for_outside_agents():
@@ -888,7 +924,7 @@ def test_agent_cannot_read_other_agents_approvals():
     client = app.test_client()
     _, a = gw.connect_agent("grok", "operate", projects={"BIG": "operate"})
     _, b = gw.connect_agent("other", "operate")
-    pending = _call(client, a, "cherry_pick_hotfix", {"project_key": "BIG"})["structuredContent"]
+    pending = _call(client, a, "update_cloudflare_crawler_policy", {"project_key": "BIG"})["structuredContent"]
     result = _call(client, b, "get_approval_status", {"approval_id": pending["approval_id"]})
     assert result["isError"] is True
 

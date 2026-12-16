@@ -1,4 +1,4 @@
-"""Cursor implement service for outside agents."""
+"""Cursor implement derived from Propose/Operate project level."""
 from __future__ import annotations
 
 import pytest
@@ -34,19 +34,32 @@ def _agent(level: str, **extra):
         "level": level,
         "projects": {"MYL": level, "BIG": level},
         "services": gw_services.preset_services_for_level(level),
+        "outbound": {},
         **extra,
     }
 
 
-def test_operate_preset_enables_cursor_implement_write():
-    services = gw_services.preset_services_for_level("operate")
-    assert services["cursor_implement"] == gw_services.SERVICE_WRITE
-    services_look = gw_services.preset_services_for_level("look")
-    assert services_look["cursor_implement"] == gw_services.SERVICE_OFF
+def test_preset_does_not_store_cursor_implement_write():
+    for level in ("look", "propose", "operate"):
+        services = gw_services.preset_services_for_level(level)
+        assert services["cursor_implement"] == gw_services.SERVICE_OFF
+    assert "cursor_implement" not in {row["id"] for row in gw_services.catalog_for_api()}
+
+
+def test_propose_enables_effective_cursor_implement():
+    agent = _agent("propose")
+    assert gw_services.effective_cursor_implement_mode(agent) == gw_services.SERVICE_WRITE
+    assert gw_services.agent_may_cursor_implement(agent, project_key="MYL")
+
+
+def test_look_cannot_cursor_implement():
+    agent = _agent("look")
+    assert gw_services.effective_cursor_implement_mode(agent) == gw_services.SERVICE_OFF
+    assert not gw_services.agent_may_cursor_implement(agent, project_key="MYL")
 
 
 def test_effective_cursor_implement_requires_development_module(monkeypatch):
-    agent = _agent("operate")
+    agent = _agent("propose")
     assert gw_services.effective_cursor_implement_mode(agent) == gw_services.SERVICE_WRITE
     monkeypatch.setenv("BIGAS_MODULES", "core,gateway")
     reset_active_modules_for_tests()
@@ -66,17 +79,13 @@ def test_effective_cursor_implement_respects_monthly_cap(monkeypatch):
 
 
 def test_gateway_whoami_reports_effective_cursor_implement():
-    agent = _agent("operate")
+    agent = _agent("propose")
     payload = gw.whoami(agent, ["update_ticket", "run_up_next"])
     assert payload["services"]["cursor_implement"] == gw_services.SERVICE_WRITE
 
 
-def test_update_ticket_to_implement_denied_without_cursor_implement():
-    agent = _agent("operate")
-    agent["services"] = {
-        **agent["services"],
-        "cursor_implement": gw_services.SERVICE_OFF,
-    }
+def test_update_ticket_to_implement_denied_for_look():
+    agent = _agent("look")
     decision = policy.decide(
         agent,
         "update_ticket",
@@ -86,8 +95,32 @@ def test_update_ticket_to_implement_denied_without_cursor_implement():
     assert decision.code == "cursor_implement_off"
 
 
+def test_update_ticket_to_implement_allowed_for_propose():
+    agent = _agent("propose")
+    decision = policy.decide(
+        agent,
+        "update_ticket",
+        arguments={"issue_key": "MYL-1", "status": "In Progress (AI)"},
+    )
+    assert decision.outcome == policy.ALLOW
+
+
 def test_update_ticket_to_implement_allowed_for_operate():
     agent = _agent("operate")
+    decision = policy.decide(
+        agent,
+        "update_ticket",
+        arguments={"issue_key": "MYL-1", "status": "In Progress (AI)"},
+    )
+    assert decision.outcome == policy.ALLOW
+
+
+def test_global_propose_with_project_operate_may_implement():
+    agent = _agent(
+        "propose",
+        projects={"MYL": "operate", "BIG": "propose"},
+        services=gw_services.preset_services_for_level("propose"),
+    )
     decision = policy.decide(
         agent,
         "update_ticket",
@@ -144,31 +177,25 @@ def _advance_into_implement(ticket, agent):
     return moved
 
 
-def test_up_next_guard_blocks_outside_agent_without_cursor_implement():
+def test_up_next_guard_blocks_look_outside_agent():
     store, ticket = _design_gate_ticket("BIG")
-    agent = _agent("operate")
-    agent["services"] = {
-        **agent["services"],
-        "cursor_implement": gw_services.SERVICE_OFF,
-    }
-    with pytest.raises(ValueError, match="Cursor implement is off"):
-        _advance_into_implement(ticket, agent)
+    with pytest.raises(ValueError, match="Propose or Operate"):
+        _advance_into_implement(ticket, _agent("look"))
     assert store.get_ticket(ticket["ticket_id"])["status"] == "Design approval (manual)"
 
 
 def test_up_next_guard_blocks_outside_agent_when_portfolio_repo_missing():
     store, ticket = _design_gate_ticket("ZZZ")
+    agent = _agent("operate", projects={"ZZZ": "operate", "MYL": "operate"})
     with pytest.raises(ValueError, match="repository not configured"):
-        _advance_into_implement(ticket, _agent("operate"))
+        _advance_into_implement(ticket, agent)
     assert store.get_ticket(ticket["ticket_id"])["status"] == "Design approval (manual)"
 
 
 def test_update_ticket_other_status_does_not_require_cursor_implement():
-    agent = _agent("operate")
-    agent["services"] = {
-        **agent["services"],
-        "cursor_implement": gw_services.SERVICE_OFF,
-    }
+    agent = _agent("look")
+    # Look cannot update tickets (propose tier) — use propose with look-only project check via status
+    agent = _agent("propose")
     decision = policy.decide(
         agent,
         "update_ticket",
