@@ -64,7 +64,7 @@ Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit 
 | `trigger_deployment` | Act | Production or staging deploy (**direct** on Operate + Deploy Write) |
 | `update_cloudflare_crawler_policy` | Act | Cloudflare AI crawler / managed robots.txt for a portfolio site (always Needs you) |
 
-`publish_external_channel` is Act but **not** in `IRREVERSIBLE_TOOLS`; the outbound matrix gates it (Off / Needs you / Auto).
+`publish_external_channel` is Act but **not** in `IRREVERSIBLE_TOOLS`; the outbound matrix gates it (Off / Needs you / Auto). A channel that is not a connected outbound target is denied (`outbound_channel_unsupported`) instead of falling through to a generic Act hold.
 
 | Financial (safety hold) | Tier | Notes |
 |---|---|---|
@@ -98,12 +98,12 @@ For sites on Cloudflare (for example MYL / `mylifesdeed.com`), outside agents ca
 
 Per project, add `cloudflare.zone_id` in `bigas.portfolio.yaml` (or `BIGAS_CLOUDFLARE_ZONE_MAP`). The API token stays on the Bigas server as `CLOUDFLARE_API_TOKEN` and is never returned to MCP clients. If the token or zone mapping is missing, read tools return a structured `not_configured` response with owner setup steps.
 
-- **Connect:** after picking a level, choose projects (default **none**) and optionally expand **Customize services**.
+- **Connect:** after picking a level, choose projects (default **none**) and optionally expand **Customize services**. On Operate, that editor also sets **External communication**; those choices are stored on the new agent.
 - **New agents** start with no projects until you pick them. **Legacy agents** without a stored project list are treated as “all projects at the current level” once, with a cockpit prompt to confirm and save.
-- A project-scoped call must name a project, issue, repo, or site. An empty argument object is refused. A call that names several projects is limited to the strictest of those levels, and each project must allow the tool's tier.
+- A project-scoped call must name a project, issue, repo, or site. An empty argument object is refused. A call that names several projects is limited to the strictest of those levels, and each project must allow the tool's tier. Live publish uses the same rule on the outbound matrix: any non-Operate project or **Off** channel denies, any **Needs you** holds, and **Auto** applies only when every named project is Auto.
 - `get_job_status` and `get_job_result` are global gateway tools. They poll any async job and do not need a project or Google Analytics.
 - **`gateway_whoami`** returns `allowed_projects`, `services`, and `tools_summary` so the agent can see its effective surface.
-- **`post_to_discord: true`** on analytics tools follows the Discord row of **External communication** for that project (Off / Needs you / Auto); otherwise the call is denied (not silently stripped).
+- **`post_to_discord: true`** follows the Discord row of **External communication** for every project in the call. **Off** or a non-Operate project denies the call. **Needs you** holds it. **Auto** on every project does not skip the tool's own tier: safety holds and proposal caps still apply. The flag is not silently stripped. `publish_external_channel` with an unknown channel (or one that is not connected, such as Instagram) is denied. `dev.to` is accepted as Dev.to.
 - **Accounted** stays Off with copy that the gateway does not proxy books yet.
 - **Cursor implement** — derived from **Propose or Operate** on the ticket’s project when the **development** module is active, `CURSOR_API_KEY` is set, and the optional monthly Cursor run cap (`monthly_cursor_runs_limit`) is not exceeded. Not owner-tunable in Services. `gateway_whoami` reports the **effective** mode (Write may show as Off when any prerequisite is missing). Moving a card into **In Progress (AI)** via `update_ticket` (or `run_up_next` auto-advance) uses that rule; the mapped GitHub repo for that portfolio key must exist in `bigas.portfolio.yaml`.
 

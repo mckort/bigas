@@ -219,7 +219,7 @@ def test_job_status_is_global_even_when_analytics_is_off():
         assert decision.code == ""
 
 
-def test_discord_off_denies_side_effect():
+def test_look_project_denies_discord_side_effect():
     agent = {
         "id": "g",
         "name": "grok",
@@ -238,4 +238,4 @@ def test_discord_off_denies_side_effect():
         arguments={"project_key": "GPWW", "post_to_discord": True},
     )
     assert d.outcome == policy.DENY
-    assert d.code == "discord_off"
+    assert d.code == "outbound_level_too_low"

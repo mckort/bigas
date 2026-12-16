@@ -159,6 +159,169 @@ def test_fix_failed_deployment_runs_direct_on_operate():
     assert decision.outcome == policy.ALLOW
 
 
+def test_publish_unknown_channel_is_denied():
+    agent = _agent(outbound={"MYL": {"x": "auto"}})
+    decision = policy.decide(
+        agent,
+        "publish_external_channel",
+        arguments={"project_key": "MYL", "channel": "linkedin"},
+    )
+    assert decision.outcome == policy.DENY
+    assert decision.code == "outbound_channel_unsupported"
+
+
+def test_publish_unconnected_channel_is_denied():
+    agent = _agent(outbound={"MYL": {"instagram": "approve"}})
+    decision = policy.decide(
+        agent,
+        "publish_external_channel",
+        arguments={"project_key": "MYL", "channel": "instagram"},
+    )
+    assert decision.outcome == policy.DENY
+    assert decision.code == "outbound_channel_unsupported"
+
+
+def test_publish_devto_alias_uses_matrix():
+    agent = _agent(outbound={"MYL": {"devto": "auto"}})
+    decision = policy.decide(
+        agent,
+        "publish_external_channel",
+        arguments={"project_key": "MYL", "channel": "dev.to"},
+    )
+    assert decision.outcome == policy.ALLOW
+    off = policy.decide(
+        _agent(),
+        "publish_external_channel",
+        arguments={"project_key": "MYL", "channel": "dev.to"},
+    )
+    assert off.outcome == policy.DENY
+    assert off.code == "outbound_off"
+
+
+def test_multi_project_outbound_denies_when_any_project_is_off():
+    agent = _agent(
+        projects={"BIG": "operate", "MYL": "operate"},
+        outbound={"BIG": {"x": "auto"}},
+    )
+    decision = policy.decide(
+        agent,
+        "publish_external_channel",
+        arguments={"project_keys": ["BIG", "MYL"], "channel": "x"},
+    )
+    assert decision.outcome == policy.DENY
+    assert decision.code == "outbound_off"
+    assert "MYL" in decision.reason
+
+
+def test_multi_project_outbound_denies_off_even_if_another_needs_approval():
+    agent = _agent(
+        projects={"BIG": "operate", "MYL": "operate"},
+        outbound={"BIG": {"x": "approve"}},
+    )
+    decision = policy.decide(
+        agent,
+        "publish_external_channel",
+        arguments={"project_keys": ["BIG", "MYL"], "channel": "x"},
+    )
+    assert decision.outcome == policy.DENY
+    assert decision.code == "outbound_off"
+
+
+def test_multi_project_outbound_holds_when_any_project_needs_approval():
+    agent = _agent(
+        projects={"BIG": "operate", "MYL": "operate"},
+        outbound={"BIG": {"x": "auto"}, "MYL": {"x": "approve"}},
+    )
+    decision = policy.decide(
+        agent,
+        "publish_external_channel",
+        arguments={"project_keys": ["BIG", "MYL"], "channel": "x"},
+    )
+    assert decision.outcome == policy.HOLD
+    assert decision.code == "outbound_approve"
+    assert "MYL" in decision.reason
+
+
+def test_multi_project_outbound_denies_non_operate_project():
+    agent = _agent(
+        projects={"BIG": "operate", "MYL": "propose"},
+        outbound={"BIG": {"x": "auto"}, "MYL": {"x": "auto"}},
+    )
+    decision = policy.decide(
+        agent,
+        "publish_external_channel",
+        arguments={"project_keys": ["BIG", "MYL"], "channel": "x"},
+    )
+    assert decision.outcome == policy.DENY
+    assert decision.code == "outbound_level_too_low"
+    assert "MYL" in decision.reason
+
+
+def test_multi_project_outbound_allows_when_every_project_is_auto():
+    agent = _agent(
+        projects={"BIG": "operate", "MYL": "operate"},
+        outbound={"BIG": {"x": "auto"}, "MYL": {"x": "auto"}},
+    )
+    decision = policy.decide(
+        agent,
+        "publish_external_channel",
+        arguments={"project_keys": ["BIG", "MYL"], "channel": "x"},
+    )
+    assert decision.outcome == policy.ALLOW
+
+
+def test_discord_auto_side_effect_keeps_tool_policy():
+    agent = _agent(outbound={"MYL": {"discord": "auto"}})
+    held = policy.decide(
+        agent,
+        "update_cloudflare_crawler_policy",
+        arguments={"project_key": "MYL", "post_to_discord": True},
+    )
+    assert held.outcome == policy.HOLD
+    assert held.code == "approval_required_safety_tier"
+
+    capped = policy.decide(
+        agent,
+        "create_ticket",
+        arguments={
+            "project_key": "MYL",
+            "summary": "x",
+            "description": "y",
+            "post_to_discord": True,
+        },
+        used={"proposals_per_day": 20},
+    )
+    assert capped.outcome == policy.DENY
+    assert capped.code == "limit_reached"
+
+    allowed = policy.decide(
+        agent,
+        "create_ticket",
+        arguments={
+            "project_key": "MYL",
+            "summary": "x",
+            "description": "y",
+            "post_to_discord": True,
+        },
+    )
+    assert allowed.outcome == policy.ALLOW
+    assert "proposals_per_day" in allowed.counters
+
+
+def test_connect_agent_persists_outbound():
+    agent, _token = gw.connect_agent(
+        "grok",
+        "operate",
+        projects={"MYL": "operate"},
+        outbound={"MYL": {"x": "auto", "email": "auto"}},
+    )
+    assert agent["outbound"] == {"MYL": {"x": "auto", "email": "approve"}}
+    stored = gw.get_agent("grok")
+    assert stored["outbound"] == {"MYL": {"x": "auto", "email": "approve"}}
+    bare, _token = gw.connect_agent("other", "look")
+    assert bare["outbound"] == {}
+
+
 def test_propose_project_cannot_run_deploy_direct():
     agent = _agent(projects={"MYL": "propose", "BIG": "propose"})
     assert not policy.operate_act_runs_direct(

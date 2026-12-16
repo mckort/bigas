@@ -243,6 +243,34 @@ def tool_visible(agent: Dict[str, Any], tool: str) -> bool:
     return True
 
 
+def _over_limit(
+    agent: Dict[str, Any],
+    tier: str,
+    name: str,
+    used: Optional[Dict[str, int]],
+    counters: List[str],
+) -> Optional[Decision]:
+    limits = level_limits(agent)
+    used = used or {}
+    for key in counters:
+        cap = limits.get(key)
+        if cap is not None and used.get(key, 0) >= cap:
+            return Decision(
+                DENY,
+                tier,
+                f"{name} has used all {cap} {LIMIT_LABELS[key]}. The limit resets automatically.",
+                "limit_reached",
+            )
+    return None
+
+
+def _live_outbound_channel(channel: Optional[str]) -> bool:
+    if not channel or channel not in gw_services.OUTBOUND_CHANNELS:
+        return False
+    meta = gw_services.OUTBOUND_CHANNEL_META.get(channel) or {}
+    return bool(meta.get("connected", True))
+
+
 def _decide_outbound(
     agent: Dict[str, Any],
     tool: str,
@@ -254,15 +282,30 @@ def _decide_outbound(
 ) -> Optional[Decision]:
     """Gate live publish / Discord post / email recipient tools via the outbound matrix.
 
-    Returns None when the call is not outbound-gated.
+    Returns None when the call is not outbound-gated, and when a Discord
+    side-effect is Auto on every named project so ``decide`` still applies that
+    tool's tier, safety tags, and limits.
+
+    Every named project is checked. Any non-Operate project or Off channel
+    denies. Any Needs you (or a channel that is never Auto) holds. Auto is
+    returned only after every project passes.
     """
     channel = gw_services.resolve_outbound_channel(tool, arguments)
+    discord_side_effect = channel == "discord" and tool != "publish_external_channel"
+    if discord_side_effect and not gw_services.discord_post_requested(arguments):
+        return None
+    if tool == "publish_external_channel" and not _live_outbound_channel(channel):
+        raw = str((arguments or {}).get("channel") or "").strip()
+        shown = raw or (channel or "")
+        return Decision(
+            DENY,
+            tier,
+            f"Channel '{shown}' is not a connected external communication channel. "
+            "Use x, Discord, Dev.to, or email.",
+            "outbound_channel_unsupported",
+        )
     if not channel:
         return None
-    # Discord side-effect only: skip when the agent did not ask to post.
-    if channel == "discord" and tool != "publish_external_channel":
-        if not gw_services.discord_post_requested(arguments):
-            return None
 
     keys, _ = gw_services.extract_project_keys(tool, arguments or {})
     if not keys:
@@ -274,6 +317,7 @@ def _decide_outbound(
         )
 
     label = (gw_services.OUTBOUND_CHANNEL_META.get(channel) or {}).get("label") or channel
+    hold_project: Optional[str] = None
     for pk in keys:
         if gw_services.project_mode(agent, pk) != "operate":
             return Decision(
@@ -293,47 +337,40 @@ def _decide_outbound(
                 "outbound_off",
             )
         if mode == gw_services.OUTBOUND_APPROVE or channel in gw_services.OUTBOUND_NEVER_AUTO:
-            limits = level_limits(agent)
-            used = used or {}
-            counters = _configured_counters(limits, ("calls_per_hour", "approval_requests_per_day"))
-            for key in counters:
-                cap = limits.get(key)
-                if cap is not None and used.get(key, 0) >= cap:
-                    return Decision(
-                        DENY,
-                        tier,
-                        f"{name} has used all {cap} {LIMIT_LABELS[key]}. The limit resets automatically.",
-                        "limit_reached",
-                    )
-            email_note = (
-                " Email is never Auto."
-                if channel in gw_services.OUTBOUND_NEVER_AUTO
-                else ""
-            )
-            return Decision(
-                HOLD,
-                tier,
-                f"{label} for project '{pk}' needs the owner's approval "
-                f"(External communication is Needs you).{email_note} "
-                "It runs once they approve; check with get_approval_status.",
-                "outbound_approve",
-                counters,
-            )
-        # auto
+            if hold_project is None:
+                hold_project = pk
+
+    if hold_project is not None:
         limits = level_limits(agent)
-        used = used or {}
-        counters = _configured_counters(limits, ("calls_per_hour",))
-        for key in counters:
-            cap = limits.get(key)
-            if cap is not None and used.get(key, 0) >= cap:
-                return Decision(
-                    DENY,
-                    tier,
-                    f"{name} has used all {cap} {LIMIT_LABELS[key]}. The limit resets automatically.",
-                    "limit_reached",
-                )
-        return Decision(ALLOW, tier, counters=counters)
-    return None
+        counters = _configured_counters(limits, ("calls_per_hour", "approval_requests_per_day"))
+        blocked = _over_limit(agent, tier, name, used, counters)
+        if blocked is not None:
+            return blocked
+        email_note = (
+            " Email is never Auto."
+            if channel in gw_services.OUTBOUND_NEVER_AUTO
+            else ""
+        )
+        return Decision(
+            HOLD,
+            tier,
+            f"{label} for project '{hold_project}' needs the owner's approval "
+            f"(External communication is Needs you).{email_note} "
+            "It runs once they approve; check with get_approval_status.",
+            "outbound_approve",
+            counters,
+        )
+
+    # Every project is Auto. Discord side-effects still follow the tool's own policy.
+    if discord_side_effect:
+        return None
+
+    limits = level_limits(agent)
+    counters = _configured_counters(limits, ("calls_per_hour",))
+    blocked = _over_limit(agent, tier, name, used, counters)
+    if blocked is not None:
+        return blocked
+    return Decision(ALLOW, tier, counters=counters)
 
 
 def decide(

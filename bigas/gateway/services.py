@@ -241,7 +241,7 @@ CATALOG: Dict[str, ServiceDefinition] = {
         "global",
         _s(),
         _s("progress_updates"),
-        notes="Controls post_to_discord side effects on other tools.",
+        notes="Write runs progress_updates. Discord posts on other tools use External communication.",
     ),
     "marketing_email": ServiceDefinition(
         "marketing_email",
@@ -444,7 +444,7 @@ def preset_services_for_level(level: str) -> Dict[str, str]:
             "deploy_sites",
             "cloudflare",
         )
-        set_read("discord")  # side-effect flag still needs Write for posting
+        set_read("discord")  # progress_updates is a write tool; Operate turns Discord on
         if level == "operate":
             out["discord"] = SERVICE_WRITE
             set_write("releases_hotfixes")
@@ -663,17 +663,31 @@ def discord_post_requested(arguments: Optional[Dict[str, Any]]) -> bool:
     return False
 
 
+_OUTBOUND_CHANNEL_ALIASES = {
+    "twitter": "x",
+    "x_twitter": "x",
+    "dev.to": "devto",
+    "dev_to": "devto",
+}
+
+
 def resolve_outbound_channel(tool: str, arguments: Optional[Dict[str, Any]]) -> Optional[str]:
-    """Channel id for live outbound tools, or None when the tool is not outbound-gated."""
+    """Channel id for live outbound tools, or None when the tool is not outbound-gated.
+
+    ``publish_external_channel`` with an empty channel defaults to ``x``.
+    A non-empty channel that is not a known outbound id (after aliases such as
+    ``dev.to``) returns None so policy can deny it.
+    """
     tool = (tool or "").strip()
     args = arguments or {}
     if tool == "publish_external_channel":
         ch = str(args.get("channel") or "").strip().lower()
-        if ch in ("twitter", "x_twitter"):
+        ch = _OUTBOUND_CHANNEL_ALIASES.get(ch, ch)
+        if not ch:
             return "x"
         if ch in OUTBOUND_CHANNELS:
             return ch
-        return "x" if not ch else None
+        return None
     if tool in ("list_board_recipients",):
         return "email"
     if discord_post_requested(args):

@@ -284,6 +284,7 @@ def connect_agent(
     created_by: str = "",
     projects: Optional[Dict[str, str]] = None,
     services: Optional[Dict[str, str]] = None,
+    outbound: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], str]:
     """Create an agent and its token. The token is returned once and never stored."""
     name = (name or "").strip()
@@ -323,7 +324,7 @@ def connect_agent(
         "warning_80_sent_month": None,
         "projects": gw_services.normalize_project_map(projects),
         "services": gw_services.normalize_service_map(services, level=level),
-        "outbound": {},
+        "outbound": gw_services.normalize_outbound_map(outbound),
         "needs_project_confirmation": False,
     }
     store.put_token(token_hash, agent_id)

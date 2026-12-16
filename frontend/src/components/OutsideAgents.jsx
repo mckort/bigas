@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   approveGatewayRequest,
   connectGatewayAgent,
@@ -182,9 +182,11 @@ const OUTBOUND_MODE_OPTS = [
   { value: 'auto', label: 'Auto' },
 ]
 
+const EMPTY_POLICY = {}
+
 function AgentPolicyEditor({ catalog, projects, services, outbound, level, busy, onSave }) {
   const keys = catalog?.projects || []
-  const serviceRows = (catalog?.services || []).filter((row) => row.id !== 'cursor_implement')
+  const serviceRows = catalog?.services || []
   const channelRows = catalog?.outbound_channels || []
   const [draftProjects, setDraftProjects] = useState(() => ({ ...(projects || {}) }))
   const [draftServices, setDraftServices] = useState(() => ({ ...(services || {}) }))
@@ -466,7 +468,12 @@ function ConnectForm({ levels, catalog, onDone, showToast }) {
   const [level, setLevel] = useState('look')
   const [selectedProjects, setSelectedProjects] = useState([])
   const [customServices, setCustomServices] = useState(null)
+  const [customOutbound, setCustomOutbound] = useState(null)
   const [showServices, setShowServices] = useState(false)
+  const connectProjects = useMemo(
+    () => Object.fromEntries(selectedProjects.map((k) => [k, level])),
+    [selectedProjects, level],
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
@@ -494,10 +501,10 @@ function ConnectForm({ levels, catalog, onDone, showToast }) {
         setBusy(true)
         setError('')
         try {
-          const projects = Object.fromEntries(selectedProjects.map((k) => [k, level]))
           const res = await connectGatewayAgent(name, level, {
-            projects,
+            projects: connectProjects,
             ...(customServices ? { services: customServices } : {}),
+            ...(customOutbound ? { outbound: customOutbound } : {}),
           })
           setResult(res)
           showToast?.(`${res.agent.name} connected`)
@@ -563,17 +570,19 @@ function ConnectForm({ levels, catalog, onDone, showToast }) {
       {showServices && (
         <AgentPolicyEditor
           catalog={catalog}
-          projects={Object.fromEntries(selectedProjects.map((k) => [k, level]))}
-          services={{}}
-          outbound={{}}
+          projects={connectProjects}
+          services={customServices || EMPTY_POLICY}
+          outbound={customOutbound || EMPTY_POLICY}
           level={level}
           busy={busy}
           onSave={(payload) => {
             if (payload.apply_level_preset) {
               setCustomServices(null)
+              setCustomOutbound(null)
               return
             }
             if (payload.services) setCustomServices(payload.services)
+            if (payload.outbound) setCustomOutbound(payload.outbound)
             if (payload.projects) setSelectedProjects(Object.keys(payload.projects || {}))
           }}
         />

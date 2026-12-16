@@ -117,6 +117,7 @@ def connect():
             created_by=_who(),
             projects=body.get("projects"),
             services=body.get("services"),
+            outbound=body.get("outbound"),
         )
     except gw.GatewayError as exc:
         return _err(exc)
