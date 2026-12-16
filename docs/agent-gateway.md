@@ -79,7 +79,7 @@ Look, Propose and Operate are still **presets**, but the gateway enforces a matr
 | Axis | Modes | What it controls |
 |---|---|---|
 | **Projects** | Off · Look · Propose · Operate | Tickets, GitHub, deploys, GA4, and other project-scoped tools for that portfolio key (`bigas/gateway/services.py` extracts `project_key`, issue keys, repos, and sites from each call). |
-| **Services** | Off · Read · Write | GA4, ads platforms, board, GitHub, deploy, Discord side-effects, X drafts, and the rest of the catalog in `bigas/gateway/services.py`. Write still routes irreversible and financial tools through **Needs you**. |
+| **Services** | Off · Read · Write | GA4, ads platforms, board, GitHub, deploy, Discord side-effects, X drafts, **Cursor implement**, and the rest of the catalog in `bigas/gateway/services.py`. Write still routes irreversible and financial tools through **Needs you**. |
 
 - **Connect:** after picking a level, choose projects (default **none**) and optionally expand **Customize services**.
 - **New agents** start with no projects until you pick them. **Legacy agents** without a stored project list are treated as “all projects at the current level” once, with a cockpit prompt to confirm and save.
@@ -88,6 +88,7 @@ Look, Propose and Operate are still **presets**, but the gateway enforces a matr
 - **`gateway_whoami`** returns `allowed_projects`, `services`, and `tools_summary` so the agent can see its effective surface.
 - **`post_to_discord: true`** on analytics tools requires **Discord** on Write; otherwise the call is denied (not silently stripped).
 - **Accounted** stays Off with copy that the gateway does not proxy books yet.
+- **Cursor implement** — at **Operate** preset, outside agents get **Write** when the **development** module is active, `CURSOR_API_KEY` is set, and the optional monthly Cursor run cap (`monthly_cursor_runs_limit`) is not exceeded. `gateway_whoami` reports the **effective** mode (Write may show as Off when any prerequisite is missing). Moving a card into **In Progress (AI)** via `update_ticket` (or `run_up_next` auto-advance) requires Cursor implement on Write; the mapped GitHub repo for that portfolio key must exist in `bigas.portfolio.yaml`.
 
 ## Approvals
 
