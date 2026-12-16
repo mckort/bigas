@@ -263,6 +263,16 @@ def cherry_pick_hotfix():
         return jsonify({"error": sanitize_error_message(str(e))}), 500
 
 
+def _optional_release_target_ref(data: dict):
+    """Return (stripped ref or None, error response). A non-string value is a 400."""
+    raw = data.get("target_ref")
+    if raw is None:
+        return None, None
+    if not isinstance(raw, str):
+        return None, (jsonify({"error": "target_ref must be a string"}), 400)
+    return raw.strip() or None, None
+
+
 @product_bp.route("/ship_project_release", methods=["POST"])
 @require_bigas_access_key
 def ship_project_release():
@@ -287,7 +297,9 @@ def ship_project_release():
 
     project_key = str(data.get("project_key") or "").strip().upper()
     fix_version = str(data.get("fix_version") or "").strip()
-    target_ref = (data.get("target_ref") or "").strip() or None
+    target_ref, ref_error = _optional_release_target_ref(data)
+    if ref_error:
+        return ref_error
     deploy = request_flag(data, "deploy", default=True)
     try:
         result = ship_release(
@@ -329,7 +341,9 @@ def mark_project_release_released():
 
     project_key = str(data.get("project_key") or "").strip().upper()
     fix_version = str(data.get("fix_version") or "").strip()
-    target_ref = (data.get("target_ref") or "").strip() or None
+    target_ref, ref_error = _optional_release_target_ref(data)
+    if ref_error:
+        return ref_error
     try:
         result = mark_release_released(
             project_key,
@@ -1724,7 +1738,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Portfolio project key (VFA, WAYW, BIG, REM, GPWW, GPW-PROD, FYDA, MYL, FRI, AURA, POF).",
+                            "description": f"Portfolio project key ({keys}).",
                         },
                         "fix_version": {
                             "type": "string",
@@ -1753,7 +1767,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Portfolio project key (VFA, WAYW, BIG, REM, GPWW, GPW-PROD, FYDA, MYL, FRI, AURA, POF).",
+                            "description": f"Portfolio project key ({keys}).",
                         },
                         "fix_version": {
                             "type": "string",
