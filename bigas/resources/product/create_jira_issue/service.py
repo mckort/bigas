@@ -117,6 +117,7 @@ class CreateJiraIssueService:
                 out["reporter"] = ticket.get("reporter")
             if ticket.get("assignee"):
                 out["assignee"] = ticket.get("assignee")
+                out["owner"] = ticket.get("assignee")
             if epic:
                 out["parent_epic_key"] = epic
             if ticket.get("reused"):

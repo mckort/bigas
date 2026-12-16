@@ -249,7 +249,9 @@ def compact_internal_ticket(ticket: Dict[str, Any], *, project_key: str = "") ->
         "done_at": _serialize_datetime(ticket.get("done_at")),
         "reporter": ticket.get("reporter"),
         "assignee": ticket.get("assignee"),
+        "owner": ticket.get("assignee"),
         "claimed_by": str(ticket.get("claimed_by") or "").strip() or None,
+        "implementer": str(ticket.get("claimed_by") or "").strip() or None,
         "claim_expires_at": str(ticket.get("claim_expires_at") or "").strip() or None,
     }
 

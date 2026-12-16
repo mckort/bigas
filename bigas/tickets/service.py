@@ -222,6 +222,7 @@ def ticket_to_api(ticket: Dict[str, Any], *, include_comments: bool = True) -> D
     attachments = list(ticket.get("attachments") or [])
     labels = resolve_ticket_labels(ticket)
     claimed_by = str(ticket.get("claimed_by") or "").strip()
+    assignee = ticket.get("assignee")
     payload = {
         **ticket,
         "labels": labels,
@@ -231,6 +232,10 @@ def ticket_to_api(ticket: Dict[str, Any], *, include_comments: bool = True) -> D
         "summary": ticket.get("title") or key,
         "agent_url": infer_agent_url(ticket),
         "review": normalize_review(ticket.get("review")),
+        # Owner is stored as assignee; Implementer is the active claim holder.
+        "owner": assignee,
+        "assignee": assignee,
+        "implementer": claimed_by or None,
         "claimed_by_label": claim_display_name(claimed_by, ticket=ticket) if claimed_by else "",
     }
     if include_comments:

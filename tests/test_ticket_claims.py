@@ -14,6 +14,7 @@ from bigas.tickets.claims import (
     claim_is_active,
     default_claim_ttl_seconds,
     ensure_outside_agent_card_claim,
+    ensure_outside_agent_card_write,
     is_outside_gateway_agent,
     outside_agent_assignee_if_needed,
 )
@@ -61,7 +62,9 @@ def test_parallel_claim_one_wins():
     assert len(conflicts) == 4
     ticket = store.get_ticket_by_key("BIG-900")
     assert claim_is_active(ticket)
-    assert ticket.get("assignee", {}).get("id") == wins[0][1]
+    assert ticket.get("claimed_by") == wins[0][1]
+    # Claim is Implementer only — Owner (assignee) stays unset.
+    assert not (ticket.get("assignee") or {}).get("id")
 
 
 def test_expired_claim_takeover_audit():
@@ -683,7 +686,7 @@ def test_is_outside_gateway_agent():
     assert not is_outside_gateway_agent(None)
 
 
-def test_ensure_outside_agent_card_claim_auto_claims_when_free():
+def test_ensure_outside_agent_card_write_sets_owner_without_claim():
     from flask import Flask, g
 
     store = get_ticket_store()
@@ -691,14 +694,13 @@ def test_ensure_outside_agent_card_claim_auto_claims_when_free():
     app = Flask(__name__)
     with app.test_request_context():
         g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
-        ticket = ensure_outside_agent_card_claim("BIG-930")
+        ticket = ensure_outside_agent_card_write("BIG-930")
     assert ticket is not None
-    assert ticket.get("claimed_by") == "grok-growth"
     assert ticket.get("assignee", {}).get("id") == "grok-growth"
-    assert claim_is_active(store.get_ticket_by_key("BIG-930"))
+    assert not claim_is_active(store.get_ticket_by_key("BIG-930"))
 
 
-def test_ensure_outside_agent_card_claim_conflict_when_other_holds():
+def test_ensure_outside_agent_card_write_conflict_when_other_holds():
     from flask import Flask, g
 
     store = get_ticket_store()
@@ -708,12 +710,12 @@ def test_ensure_outside_agent_card_claim_conflict_when_other_holds():
     with app.test_request_context():
         g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
         with pytest.raises(TicketClaimConflict) as exc:
-            ensure_outside_agent_card_claim("BIG-931")
+            ensure_outside_agent_card_write("BIG-931")
     assert exc.value.claimed_by == "other-bot"
     assert store.get_ticket_by_key("BIG-931").get("claimed_by") == "other-bot"
 
 
-def test_ensure_outside_agent_card_claim_same_agent_refreshes():
+def test_ensure_outside_agent_card_write_same_implementer_ok():
     from flask import Flask, g
 
     store = get_ticket_store()
@@ -722,32 +724,28 @@ def test_ensure_outside_agent_card_claim_same_agent_refreshes():
     app = Flask(__name__)
     with app.test_request_context():
         g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
-        ticket = ensure_outside_agent_card_claim("BIG-932")
+        ticket = ensure_outside_agent_card_write("BIG-932")
     assert ticket.get("claimed_by") == "grok-growth"
-    events = [row.get("event") for row in ticket.get("claim_audit") or []]
-    assert "claim_refresh" in events
+    assert claim_is_active(ticket)
 
 
-def test_ensure_outside_agent_card_claim_refresh_keeps_reassigned_assignee():
+def test_ensure_outside_agent_card_write_keeps_existing_owner():
     from flask import Flask, g
 
     store = get_ticket_store()
     _seed_ticket(store, "BIG-941")
-    TicketClaimService().claim("BIG-941", claimer_id="grok-growth", ttl_seconds=600)
     human = {"type": "human", "id": "marcus", "display_name": "Marcus"}
     seeded = store.get_ticket_by_key("BIG-941")
     store.update_ticket(seeded["ticket_id"], assignee=human)
     app = Flask(__name__)
     with app.test_request_context():
         g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
-        ticket = ensure_outside_agent_card_claim("BIG-941")
-    assert ticket.get("claimed_by") == "grok-growth"
+        ticket = ensure_outside_agent_card_write("BIG-941")
     assert ticket.get("assignee", {}).get("id") == "marcus"
-    events = [row.get("event") for row in ticket.get("claim_audit") or []]
-    assert "claim_refresh" in events
+    assert not claim_is_active(ticket)
 
 
-def test_ensure_outside_agent_card_claim_skips_owner():
+def test_ensure_outside_agent_card_write_skips_owner_credentials():
     from flask import Flask, g
 
     store = get_ticket_store()
@@ -755,11 +753,11 @@ def test_ensure_outside_agent_card_claim_skips_owner():
     app = Flask(__name__)
     with app.test_request_context():
         g.gateway_agent = {"id": "owner-key", "name": "You (access key)", "kind": "owner"}
-        assert ensure_outside_agent_card_claim("BIG-933") is None
+        assert ensure_outside_agent_card_write("BIG-933") is None
     assert not claim_is_active(store.get_ticket_by_key("BIG-933"))
 
 
-def test_ensure_outside_agent_card_claim_blocks_during_implement():
+def test_ensure_outside_agent_card_write_blocks_during_implement():
     from flask import Flask, g
 
     store = get_ticket_store()
@@ -767,14 +765,41 @@ def test_ensure_outside_agent_card_claim_blocks_during_implement():
     TicketClaimService().claim(
         "BIG-934",
         claimer_id="bigas-internal-worker",
-        keep_assignee=True,
         ttl_seconds=600,
     )
     app = Flask(__name__)
     with app.test_request_context():
         g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
-        with pytest.raises(TicketClaimConflict, match="Cursor implement is still running"):
-            ensure_outside_agent_card_claim("BIG-934")
+        with pytest.raises(TicketClaimConflict):
+            ensure_outside_agent_card_write("BIG-934")
+
+
+def test_claim_never_overwrites_owner():
+    store = get_ticket_store()
+    board = store.create_board("dev-user", name="Bigas", project_key="BIG")
+    store.create_ticket(
+        board["board_id"],
+        title="Owned card",
+        key="BIG-960",
+        assignee={"type": "agent", "id": "claude", "display_name": "Claude"},
+    )
+    TicketClaimService().claim("BIG-960", claimer_id="grok-growth", ttl_seconds=600)
+    ticket = store.get_ticket_by_key("BIG-960")
+    assert ticket.get("claimed_by") == "grok-growth"
+    assert ticket.get("assignee", {}).get("id") == "claude"
+
+
+def test_deprecated_ensure_outside_agent_card_claim_alias():
+    from flask import Flask, g
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-961")
+    app = Flask(__name__)
+    with app.test_request_context():
+        g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
+        ticket = ensure_outside_agent_card_claim("BIG-961")
+    assert ticket.get("assignee", {}).get("id") == "grok-growth"
+    assert not claim_is_active(ticket)
 
 
 def test_outside_agent_assignee_if_needed():
@@ -796,10 +821,10 @@ def test_outside_agent_assignee_if_needed():
     assert outside_agent_assignee_if_needed(explicit) is explicit
 
 
-def test_ensure_outside_agent_claim_response_maps_conflict_to_409():
+def test_ensure_outside_agent_write_response_maps_conflict_to_409():
     from flask import Flask, g
 
-    from bigas.resources.product.endpoints import _ensure_outside_agent_claim_response
+    from bigas.resources.product.endpoints import _ensure_outside_agent_write_response
 
     store = get_ticket_store()
     _seed_ticket(store, "BIG-935")
@@ -807,7 +832,7 @@ def test_ensure_outside_agent_claim_response_maps_conflict_to_409():
     app = Flask(__name__)
     with app.test_request_context():
         g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
-        response = _ensure_outside_agent_claim_response("BIG-935")
+        response = _ensure_outside_agent_write_response("BIG-935")
     assert response is not None
     body, status = response
     assert status == 409
@@ -816,29 +841,29 @@ def test_ensure_outside_agent_claim_response_maps_conflict_to_409():
     assert payload.get("claimed_by") == "other-bot"
 
 
-def test_ensure_outside_agent_claim_response_noop_for_owner():
+def test_ensure_outside_agent_write_response_noop_for_owner():
     from flask import Flask, g
 
-    from bigas.resources.product.endpoints import _ensure_outside_agent_claim_response
+    from bigas.resources.product.endpoints import _ensure_outside_agent_write_response
 
     store = get_ticket_store()
     _seed_ticket(store, "BIG-936")
     app = Flask(__name__)
     with app.test_request_context():
         g.gateway_agent = {"id": "owner-key", "name": "You (access key)", "kind": "owner"}
-        assert _ensure_outside_agent_claim_response("BIG-936") is None
+        assert _ensure_outside_agent_write_response("BIG-936") is None
     assert not claim_is_active(store.get_ticket_by_key("BIG-936"))
 
 
-def test_ensure_outside_agent_claim_response_maps_missing_ticket_to_404():
+def test_ensure_outside_agent_write_response_maps_missing_ticket_to_404():
     from flask import Flask, g
 
-    from bigas.resources.product.endpoints import _ensure_outside_agent_claim_response
+    from bigas.resources.product.endpoints import _ensure_outside_agent_write_response
 
     app = Flask(__name__)
     with app.test_request_context():
         g.gateway_agent = {"id": "grok-growth", "name": "Grok Growth", "kind": "agent"}
-        response = _ensure_outside_agent_claim_response("BIG-4040")
+        response = _ensure_outside_agent_write_response("BIG-4040")
     assert response is not None
     body, status = response
     assert status == 404
@@ -881,7 +906,7 @@ def test_create_ticket_route_defaults_assignee_for_outside_agent(client):
     assert not claim_is_active(stored)
 
 
-def test_update_ticket_route_auto_claims_for_outside_agent(client):
+def test_update_ticket_route_sets_owner_without_claim_for_outside_agent(client):
     store = get_ticket_store()
     _seed_ticket(store, "BIG-937")
     resp = _post_as_outside_agent(
@@ -893,13 +918,13 @@ def test_update_ticket_route_auto_claims_for_outside_agent(client):
     body = resp.get_json()
     assert body["ok"] is True
     assert body["description"] == "Updated by outside agent"
+    assert body.get("owner", {}).get("id") == "grok-growth"
     ticket = store.get_ticket_by_key("BIG-937")
-    assert ticket.get("claimed_by") == "grok-growth"
     assert ticket.get("assignee", {}).get("id") == "grok-growth"
-    assert claim_is_active(ticket)
+    assert not claim_is_active(ticket)
 
 
-def test_comment_ticket_route_auto_claims_for_outside_agent(client):
+def test_comment_ticket_route_sets_owner_without_claim_for_outside_agent(client):
     store = get_ticket_store()
     _seed_ticket(store, "BIG-938")
     resp = _post_as_outside_agent(
@@ -912,8 +937,8 @@ def test_comment_ticket_route_auto_claims_for_outside_agent(client):
     assert body["ok"] is True
     assert body["comment"]["body"] == "Noted by outside agent"
     ticket = store.get_ticket_by_key("BIG-938")
-    assert ticket.get("claimed_by") == "grok-growth"
-    assert claim_is_active(ticket)
+    assert ticket.get("assignee", {}).get("id") == "grok-growth"
+    assert not claim_is_active(ticket)
     assert ticket["comments"][-1]["body"] == "Noted by outside agent"
 
 
@@ -953,16 +978,16 @@ def test_comment_ticket_route_returns_409_when_another_agent_holds_claim(client)
     assert ticket.get("comments") in (None, [])
 
 
-def test_comment_after_handoff_keeps_human_assignee(client):
+def test_comment_after_handoff_keeps_human_owner(client):
     store = get_ticket_store()
     _seed_ticket(store, "BIG-942")
     assigned = _post_as_outside_agent(
         client,
         "/mcp/tools/update_ticket",
-        {"issue_key": "BIG-942", "assignee": "marcus"},
+        {"issue_key": "BIG-942", "owner": "marcus"},
     )
     assert assigned.status_code == 200, assigned.get_data(as_text=True)
-    assert assigned.get_json()["assignee"]["id"] == "marcus"
+    assert assigned.get_json()["owner"]["id"] == "marcus"
     resp = _post_as_outside_agent(
         client,
         "/mcp/tools/comment_ticket",
@@ -970,8 +995,7 @@ def test_comment_after_handoff_keeps_human_assignee(client):
     )
     assert resp.status_code == 200, resp.get_data(as_text=True)
     ticket = store.get_ticket_by_key("BIG-942")
-    assert ticket.get("claimed_by") == "grok-growth"
-    assert claim_is_active(ticket)
+    assert not claim_is_active(ticket)
     assert ticket.get("assignee", {}).get("id") == "marcus"
 
 
@@ -1027,14 +1051,11 @@ def test_update_ticket_route_blocked_objective_does_not_claim(client):
     assert not claim_is_active(ticket)
 
 
-def test_update_ticket_route_releases_new_claim_when_update_fails(client, monkeypatch):
+def test_update_ticket_route_rolls_back_owner_touch_when_update_fails(client, monkeypatch):
     from bigas.resources.product.update_ticket import UpdateTicketError
 
     store = get_ticket_store()
     _seed_ticket(store, "BIG-946")
-    human = {"type": "human", "id": "marcus", "display_name": "Marcus"}
-    seeded = store.get_ticket_by_key("BIG-946")
-    store.update_ticket(seeded["ticket_id"], assignee=human)
 
     def boom(self, **kwargs):
         raise UpdateTicketError("status write failed")
@@ -1046,16 +1067,16 @@ def test_update_ticket_route_releases_new_claim_when_update_fails(client, monkey
     resp = _post_as_outside_agent(
         client,
         "/mcp/tools/update_ticket",
-        {"issue_key": "BIG-946", "description": "Should not stick a claim"},
+        {"issue_key": "BIG-946", "description": "Should not stick Owner"},
     )
     assert resp.status_code == 500, resp.get_data(as_text=True)
     ticket = store.get_ticket_by_key("BIG-946")
     assert not claim_is_active(ticket)
-    assert ticket.get("assignee", {}).get("id") == "marcus"
+    assert not (ticket.get("assignee") or {}).get("id")
     assert ticket.get("description") in ("", None)
 
 
-def test_update_ticket_failure_keeps_claim_the_agent_already_held(client, monkeypatch):
+def test_update_ticket_failure_keeps_implementer_claim_already_held(client, monkeypatch):
     store = get_ticket_store()
     _seed_ticket(store, "BIG-947")
     TicketClaimService().claim("BIG-947", claimer_id="grok-growth", ttl_seconds=600)

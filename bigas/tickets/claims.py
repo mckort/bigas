@@ -369,9 +369,14 @@ class TicketClaimService:
         claimer_id: str,
         assignee: Optional[Dict[str, str]] = None,
         ttl_seconds: Optional[int] = None,
-        keep_assignee: bool = False,
+        keep_assignee: bool = True,
         overtake_non_privileged: bool = False,
     ) -> Dict[str, Any]:
+        """Take the Implementer lease. Never overwrites Owner (``assignee``).
+
+        ``assignee`` / ``keep_assignee`` are accepted for call-site compatibility
+        but claims always leave Owner unchanged. Set Owner via create/update.
+        """
         key = (issue_key or "").strip().upper()
         if not key:
             raise TicketClaimError("issue_key is required")
@@ -380,13 +385,11 @@ class TicketClaimService:
             raise TicketClaimError(f"Ticket {key} not found")
         guard_outside_agent_claim(existing, claimer_id)
         ttl = ttl_seconds if ttl_seconds is not None else default_claim_ttl_seconds()
-        # keep_assignee leaves the card's assignee alone (internal automation,
-        # or an outside agent refreshing a lease it already holds).
-        actor = None if keep_assignee else (assignee or _claim_assignee(claimer_id))
+        _ = (assignee, keep_assignee)  # Owner is separate from Implementer claim
         ticket = self._store.claim_ticket(
             key,
             claimer_id=claimer_id,
-            assignee=actor,
+            assignee=None,
             ttl_seconds=ttl,
             overtake_non_privileged=overtake_non_privileged,
         )
@@ -591,7 +594,7 @@ def is_outside_gateway_agent(agent: Optional[Dict[str, Any]]) -> bool:
 def outside_agent_assignee_if_needed(
     explicit_assignee: Optional[Dict[str, str]] = None,
 ) -> Optional[Dict[str, str]]:
-    """Default assignee for create_ticket when an Outside Agent omits assignee."""
+    """Default Owner (assignee) for create_ticket when an Outside Agent omits owner."""
     if explicit_assignee is not None:
         return explicit_assignee
     agent = current_gateway_agent()
@@ -600,22 +603,31 @@ def outside_agent_assignee_if_needed(
     return agent_actor_from_gateway(agent)
 
 
-def ensure_outside_agent_card_claim(issue_key: str) -> Optional[Dict[str, Any]]:
-    """Auto-claim a card before Outside Agent writes (update/comment).
+def ticket_owner_is_empty(ticket: Optional[Dict[str, Any]]) -> bool:
+    if not ticket:
+        return True
+    assignee = ticket.get("assignee")
+    if not isinstance(assignee, dict):
+        return True
+    return not str(assignee.get("id") or "").strip()
+
+
+def ensure_outside_agent_card_write(issue_key: str) -> Optional[Dict[str, Any]]:
+    """Gate Outside Agent update/comment: block concurrent Implementers; set Owner if empty.
+
+    Does **not** take an Implementer claim. Owner drives the pipeline without a lease.
+    Claim only for research / plan / implement via ``claim_ticket`` or AI automation.
 
     - No gateway agent / owner / privileged → no-op (returns None).
-    - Card free or held by this agent → claim (or refresh) and return the ticket.
-    - Card held by someone else (or active Implement) → raises TicketClaimConflict.
-
-    Assignee is set to this agent only when taking a new or expired lease.
-    Refreshing a lease this agent already holds leaves the assignee unchanged,
-    so a handoff to someone else survives a later comment or update.
+    - Active claim held by someone else → ``TicketClaimConflict`` (409).
+    - Owner empty → set Owner to this agent (no lease).
+    - Otherwise return the ticket unchanged.
     """
     agent = current_gateway_agent()
     if not is_outside_gateway_agent(agent):
         return None
-    claimer_id = str(agent.get("id") or "").strip().lower()
-    if not claimer_id:
+    agent_id = str(agent.get("id") or "").strip().lower()
+    if not agent_id:
         return None
     key = (issue_key or "").strip().upper()
     if not key:
@@ -623,18 +635,36 @@ def ensure_outside_agent_card_claim(issue_key: str) -> Optional[Dict[str, Any]]:
 
     from bigas.tickets.store import get_ticket_store
 
-    existing = get_ticket_store().get_ticket_by_key(key)
-    refreshing = bool(
-        existing
-        and claim_is_active(existing)
-        and str(existing.get("claimed_by") or "").strip().lower() == claimer_id
-    )
-    return TicketClaimService().claim(
-        key,
-        claimer_id=claimer_id,
-        assignee=None if refreshing else agent_actor_from_gateway(agent),
-        keep_assignee=refreshing,
-    )
+    store = get_ticket_store()
+    existing = store.get_ticket_by_key(key)
+    if existing is None:
+        raise TicketClaimError(f"Ticket {key} not found")
+
+    if claim_is_active(existing):
+        holder = str(existing.get("claimed_by") or "").strip().lower()
+        if holder and holder != agent_id:
+            guard_outside_agent_claim(existing, agent_id)
+            raise TicketClaimConflict(
+                _conflict_message(holder, existing.get("claim_expires_at") or ""),
+                claimed_by=holder,
+                claim_expires_at=str(existing.get("claim_expires_at") or ""),
+            )
+
+    if ticket_owner_is_empty(existing):
+        ticket_id = str(existing.get("ticket_id") or "").strip()
+        if not ticket_id:
+            raise TicketClaimError(f"Ticket {key} not found")
+        updated = store.update_ticket(
+            ticket_id,
+            assignee=agent_actor_from_gateway(agent),
+        )
+        return updated or store.get_ticket_by_key(key)
+    return existing
+
+
+def ensure_outside_agent_card_claim(issue_key: str) -> Optional[Dict[str, Any]]:
+    """Deprecated alias for :func:`ensure_outside_agent_card_write` (no longer claims)."""
+    return ensure_outside_agent_card_write(issue_key)
 
 
 def try_automation_claim(
@@ -644,19 +674,14 @@ def try_automation_claim(
 ) -> Tuple[bool, str]:
     """Claim a card for an internal AI pipeline step. Returns (ok, reason).
 
-    Outside Agents auto-claim on comment/update before they move a card into an
-    AI column. That lease must not block Research/Design/Implement — overtake
-    non-privileged holders. An owner lease still conflicts. When this same
-    worker already holds the lease, the call refreshes it (``claim_refresh``)
-    instead of conflicting. A different ``agent_id`` still conflicts while a
-    privileged holder (owner or this worker) holds an active lease.
+    Takes the Implementer lease without changing Owner. Overtakes leftover
+    Outside Agent leases so Cursor still starts. An owner credential lease
+    still conflicts. Refreshing this worker's own lease is ok.
     """
     try:
         TicketClaimService().claim(
             issue_key,
             claimer_id=agent_id,
-            assignee=None,
-            keep_assignee=True,
             overtake_non_privileged=True,
         )
         return True, ""
