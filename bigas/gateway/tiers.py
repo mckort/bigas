@@ -8,8 +8,9 @@
 A tool that is not listed here and matches no read-only prefix is treated as
 ``act``, so a new tool is held for approval until someone classifies it.
 
-Separately, ``IRREVERSIBLE_TOOLS`` and ``FINANCIAL_TOOLS`` mark actions that always
-wait for the owner's approval when an outside agent calls them, at any access level.
+Separately, ``IRREVERSIBLE_TOOLS`` and ``FINANCIAL_TOOLS`` mark safety-tagged actions.
+Most always wait for the owner's approval at every access level; ``policy.trigger_deployment_runs_direct``
+lets ``trigger_deployment`` run directly on Operate projects with ``deploy_sites`` on Write.
 """
 from __future__ import annotations
 
