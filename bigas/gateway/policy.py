@@ -281,7 +281,11 @@ def decide(
         return Decision(DENY, tier, f"{tool} is not available to outside agents.", "never")
 
     if (tool or "").strip() in OPERATE_RELEASE_DEPLOY_TOOLS:
-        if not operate_release_deploy_runs_direct(agent, tool, arguments):
+        # None and {} are both a call with no project. tools/list visibility
+        # still uses operate_release_deploy_runs_direct(..., None) so an Operate
+        # project can see the tool before a project_key is chosen.
+        release_args = arguments if arguments is not None else {}
+        if not operate_release_deploy_runs_direct(agent, tool, release_args):
             return Decision(
                 DENY,
                 tier,
@@ -478,6 +482,17 @@ def explain(agent: Dict[str, Any], tool_names: Iterable[str]) -> Dict[str, List[
             out["not_available"].append(tool)
             continue
         d = decide(agent, tool)
+        # decide() with no arguments now requires a project_key, so whoami would
+        # otherwise hide a tool the agent can run on an Operate project. Paused
+        # and suspended agents still land in not_available (different deny code).
+        if (
+            (tool or "").strip() in OPERATE_RELEASE_DEPLOY_TOOLS
+            and d.outcome == DENY
+            and d.code == "level_too_low"
+            and operate_release_deploy_runs_direct(agent, tool, None)
+        ):
+            out["runs"].append(tool)
+            continue
         if d.outcome == HOLD:
             out["needs_approval"].append(tool)
         elif d.outcome == ALLOW:

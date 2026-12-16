@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Any, Dict
+from typing import Any, Dict, Optional, Tuple
 
 from flask import Blueprint, jsonify, request
 
@@ -48,6 +48,20 @@ def _gateway_outside_agent_id() -> str:
     if not aid:
         raise DevOpsError("Could not resolve outside agent identity.")
     return aid
+
+
+def _gateway_release_request() -> Tuple[Optional[Dict[str, Any]], Any]:
+    """JSON object for the gateway release tools, or a 400 response."""
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return None, (jsonify({"error": "JSON body must be an object"}), 400)
+    project_key = data.get("project_key")
+    if not isinstance(project_key, str) or not project_key.strip():
+        return None, (jsonify({"error": "project_key is required"}), 400)
+    return data, None
+
 
 # Hotfix PRs ship full file contents (e.g. README ~100KB+). Keep marketing's
 # 10KB default elsewhere; only this endpoint needs the larger ceiling.
@@ -134,10 +148,10 @@ def prepare_deploy_endpoint():
         gateway_prepare_deploy,
     )
 
-    data = request.json or {}
-    project_key = data.get("project_key")
-    if not (project_key or "").strip():
-        return jsonify({"error": "project_key is required"}), 400
+    data, error_response = _gateway_release_request()
+    if not isinstance(data, dict):
+        return error_response
+    project_key = data["project_key"]
     try:
         result = gateway_prepare_deploy(
             agent_id=_gateway_outside_agent_id(),
@@ -165,10 +179,10 @@ def get_deploy_risk_report_endpoint():
         gateway_get_deploy_risk_report,
     )
 
-    data = request.json or {}
-    project_key = data.get("project_key")
-    if not (project_key or "").strip():
-        return jsonify({"error": "project_key is required"}), 400
+    data, error_response = _gateway_release_request()
+    if not isinstance(data, dict):
+        return error_response
+    project_key = data["project_key"]
     pr_raw = data.get("release_pr_number")
     pr_number = None
     if pr_raw is not None and pr_raw != "":
@@ -203,10 +217,10 @@ def confirm_deploy_endpoint():
         gateway_confirm_deploy,
     )
 
-    data = request.json or {}
-    project_key = data.get("project_key")
-    if not (project_key or "").strip():
-        return jsonify({"error": "project_key is required"}), 400
+    data, error_response = _gateway_release_request()
+    if not isinstance(data, dict):
+        return error_response
+    project_key = data["project_key"]
     pr_raw = data.get("release_pr_number")
     pr_number = None
     if pr_raw is not None and pr_raw != "":
@@ -234,17 +248,17 @@ def cancel_deploy_endpoint():
     Cancel a prepared deploy without shipping (no / close release PR).
 
     Request JSON:
-      {"project_key": "ACME", "release_pr_number": 99, "reason": "optional note"}
+      {"project_key": "ACME", "release_pr_number": 99, "version": "0.12.0", "reason": "optional note"}
     """
     from bigas.resources.devops.gateway_release import (
         GatewayReleaseError,
         gateway_cancel_deploy,
     )
 
-    data = request.json or {}
-    project_key = data.get("project_key")
-    if not (project_key or "").strip():
-        return jsonify({"error": "project_key is required"}), 400
+    data, error_response = _gateway_release_request()
+    if not isinstance(data, dict):
+        return error_response
+    project_key = data["project_key"]
     pr_raw = data.get("release_pr_number")
     pr_number = None
     if pr_raw is not None and pr_raw != "":
@@ -258,6 +272,7 @@ def cancel_deploy_endpoint():
             project_key=project_key,
             release_pr_number=pr_number,
             reason=data.get("reason"),
+            version=data.get("version"),
         )
         return jsonify(result)
     except (DevOpsError, GatewayReleaseError) as e:
@@ -715,6 +730,13 @@ def get_manifest():
                         "release_pr_number": {
                             "type": "integer",
                             "description": "Release PR when several are open",
+                        },
+                        "version": {
+                            "type": "string",
+                            "description": (
+                                "Release semver X.Y.Z when release_pr_number is omitted "
+                                "(optional; default board release)"
+                            ),
                         },
                         "reason": {
                             "type": "string",
