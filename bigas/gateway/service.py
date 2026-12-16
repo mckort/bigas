@@ -1006,6 +1006,7 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
             "Irreversible and financial tools always need owner approval, even at Operate level."
         )
     services_map = dict(agent.get("services") or gw_services.preset_services_for_level(agent.get("level") or "look"))
+    services_map["cursor_implement"] = gw_services.effective_cursor_implement_mode(agent)
     projects_map = dict(agent.get("projects") or {})
     visible_count = len(groups["runs"]) + len(groups["needs_approval"])
     return {

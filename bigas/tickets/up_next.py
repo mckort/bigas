@@ -228,6 +228,10 @@ def maybe_auto_advance_gate(
         }
 
     next_status = step["approve_status"]
+    from bigas.gateway.services import IMPLEMENT_COLUMN, ensure_outside_agent_may_enter_implement
+
+    if next_status == IMPLEMENT_COLUMN:
+        ensure_outside_agent_may_enter_implement(issue_key=key)
     _comment(
         f"{BIGAS_COMMENT_MARKER} Up next auto-approved **{approval_status}** → "
         f"**{next_status}** ({judgment.reason or 'no blocking questions'})."
