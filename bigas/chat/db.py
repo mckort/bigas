@@ -263,21 +263,21 @@ class MemoryChatStore:
         agent_id: str = "",
     ) -> Dict[str, Any]:
         """Return an existing thread or create one with a fixed ``thread_id``."""
-        existing = self.get_thread(thread_id)
-        if existing:
-            return existing
-        now = _utcnow_iso()
-        thread = {
-            "thread_id": thread_id,
-            "user_id": user_id,
-            "agent_id": agent_id or user_id,
-            "created_at": now,
-            "updated_at": now,
-            "message_count": 0,
-        }
         with self._lock:
+            existing = self._s.thread_get(thread_id)
+            if existing:
+                return dict(existing)
+            now = _utcnow_iso()
+            thread = {
+                "thread_id": thread_id,
+                "user_id": user_id,
+                "agent_id": agent_id or user_id,
+                "created_at": now,
+                "updated_at": now,
+                "message_count": 0,
+            }
             self._s.thread_put(thread_id, thread)
-        return dict(thread)
+            return dict(thread)
 
     def list_threads(self, user_id: str) -> List[Dict[str, Any]]:
         with self._lock:
@@ -634,20 +634,28 @@ class FirestoreChatStore:
         agent_id: str = "",
     ) -> Dict[str, Any]:
         """Return an existing thread or create one with a fixed ``thread_id``."""
-        existing = self.get_thread(thread_id)
-        if existing:
-            return existing
-        now = _utcnow_iso()
-        thread = {
-            "thread_id": thread_id,
-            "user_id": user_id,
-            "agent_id": agent_id or user_id,
-            "created_at": now,
-            "updated_at": now,
-            "message_count": 0,
-        }
-        self._threads.document(thread_id).set(thread)
-        return thread
+        from google.cloud import firestore
+
+        ref = self._threads.document(thread_id)
+
+        @firestore.transactional
+        def _ensure(transaction):
+            snap = ref.get(transaction=transaction)
+            if snap.exists:
+                return snap.to_dict() or {}
+            now = _utcnow_iso()
+            thread = {
+                "thread_id": thread_id,
+                "user_id": user_id,
+                "agent_id": agent_id or user_id,
+                "created_at": now,
+                "updated_at": now,
+                "message_count": 0,
+            }
+            transaction.set(ref, thread)
+            return thread
+
+        return _ensure(self._db.transaction())
 
     def list_threads(self, user_id: str) -> List[Dict[str, Any]]:
         docs = self._threads.where("user_id", "==", user_id).stream()

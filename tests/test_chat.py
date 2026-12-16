@@ -572,6 +572,98 @@ def test_firestore_message_count_decrement_clamps_at_zero(monkeypatch):
     assert docs["missing"].updated is None
 
 
+def test_memory_ensure_thread_does_not_overwrite():
+    from bigas.chat.db import MemoryChatStore
+
+    store = MemoryChatStore()
+    created = store.ensure_thread("gateway-release:a", user_id="gateway", agent_id="a")
+    store.patch_thread("gateway-release:a", message_count=4, custom="keep")
+    again = store.ensure_thread("gateway-release:a", user_id="other", agent_id="b")
+    assert again["message_count"] == 4
+    assert again["user_id"] == "gateway"
+    assert again["agent_id"] == "a"
+    assert again["created_at"] == created["created_at"]
+    assert again["custom"] == "keep"
+    stored = store.get_thread("gateway-release:a")
+    assert stored["message_count"] == 4
+    assert stored["user_id"] == "gateway"
+
+
+def test_firestore_ensure_thread_creates_or_returns_existing(monkeypatch):
+    from google.cloud import firestore as firestore_mod
+
+    from bigas.chat.db import FirestoreChatStore
+
+    monkeypatch.setattr(firestore_mod, "transactional", lambda fn: fn)
+
+    class Snapshot:
+        def __init__(self, doc):
+            self._doc = doc
+            self.exists = doc.exists
+
+        def to_dict(self):
+            return dict(self._doc.data) if self._doc.data is not None else None
+
+    class Document:
+        def __init__(self, data, exists=True):
+            self.data = data
+            self.exists = exists
+
+        def get(self, transaction=None):
+            return Snapshot(self)
+
+    class Transaction:
+        def __init__(self):
+            self.sets = []
+
+        def set(self, ref, payload):
+            self.sets.append(payload)
+            ref.data = dict(payload)
+            ref.exists = True
+
+    class Threads:
+        def __init__(self, docs):
+            self.docs = docs
+
+        def document(self, thread_id):
+            return self.docs[thread_id]
+
+    class Database:
+        def __init__(self):
+            self.transaction_obj = Transaction()
+
+        def transaction(self):
+            return self.transaction_obj
+
+    existing = Document(
+        {
+            "thread_id": "t1",
+            "user_id": "gateway",
+            "agent_id": "a",
+            "message_count": 3,
+            "created_at": "old",
+        }
+    )
+    missing = Document(None, exists=False)
+    db = Database()
+    store = FirestoreChatStore.__new__(FirestoreChatStore)
+    store._threads = Threads({"t1": existing, "t2": missing})
+    store._db = db
+
+    kept = store.ensure_thread("t1", user_id="other", agent_id="b")
+    assert kept["message_count"] == 3
+    assert kept["user_id"] == "gateway"
+    assert kept["created_at"] == "old"
+    assert db.transaction_obj.sets == []
+
+    created = store.ensure_thread("t2", user_id="gateway", agent_id="a")
+    assert created["thread_id"] == "t2"
+    assert created["user_id"] == "gateway"
+    assert created["message_count"] == 0
+    assert len(db.transaction_obj.sets) == 1
+    assert db.transaction_obj.sets[0]["thread_id"] == "t2"
+
+
 def test_cleanup_old_activity_ignores_non_object_json():
     from flask import Flask
 
