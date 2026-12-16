@@ -75,10 +75,19 @@ def project_writable(agent: Dict[str, Any], project_key: str) -> bool:
 def filter_posts_for_agent(
     posts: List[Dict[str, Any]], agent: Dict[str, Any]
 ) -> List[Dict[str, Any]]:
+    """Keep rows the agent may read: allowed projects, and channel ``x`` only.
+
+    ``x_twitter`` Write does not grant other queued channels.
+    """
     allowed = allowed_project_keys(agent)
     if not allowed:
         return []
-    return [p for p in posts if str(p.get("project_key") or "").strip().upper() in allowed]
+    return [
+        p
+        for p in posts
+        if str(p.get("project_key") or "").strip().upper() in allowed
+        and str(p.get("channel") or "").strip().lower() == "x"
+    ]
 
 
 def validate_outside_status(status: Optional[str], *, required: bool = False) -> Optional[str]:
@@ -98,8 +107,9 @@ def validate_outside_status(status: Optional[str], *, required: bool = False) ->
 
 
 def validate_text_length(text: str) -> Optional[str]:
-    body = str(text or "")
-    if not body.strip():
+    """Reject empty or over-long copy. Length is measured after strip, matching create."""
+    body = str(text or "").strip()
+    if not body:
         return "text is required"
     if len(body) > TWEET_MAX_CHARS:
         return f"text must be at most {TWEET_MAX_CHARS} characters for X"

@@ -12,7 +12,7 @@
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Board project key (e.g. ACME, BIG)",
+                            "description": "Board project key (e.g. BIG, ACME)",
                         },
                         "text": {
                             "type": "string",
@@ -28,11 +28,14 @@
                         },
                         "channel": {
                             "type": "string",
-                            "description": "Channel (default x)",
+                            "description": "Channel (default x). Outside agents may only use x.",
                         },
                         "account": {
                             "type": "string",
-                            "description": "Optional X handle override (without @)",
+                            "description": (
+                                "Optional X handle override (without @). "
+                                "Outside agents cannot set this; the project account is used."
+                            ),
                         },
                     },
                     "required": ["project_key", "text", "scheduled_at"],
@@ -61,7 +64,8 @@
                 "description": (
                     "List queued social posts from /social-posts (project, channel, status filters). "
                     "Does not publish. Use update_social_post to edit text/schedule or set status "
-                    "paused/cancelled. Outside agents only see allowed_projects. Prefer project_key=ACME "
+                    "paused/cancelled. Outside agents only see allowed_projects and channel x "
+                    "(optional limit 1–200, default 50). Prefer project_key=ACME "
                     "or BIG when cleaning a catalog."
                 ),
                 "path": "/mcp/tools/list_social_posts",
@@ -75,12 +79,22 @@
                         },
                         "channel": {
                             "type": "string",
-                            "description": "Filter by channel (e.g. x)",
+                            "description": (
+                                "Optional channel filter (owners: default all). "
+                                "Outside agents only receive channel x."
+                            ),
                         },
                         "status": {
                             "type": "string",
                             "description": (
                                 "Filter by status: scheduled, publishing, posted, paused, failed, cancelled"
+                            ),
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": (
+                                "Outside agents: max rows to return, from 1 to 200 (default 50). "
+                                "Ignored for the owner access key."
                             ),
                         },
                     },
