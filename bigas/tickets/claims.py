@@ -155,6 +155,7 @@ def compute_claim_updates(
     assignee: Optional[Dict[str, str]],
     ttl_seconds: int,
     now: Optional[datetime] = None,
+    overtake_non_privileged: bool = False,
 ) -> Tuple[Dict[str, Any], str]:
     moment = now or _utcnow()
     holder = str(ticket.get("claimed_by") or "").strip()
@@ -164,16 +165,26 @@ def compute_claim_updates(
     if not claimer:
         raise TicketClaimError("claimer_id is required")
 
+    overtaking = False
     if active and holder.lower() != claimer:
-        raise TicketClaimConflict(
-            _conflict_message(holder, ticket.get("claim_expires_at") or ""),
-            claimed_by=holder,
-            claim_expires_at=str(ticket.get("claim_expires_at") or ""),
-        )
+        # AI column runs must take over Outside Agent leases: comment/update
+        # auto-claim before the status move would otherwise skip Cursor.
+        if overtake_non_privileged and not is_privileged_claimer(holder):
+            overtaking = True
+        else:
+            raise TicketClaimConflict(
+                _conflict_message(holder, ticket.get("claim_expires_at") or ""),
+                claimed_by=holder,
+                claim_expires_at=str(ticket.get("claim_expires_at") or ""),
+            )
 
     prev_holder = ""
     detail = ""
-    if active and holder.lower() == claimer:
+    if overtaking:
+        prev_holder = holder
+        event = "automation_claim_overtake"
+        detail = f"previous={prev_holder}"
+    elif active and holder.lower() == claimer:
         event = "claim_refresh"
         detail = f"ttl={ttl_seconds}s"
     elif holder and expires and moment >= expires:
@@ -359,6 +370,7 @@ class TicketClaimService:
         assignee: Optional[Dict[str, str]] = None,
         ttl_seconds: Optional[int] = None,
         keep_assignee: bool = False,
+        overtake_non_privileged: bool = False,
     ) -> Dict[str, Any]:
         key = (issue_key or "").strip().upper()
         if not key:
@@ -376,6 +388,7 @@ class TicketClaimService:
             claimer_id=claimer_id,
             assignee=actor,
             ttl_seconds=ttl,
+            overtake_non_privileged=overtake_non_privileged,
         )
         if ticket is None:
             raise TicketClaimError(f"Ticket {key} not found")
@@ -629,13 +642,22 @@ def try_automation_claim(
     *,
     agent_id: str = INTERNAL_AUTOMATION_AGENT,
 ) -> Tuple[bool, str]:
-    """Claim a card for an internal AI pipeline step. Returns (ok, reason)."""
+    """Claim a card for an internal AI pipeline step. Returns (ok, reason).
+
+    Outside Agents auto-claim on comment/update before they move a card into an
+    AI column. That lease must not block Research/Design/Implement — overtake
+    non-privileged holders. An owner lease still conflicts. When this same
+    worker already holds the lease, the call refreshes it (``claim_refresh``)
+    instead of conflicting. A different ``agent_id`` still conflicts while a
+    privileged holder (owner or this worker) holds an active lease.
+    """
     try:
         TicketClaimService().claim(
             issue_key,
             claimer_id=agent_id,
             assignee=None,
             keep_assignee=True,
+            overtake_non_privileged=True,
         )
         return True, ""
     except TicketClaimConflict as exc:

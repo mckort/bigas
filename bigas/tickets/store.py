@@ -1131,6 +1131,7 @@ class MemoryTicketStore:
         claimer_id: str,
         assignee: Optional[Dict[str, Any]],
         ttl_seconds: int,
+        overtake_non_privileged: bool = False,
     ) -> Optional[Dict[str, Any]]:
         from bigas.tickets.claims import TicketClaimConflict, compute_claim_updates
 
@@ -1148,6 +1149,7 @@ class MemoryTicketStore:
                     claimer_id=claimer_id,
                     assignee=assignee,
                     ttl_seconds=ttl_seconds,
+                    overtake_non_privileged=overtake_non_privileged,
                 )
             except TicketClaimConflict:
                 raise
@@ -2021,6 +2023,7 @@ class FirestoreTicketStore:
         claimer_id: str,
         assignee: Optional[Dict[str, Any]],
         ttl_seconds: int,
+        overtake_non_privileged: bool = False,
     ) -> Optional[Dict[str, Any]]:
         from google.cloud import firestore
 
@@ -2044,6 +2047,7 @@ class FirestoreTicketStore:
                 claimer_id=claimer_id,
                 assignee=assignee,
                 ttl_seconds=ttl_seconds,
+                overtake_non_privileged=overtake_non_privileged,
             )
             transaction.update(ref, updates)
             merged = dict(ticket)
