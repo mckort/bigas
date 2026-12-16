@@ -1,32 +1,17 @@
 name: social
-title: Social
-summary: Weekly X drafts with approval, queued social posts, and external publish
-  channels.
-requires:
-- core
-- product
-agents: []
-blueprints:
-- bigas.resources.product.x_posts.endpoints:x_posts_bp
-- bigas.social_posts.endpoints:social_posts_bp
-- bigas.resources.product.external_publish.endpoints:external_publish_bp
-tools:
-- generate_weekly_x_post
-- draft_external_publish
-- publish_external_channel
-- list_social_posts
-- create_social_post
-- schedule_social_post
-- update_social_post
+title: Social Media
+description: Social media posting, queue management, and catalog publishing.
+version: 0.1.0
+enabled: true
+
 env:
-  required: []
   optional:
   - name: EXTERNAL_PUBLISH_DRAFT_TTL_HOURS
     example: ''
     help: ''
     where_to_get: ''
   - name: X_ACCOUNT_PROJECT_MAP
-    example: 'bigasmyaiteam:BIG,greenpromowear:GPWW'
+    example: 'bigasmyaiteam:BIG,passorfund:POF'
     help: CSV handle:PROJECT_KEY map for weekly drafts and /social-posts. New handles — see scripts/x_oauth_pin.py and docs/marketing/x-tips.md#add-an-x-account-for-auto-posting.
     where_to_get: ''
   - name: X_POST_DRAFT_TTL_HOURS
@@ -42,13 +27,3 @@ env:
     example: '{}'
     help: JSON map of X account id to API credentials (preferred over per-account X_* env vars).
     where_to_get: developer.x.com
-needs_cloud: true
-needs_public_url: true
-schedules:
-- path: /mcp/tools/generate_weekly_x_post
-  cron: 0 9 * * 1
-  body: {}
-- path: /mcp/tools/post_scheduled_social
-  cron: 0 14 * * 1-5
-  body: {}
-try: Schedule a post under /social-posts or ask Product to draft an X update.
