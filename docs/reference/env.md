@@ -146,7 +146,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `GITHUB_TOKEN` | Secret |  | `` |  |
 | `MONITOR_URLS` | Secret |  | `` |  |
 | `CLOUDFLARE_API_TOKEN` | Secret | Zone-scoped token with Bot Management Read/Write for portfolio sites in cloudflare.zone_id. | `` | Cloudflare dashboard → My Profile → API Tokens |
-| `BIGAS_CLOUDFLARE_ZONE_MAP` | Secret | Optional override mapping project key to Cloudflare zone id when not in portfolio yaml. | `MYL:023e105f4ecef8ad9ca31a8372d0c353` | Cloudflare zone Overview → Zone ID |
+| `BIGAS_CLOUDFLARE_ZONE_MAP` | Secret | Optional override mapping project key to Cloudflare zone id when not in portfolio yaml. | `ACME:023e105f4ecef8ad9ca31a8372d0c353` | Cloudflare zone Overview → Zone ID |
 
 ## Model evaluation (`eval`)
 

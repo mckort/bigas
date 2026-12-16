@@ -136,7 +136,7 @@ env:
     help: Zone-scoped token with Bot Management Read/Write for portfolio sites in cloudflare.zone_id.
     where_to_get: Cloudflare dashboard → My Profile → API Tokens
   - name: BIGAS_CLOUDFLARE_ZONE_MAP
-    example: MYL:023e105f4ecef8ad9ca31a8372d0c353
+    example: ACME:023e105f4ecef8ad9ca31a8372d0c353
     help: Optional override mapping project key to Cloudflare zone id when not in portfolio yaml.
     where_to_get: Cloudflare zone Overview → Zone ID
 needs_cloud: true
