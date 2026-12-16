@@ -35,7 +35,7 @@ env:
     where_to_get: ''
   secrets:
   - name: X_ACCOUNTS
-    example: 'bigasmyaiteam,vcfieldassistan,mylifesdeed,passorfund,greenpromowear'
+    example: ''
     help: Comma-separated X handles Bigas may post as. To add one, run scripts/x_oauth_pin.py then store X_ACCESS_TOKEN_<SUFFIX> / X_ACCESS_SECRET_<SUFFIX>.
     where_to_get: scripts/x_oauth_pin.py
   - name: X_CREDENTIALS_JSON
