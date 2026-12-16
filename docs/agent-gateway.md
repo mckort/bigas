@@ -32,7 +32,7 @@ While Bigas implement holds an active claim and the card is still In Progress (A
 
 2. In the cockpit, find **Outside agents** and press **Connect**. Name the agent (`grok-growth` for Grok Bot), pick a level, press **Connect**.
 3. Copy the token into **that** client's secrets (Grok API, Grok Build, Claude Code limited session, or a dedicated Cursor MCP entry for the bot). Do not replace your owner Cursor access key. Then ask the agent to call `gateway_whoami`.
-4. Open the agent in Outside agents to raise a limit (for example proposals per day) without changing the level defaults for everyone.
+4. Open the agent in Outside agents to raise a limit (for example proposals per day) without changing the level defaults for everyone. **Save limits** is permanent; **Raise for 24 hours** bumps the effective max for 24 hours from save, then falls back to the permanent override (or level default) without changing that baseline.
 
 Prefer the terminal? `python -m bigas.gateway connect grok-growth --level propose` prints the same.
 
@@ -185,6 +185,7 @@ python -m bigas.gateway list
 python -m bigas.gateway explain NAME          # what it runs directly and what needs you
 python -m bigas.gateway level NAME operate
 python -m bigas.gateway limit NAME proposals_per_day 40   # omit the number to clear the override
+python -m bigas.gateway limit NAME proposals_per_day 200 --for 24h   # temporary raise; permanent override unchanged
 python -m bigas.gateway budget NAME --calls 500           # monthly caps; see Monthly budgets
 python -m bigas.gateway pause NAME | resume NAME | remove NAME | new-token NAME
 python -m bigas.gateway pause-all | resume-all
