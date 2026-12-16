@@ -6,6 +6,7 @@ reason the agent can act on.
 """
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
@@ -129,12 +130,23 @@ def active_limit_boost(boost: Any, now: Optional[float] = None) -> Optional[Dict
         return None
     until = boost.get("until")
     max_v = boost.get("max")
+    # bool subclasses int, so isinstance(True, int) is true. Reject it before
+    # treating True as a timestamp or a max of 1.
+    if isinstance(until, bool) or isinstance(max_v, bool):
+        return None
     if not isinstance(until, (int, float)) or not isinstance(max_v, int) or max_v < 0:
         return None
-    ts = time.time() if now is None else now
-    if until <= ts:
+    try:
+        until_f = float(until)
+    except (TypeError, ValueError, OverflowError):
         return None
-    return {"max": max_v, "until": float(until)}
+    # NaN and inf compare false against `until <= now`, which would never expire.
+    if not math.isfinite(until_f):
+        return None
+    ts = time.time() if now is None else now
+    if until_f <= ts:
+        return None
+    return {"max": max_v, "until": until_f}
 
 
 def level_limits(agent: Dict[str, Any], now: Optional[float] = None) -> Dict[str, int]:

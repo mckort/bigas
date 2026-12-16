@@ -323,6 +323,70 @@ def test_limit_boost_raises_for_24h_then_reverts(monkeypatch):
     assert gw.get_agent("grok").get("limit_boosts") == {}
 
 
+def test_active_limit_boost_rejects_non_finite_and_bool():
+    now = 1_700_000_000.0
+    future = now + 3600
+    assert policy.active_limit_boost({"max": 10, "until": future}, now) == {
+        "max": 10,
+        "until": float(future),
+    }
+    for until in (float("nan"), float("inf"), float("-inf")):
+        assert policy.active_limit_boost({"max": 10, "until": until}, now) is None
+    assert policy.active_limit_boost({"max": True, "until": future}, now) is None
+    assert policy.active_limit_boost({"max": False, "until": future}, now) is None
+    assert policy.active_limit_boost({"max": 10, "until": True}, now) is None
+    assert policy.active_limit_boost({"max": 10, "until": False}, now) is None
+    agent = _agent(
+        "propose",
+        limit_boosts={"proposals_per_day": {"max": 200, "until": float("inf")}},
+    )
+    assert policy.level_limits(agent, now)["proposals_per_day"] == 20
+
+
+def test_limit_boost_rejects_fractional_max_and_bad_until(monkeypatch):
+    gw.connect_agent("grok", "propose")
+    fixed_now = 1_700_000_000.0
+    monkeypatch.setattr(gw.time, "time", lambda: fixed_now)
+    gw.apply_limit_boosts("grok", {"proposals_per_day": 200, "calls_per_hour": 50})
+    before = gw.get_agent("grok")["limit_boosts"]
+
+    for bad in (20.5, {"max": 20.5}):
+        with pytest.raises(gw.GatewayError, match="whole number"):
+            gw.apply_limit_boosts("grok", {"proposals_per_day": bad})
+
+    kept = gw.apply_limit_boosts("grok", {"proposals_per_day": 200.0})
+    assert kept["limit_boosts"]["proposals_per_day"]["max"] == 200
+
+    for bad in ("nan", "inf", "-inf", float("nan"), float("inf"), float("-inf"), True, False):
+        with pytest.raises(gw.GatewayError, match="until"):
+            gw.update_agent(
+                "grok",
+                limit_boosts={"calls_per_hour": {"max": 80, "until": bad}},
+            )
+    after = gw.get_agent("grok")["limit_boosts"]
+    assert after["proposals_per_day"]["max"] == 200
+    assert after["calls_per_hour"] == before["calls_per_hour"]
+
+
+def test_expired_boost_until_clears_that_key_only(monkeypatch):
+    gw.connect_agent("grok", "propose")
+    fixed_now = 1_700_000_000.0
+    monkeypatch.setattr(gw.time, "time", lambda: fixed_now)
+    monkeypatch.setattr(policy.time, "time", lambda: fixed_now)
+    gw.apply_limit_boosts("grok", {"proposals_per_day": 200, "calls_per_hour": 50})
+    agent = gw.update_agent(
+        "grok",
+        limit_boosts={"proposals_per_day": {"max": 200, "until": fixed_now - 1}},
+    )
+    assert "proposals_per_day" not in agent["limit_boosts"]
+    assert agent["limit_boosts"]["calls_per_hour"]["max"] == 50
+    assert policy.level_limits(agent)["proposals_per_day"] == 20
+    assert policy.level_limits(agent)["calls_per_hour"] == 50
+
+    cleared = gw.update_agent("grok", limit_boosts={"calls_per_hour": None})
+    assert cleared["limit_boosts"] == {}
+
+
 def test_permanent_limit_save_clears_all_boosts(monkeypatch):
     gw.connect_agent("grok", "propose")
     fixed_now = 1_700_000_000.0

@@ -11,6 +11,7 @@ import copy
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -399,9 +400,12 @@ def _normalize_limit_overrides(raw: Any) -> Dict[str, int]:
 def _parse_limit_max(key: str, value: Any) -> int:
     if isinstance(value, bool):
         raise GatewayError(f"{key} must be a whole number.")
+    # int(20.5) is 20. Reject fractional numbers instead of truncating them.
+    if isinstance(value, float) and not value.is_integer():
+        raise GatewayError(f"{key} must be a whole number.")
     try:
         number = int(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise GatewayError(f"{key} must be a whole number.") from exc
     if number < 0:
         raise GatewayError(f"{key} must be 0 or more.")
@@ -425,10 +429,14 @@ def _prune_expired_boosts(
 
 def _normalize_limit_boost_patch(
     raw: Any, *, now: Optional[float] = None, hours: int = policy.LIMIT_BOOST_HOURS
-) -> Dict[str, Dict[str, Any]]:
-    """Build a full boost map from a patch. null clears every boost; omit a key to leave it."""
+) -> Tuple[Dict[str, Dict[str, Any]], set[str]]:
+    """Validate a boost patch.
+
+    Returns ``(updates, clear_keys)``. ``null`` / ``""`` and an already-expired
+    ``until`` clear that key. Omit a key to leave the stored boost alone.
+    """
     if raw is None:
-        return {}
+        return {}, set()
     if not isinstance(raw, dict):
         raise GatewayError(
             "limit_boosts must be an object, for example {\"proposals_per_day\": 200}."
@@ -437,31 +445,39 @@ def _normalize_limit_boost_patch(
         raise GatewayError("boost hours must be greater than 0.")
     ts = time.time() if now is None else now
     until = ts + (hours * 3600)
-    # Caller merges onto existing; this helper only validates the patch keys.
     out: Dict[str, Dict[str, Any]] = {}
+    clear: set[str] = set()
     for key, value in raw.items():
         if key not in policy.LIMIT_WINDOWS:
             raise GatewayError(
                 f"Unknown limit {key}. Use: {', '.join(sorted(policy.LIMIT_WINDOWS))}."
             )
         if value is None or value == "":
+            clear.add(key)
             continue
         if isinstance(value, dict):
             max_v = _parse_limit_max(key, value.get("max"))
             raw_until = value.get("until")
-            if raw_until is not None:
-                try:
-                    until_v = float(raw_until)
-                except (TypeError, ValueError) as exc:
-                    raise GatewayError(f"{key} until must be a unix timestamp.") from exc
-                if until_v <= ts:
-                    continue
-                out[key] = {"max": max_v, "until": until_v}
-            else:
+            if raw_until is None:
                 out[key] = {"max": max_v, "until": until}
+                continue
+            if isinstance(raw_until, bool):
+                raise GatewayError(f"{key} until must be a unix timestamp.")
+            try:
+                until_v = float(raw_until)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise GatewayError(f"{key} until must be a unix timestamp.") from exc
+            if not math.isfinite(until_v):
+                raise GatewayError(f"{key} until must be a unix timestamp.")
+            # A timestamp already in the past clears that boost instead of
+            # leaving the previous one running.
+            if until_v <= ts:
+                clear.add(key)
+                continue
+            out[key] = {"max": max_v, "until": until_v}
         else:
             out[key] = {"max": _parse_limit_max(key, value), "until": until}
-    return out
+    return out, clear
 
 
 def apply_limit_boosts(
@@ -506,12 +522,7 @@ def update_agent(agent_id: str, **changes: Any) -> Dict[str, Any]:
                 )
             now = time.time()
             boosts = _prune_expired_boosts(agent.get("limit_boosts"), now)
-            patch = _normalize_limit_boost_patch(raw_boosts, now=now, hours=hours)
-            clear_keys = {
-                key
-                for key, value in raw_boosts.items()
-                if key in policy.LIMIT_WINDOWS and value in (None, "")
-            }
+            patch, clear_keys = _normalize_limit_boost_patch(raw_boosts, now=now, hours=hours)
             for key in clear_keys:
                 boosts.pop(key, None)
             boosts.update(patch)
