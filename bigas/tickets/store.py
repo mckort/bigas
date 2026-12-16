@@ -1211,6 +1211,37 @@ class MemoryTicketStore:
             self._s.ticket_put(ticket_id, ticket)
             return _public_ticket(dict(ticket))
 
+    def apply_outside_agent_card_write(
+        self,
+        issue_key: str,
+        *,
+        agent_id: str,
+        assignee: Optional[Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
+        """Claim-check and empty-Owner assignment under the same lock as claims."""
+        from bigas.tickets.claims import TicketClaimConflict, outside_agent_card_write_updates
+
+        key = (issue_key or "").strip().upper()
+        with self._lock:
+            ticket_id = self._s.key_index_get(key)
+            if not ticket_id:
+                return None
+            ticket = self._s.ticket_get(ticket_id)
+            if not ticket:
+                return None
+            try:
+                updates = outside_agent_card_write_updates(
+                    ticket,
+                    agent_id=agent_id,
+                    assignee=assignee,
+                )
+            except TicketClaimConflict:
+                raise
+            if updates:
+                ticket.update(updates)
+                self._s.ticket_put(ticket_id, ticket)
+            return _public_ticket(dict(ticket))
+
 
 class FirestoreTicketStore:
     """Firestore-backed ticket store."""
@@ -2158,6 +2189,57 @@ class FirestoreTicketStore:
             key=key,
             board_id=merged.get("board_id"),
         )
+        return _public_ticket(merged)
+
+    def apply_outside_agent_card_write(
+        self,
+        issue_key: str,
+        *,
+        agent_id: str,
+        assignee: Optional[Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
+        """Claim-check and empty-Owner assignment in one ticket transaction."""
+        from google.cloud import firestore
+
+        from bigas.tickets.claims import TicketClaimConflict, outside_agent_card_write_updates
+
+        key = (issue_key or "").strip().upper()
+        existing = self.get_ticket_by_key(key)
+        if not existing:
+            return None
+        ticket_id = existing.get("ticket_id") or ""
+        ref = self._tickets.document(ticket_id)
+
+        @firestore.transactional
+        def _write(transaction):
+            snap = ref.get(transaction=transaction)
+            if not snap.exists:
+                return None
+            ticket = snap.to_dict() or {}
+            updates = outside_agent_card_write_updates(
+                ticket,
+                agent_id=agent_id,
+                assignee=assignee,
+            )
+            merged = dict(ticket)
+            if updates:
+                transaction.update(ref, updates)
+                merged.update(updates)
+            return merged
+
+        transaction = self._db.transaction()
+        try:
+            merged = _write(transaction)
+        except TicketClaimConflict:
+            raise
+        if merged is None:
+            return None
+        if merged.get("updated_at") != existing.get("updated_at"):
+            self._invalidate_ticket_reads(
+                ticket_id,
+                key=key,
+                board_id=merged.get("board_id"),
+            )
         return _public_ticket(merged)
 
 

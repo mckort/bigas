@@ -612,11 +612,44 @@ def ticket_owner_is_empty(ticket: Optional[Dict[str, Any]]) -> bool:
     return not str(assignee.get("id") or "").strip()
 
 
+def outside_agent_card_write_updates(
+    ticket: Dict[str, Any],
+    *,
+    agent_id: str,
+    assignee: Any,
+) -> Dict[str, Any]:
+    """Field updates for an Outside Agent card write, applied inside the store lock.
+
+    Raises ``TicketClaimConflict`` when another Implementer holds the lease.
+    Returns an assignee write only when Owner is empty; otherwise ``{}``.
+    """
+    agent = (agent_id or "").strip().lower()
+    if claim_is_active(ticket):
+        holder = str(ticket.get("claimed_by") or "").strip().lower()
+        if holder and holder != agent:
+            guard_outside_agent_claim(ticket, agent)
+            raise TicketClaimConflict(
+                _conflict_message(holder, ticket.get("claim_expires_at") or ""),
+                claimed_by=holder,
+                claim_expires_at=str(ticket.get("claim_expires_at") or ""),
+            )
+    if not ticket_owner_is_empty(ticket):
+        return {}
+    owner = parse_assignee_input(assignee)
+    if not owner:
+        return {}
+    return {"assignee": owner, "updated_at": _utcnow_iso()}
+
+
 def ensure_outside_agent_card_write(issue_key: str) -> Optional[Dict[str, Any]]:
     """Gate Outside Agent update/comment: block concurrent Implementers; set Owner if empty.
 
     Does **not** take an Implementer claim. Owner drives the pipeline without a lease.
     Claim only for research / plan / implement via ``claim_ticket`` or AI automation.
+
+    The claim check and the empty-Owner write run in one store lock (memory) or
+    Firestore transaction, so a concurrent claim or a second writer cannot slip
+    between the read and the assignee update.
 
     - No gateway agent / owner / privileged → no-op (returns None).
     - Active claim held by someone else → ``TicketClaimConflict`` (409).
@@ -635,31 +668,14 @@ def ensure_outside_agent_card_write(issue_key: str) -> Optional[Dict[str, Any]]:
 
     from bigas.tickets.store import get_ticket_store
 
-    store = get_ticket_store()
-    existing = store.get_ticket_by_key(key)
-    if existing is None:
+    updated = get_ticket_store().apply_outside_agent_card_write(
+        key,
+        agent_id=agent_id,
+        assignee=agent_actor_from_gateway(agent),
+    )
+    if updated is None:
         raise TicketClaimError(f"Ticket {key} not found")
-
-    if claim_is_active(existing):
-        holder = str(existing.get("claimed_by") or "").strip().lower()
-        if holder and holder != agent_id:
-            guard_outside_agent_claim(existing, agent_id)
-            raise TicketClaimConflict(
-                _conflict_message(holder, existing.get("claim_expires_at") or ""),
-                claimed_by=holder,
-                claim_expires_at=str(existing.get("claim_expires_at") or ""),
-            )
-
-    if ticket_owner_is_empty(existing):
-        ticket_id = str(existing.get("ticket_id") or "").strip()
-        if not ticket_id:
-            raise TicketClaimError(f"Ticket {key} not found")
-        updated = store.update_ticket(
-            ticket_id,
-            assignee=agent_actor_from_gateway(agent),
-        )
-        return updated or store.get_ticket_by_key(key)
-    return existing
+    return updated
 
 
 def ensure_outside_agent_card_claim(issue_key: str) -> Optional[Dict[str, Any]]:
