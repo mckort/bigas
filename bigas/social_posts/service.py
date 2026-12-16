@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from bigas.providers.notifications.x import XProvider, clamp_tweet
+from bigas.providers.notifications.x import TWEET_MAX_CHARS, XProvider, clamp_tweet
 from bigas.social_posts.accounts import account_for_project
 from bigas.social_posts.catalog import load_catalog
 from bigas.social_posts.images import (
@@ -17,7 +18,6 @@ from bigas.social_posts.images import (
     store_image_bytes,
     validate_social_image,
 )
-from bigas.providers.notifications.x import TWEET_MAX_CHARS
 from bigas.social_posts.models import (
     SOCIAL_POST_TERMINAL_TTL_DAYS,
     TERMINAL_SOCIAL_POST_STATUSES,
@@ -56,6 +56,16 @@ def _parse_iso(value: str) -> Optional[datetime]:
         return datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         return None
+
+
+def require_scheduled_at(value: Any, *, empty_message: str) -> str:
+    """Return a trimmed ISO-8601 timestamp or raise SocialPostsError."""
+    when = str(value or "").strip()
+    if not when:
+        raise SocialPostsError(empty_message)
+    if _parse_iso(when) is None:
+        raise SocialPostsError("scheduled_at must be an ISO-8601 timestamp")
+    return when
 
 
 class SocialPostsService:
@@ -151,9 +161,7 @@ class SocialPostsService:
             raise SocialPostsError("text is required")
         if len(body) > TWEET_MAX_CHARS:
             raise SocialPostsError(f"text must be at most {TWEET_MAX_CHARS} characters for X")
-        when = str(scheduled_at or "").strip()
-        if not when:
-            raise SocialPostsError("scheduled_at is required")
+        when = require_scheduled_at(scheduled_at, empty_message="scheduled_at is required")
         pk = str(project_key or "").strip().upper()
         if not pk:
             raise SocialPostsError("project_key is required")
@@ -161,9 +169,10 @@ class SocialPostsService:
         if st not in {"scheduled", "paused"}:
             raise SocialPostsError("status must be scheduled or paused")
         acct = (account or account_for_project(pk) or "").strip().lstrip("@").lower()
+        stamp = int(datetime.now(timezone.utc).timestamp())
         row = normalize_post(
             {
-                "post_id": new_post_id(f"agent-{int(datetime.now(timezone.utc).timestamp())}", "adhoc", pk),
+                "post_id": new_post_id(f"agent-{stamp}-{uuid.uuid4().hex}", "adhoc", pk),
                 "project_key": pk,
                 "channel": channel or "x",
                 "account": acct,
@@ -224,10 +233,10 @@ class SocialPostsService:
                 raise SocialPostsError(err)
             allowed_fields["text"] = str(fields["text"])
         if "scheduled_at" in fields:
-            when = str(fields.get("scheduled_at") or "").strip()
-            if not when:
-                raise SocialPostsError("scheduled_at must be a non-empty ISO timestamp")
-            allowed_fields["scheduled_at"] = when
+            allowed_fields["scheduled_at"] = require_scheduled_at(
+                fields.get("scheduled_at"),
+                empty_message="scheduled_at must be a non-empty ISO timestamp",
+            )
         if "status" in fields:
             err = validate_outside_status(str(fields.get("status") or ""), required=True)
             if err:
