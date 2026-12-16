@@ -17,6 +17,7 @@ from bigas.social_posts.images import (
     store_image_bytes,
     validate_social_image,
 )
+from bigas.providers.notifications.x import TWEET_MAX_CHARS
 from bigas.social_posts.models import (
     SOCIAL_POST_TERMINAL_TTL_DAYS,
     TERMINAL_SOCIAL_POST_STATUSES,
@@ -134,6 +135,51 @@ class SocialPostsService:
             raise SocialPostsError("Post not found")
         return row
 
+    def create_post(
+        self,
+        *,
+        project_key: str,
+        text: str,
+        scheduled_at: str,
+        channel: str = "x",
+        status: str = "scheduled",
+        created_by: Optional[str] = None,
+        account: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body = str(text or "").strip()
+        if not body:
+            raise SocialPostsError("text is required")
+        if len(body) > TWEET_MAX_CHARS:
+            raise SocialPostsError(f"text must be at most {TWEET_MAX_CHARS} characters for X")
+        when = str(scheduled_at or "").strip()
+        if not when:
+            raise SocialPostsError("scheduled_at is required")
+        pk = str(project_key or "").strip().upper()
+        if not pk:
+            raise SocialPostsError("project_key is required")
+        st = str(status or "scheduled").strip().lower()
+        if st not in {"scheduled", "paused"}:
+            raise SocialPostsError("status must be scheduled or paused")
+        acct = (account or account_for_project(pk) or "").strip().lstrip("@").lower()
+        row = normalize_post(
+            {
+                "post_id": new_post_id(f"agent-{int(datetime.now(timezone.utc).timestamp())}", "adhoc", pk),
+                "project_key": pk,
+                "channel": channel or "x",
+                "account": acct,
+                "text": body,
+                "status": st,
+                "scheduled_at": when,
+                "series": "",
+                "created_by": created_by,
+            },
+            default_project=pk,
+        )
+        if not row:
+            raise SocialPostsError("Could not create post")
+        self._store.put_post(row)
+        return row
+
     def update_post(self, post_id: str, fields: Dict[str, Any]) -> Dict[str, Any]:
         allowed = {
             k: v
@@ -156,6 +202,47 @@ class SocialPostsService:
         if not row:
             raise SocialPostsError("Post not found")
         return row
+
+    def update_post_for_outside_agent(self, post_id: str, fields: Dict[str, Any]) -> Dict[str, Any]:
+        from bigas.social_posts.gateway_auth import (
+            OUTSIDE_AGENT_EDITABLE_STATUSES,
+            OUTSIDE_AGENT_SETTABLE_STATUSES,
+            validate_outside_status,
+            validate_text_length,
+        )
+
+        existing = self.get_post(post_id)
+        status_now = str(existing.get("status") or "").strip().lower()
+        if status_now not in OUTSIDE_AGENT_EDITABLE_STATUSES:
+            raise SocialPostsError(
+                f"Cannot edit post in status '{status_now}'; only scheduled or paused posts are editable"
+            )
+        allowed_fields: Dict[str, Any] = {}
+        if "text" in fields:
+            err = validate_text_length(str(fields.get("text") or ""))
+            if err:
+                raise SocialPostsError(err)
+            allowed_fields["text"] = str(fields["text"])
+        if "scheduled_at" in fields:
+            when = str(fields.get("scheduled_at") or "").strip()
+            if not when:
+                raise SocialPostsError("scheduled_at must be a non-empty ISO timestamp")
+            allowed_fields["scheduled_at"] = when
+        if "status" in fields:
+            err = validate_outside_status(str(fields.get("status") or ""), required=True)
+            if err:
+                raise SocialPostsError(err)
+            st = str(fields["status"]).strip().lower()
+            if st not in OUTSIDE_AGENT_SETTABLE_STATUSES:
+                raise SocialPostsError(
+                    "Outside agents may only set status to scheduled, paused, or cancelled"
+                )
+            allowed_fields["status"] = st
+        if not allowed_fields:
+            raise SocialPostsError(
+                "Provide at least one of: text, status, scheduled_at"
+            )
+        return self.update_post(post_id, allowed_fields)
 
     def add_image(
         self,

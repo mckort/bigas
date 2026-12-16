@@ -88,6 +88,18 @@ Look, Propose and Operate are still **presets**, but the gateway enforces a matr
 - **`post_to_discord: true`** on analytics tools requires **Discord** on Write; otherwise the call is denied (not silently stripped).
 - **Accounted** stays Off with copy that the gateway does not proxy books yet.
 
+### X queued posts (`/social-posts`)
+
+Outside agents with **X (Twitter)** on **Write** and **Propose** or **Operate** on a project can queue and edit scheduled X posts without the owner access key:
+
+| Tool | Tier | Notes |
+|---|---|---|
+| `list_social_posts` | Look | Lists posts for `allowed_projects` only (optional `project_key` filter). |
+| `create_social_post` / `schedule_social_post` | Propose | New row in `scheduled` or `paused`; does not publish live. |
+| `update_social_post` | Propose | Edit `text` / `scheduled_at` or set `scheduled`, `paused`, `cancelled` on rows already scheduled or paused. |
+
+`seed_social_posts` and `post_scheduled_social` stay owner-only (catalog seed and cron publish). `publish_external_channel` remains **Act** / irreversible.
+
 ## Approvals
 
 When an outside agent calls a tool that needs you — an Act tool on an Operate project, or an irreversible or financial tool whose project level and service Write mode allow it — Bigas stores the call exactly as sent and answers the agent at once with an `approval_id`. You see the request at the top of **Needs you**, with the agent's reason (agents can add an `_intent` argument), what it will send, and **Approve and run** or **Deny**. Discord gets a short message if `DISCORD_WEBHOOK_URL_GATEWAY` (or the Chief of Staff or Product webhook) is set.

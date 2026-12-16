@@ -757,6 +757,130 @@ def test_list_and_update_social_posts_mcp(monkeypatch):
         store_mod._store = previous
 
 
+def test_create_post_rejects_long_text(service):
+    with pytest.raises(SocialPostsError, match="280"):
+        service.create_post(
+            project_key="MYL",
+            text="x" * (TWEET_MAX_CHARS + 1),
+            scheduled_at="2030-01-01T12:00:00+00:00",
+        )
+
+
+def test_update_post_for_outside_agent_blocks_posted(service):
+    service.create_post(
+        project_key="MYL",
+        text="Hello MYL",
+        scheduled_at="2030-01-01T12:00:00+00:00",
+    )
+    post_id = service.list_posts(project_key="MYL")[0]["post_id"]
+    service.update_post(post_id, {"status": "posted"})
+    with pytest.raises(SocialPostsError, match="editable"):
+        service.update_post_for_outside_agent(post_id, {"text": "Nope"})
+
+
+_OUTSIDE_SOCIAL_AGENT = {
+    "id": "grok-growth",
+    "name": "Grok Growth",
+    "kind": "agent",
+    "level": "propose",
+    "projects": {"MYL": "propose", "VFA": "off"},
+}
+
+
+def _post_bound_agent(client, path, payload, agent, *, headers=None):
+    from bigas.tickets.claims import bound_gateway_agent
+
+    hdrs = dict(headers or {})
+    hdrs.setdefault("X-Bigas-Access-Key", "owner-key")
+    with bound_gateway_agent(agent):
+        return client.post(path, json=payload, headers=hdrs)
+
+
+def test_outside_agent_social_post_mcp(monkeypatch):
+    client, store_mod, previous = _social_client(monkeypatch, mode="restricted")
+    headers = {"X-Bigas-Access-Key": "owner-key"}
+    try:
+        seed_denied = _post_bound_agent(
+            client,
+            "/mcp/tools/seed_social_posts",
+            {"series": "myl-product-updates"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert seed_denied.status_code == 403
+
+        client.post(
+            "/mcp/tools/seed_social_posts",
+            json={"series": "myl-product-updates"},
+            headers=headers,
+        )
+
+        created = _post_bound_agent(
+            client,
+            "/mcp/tools/create_social_post",
+            {
+                "project_key": "MYL",
+                "text": "Queued by grok-growth for MYL.",
+                "scheduled_at": "2031-06-01T14:00:00+00:00",
+            },
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert created.status_code == 200
+        row = created.get_json()["post"]
+        assert row["project_key"] == "MYL"
+        assert row["status"] == "scheduled"
+        assert row.get("created_by") == "agent:grok-growth"
+
+        denied_vfa = _post_bound_agent(
+            client,
+            "/mcp/tools/create_social_post",
+            {
+                "project_key": "VFA",
+                "text": "Should not land.",
+                "scheduled_at": "2031-06-01T14:00:00+00:00",
+            },
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert denied_vfa.status_code == 403
+
+        listed = _post_bound_agent(
+            client,
+            "/mcp/tools/list_social_posts",
+            {"status": "scheduled"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert listed.status_code == 200
+        posts = listed.get_json()["posts"]
+        assert posts
+        assert all(p["project_key"] == "MYL" for p in posts)
+
+        post_id = row["post_id"]
+        paused = _post_bound_agent(
+            client,
+            "/mcp/tools/update_social_post",
+            {"post_id": post_id, "status": "paused"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert paused.status_code == 200
+        assert paused.get_json()["post"]["status"] == "paused"
+
+        bad_status = _post_bound_agent(
+            client,
+            "/mcp/tools/update_social_post",
+            {"post_id": post_id, "status": "posted"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert bad_status.status_code == 400
+        assert "cancelled" in bad_status.get_json()["error"]
+    finally:
+        store_mod._store = previous
+
+
 def test_claim_post_single_winner(store):
     store.put_post(
         {
