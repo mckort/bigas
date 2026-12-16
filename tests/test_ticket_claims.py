@@ -292,7 +292,8 @@ def test_claim_ticket_uses_bound_gateway_agent(client):
     assert resp.status_code == 200, resp.get_data(as_text=True)
     ticket = resp.get_json()["ticket"]
     assert ticket["claimed_by"] == "grok-growth"
-    assert ticket["assignee"]["id"] == "grok-growth"
+    # Claim is Implementer only — Owner (assignee) stays unset.
+    assert not (ticket.get("assignee") or {}).get("id")
 
 
 def test_release_claim_forbidden_when_board_missing(client, memory_ticket_store):
