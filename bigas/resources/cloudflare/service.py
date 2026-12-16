@@ -3,21 +3,25 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import socket
 import time
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urljoin, urlsplit
 
 import requests
 
 from bigas.portfolio import (
     cloudflare_config_for_project,
+    cloudflare_zone_id_env_name,
     site_to_project_map,
     site_urls_for_project,
 )
 
 API_BASE = "https://api.cloudflare.com/client/v4"
 REQUEST_TIMEOUT = 30
+_MAX_USER_AGENTS = 8
+_MAX_USER_AGENT_LENGTH = 200
 _MAX_REDIRECTS = 3
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _METADATA_HOSTS = {"metadata.google.internal", "metadata.goog"}
@@ -100,7 +104,7 @@ def _resolve_project(project_key: str) -> Dict[str, str]:
         where = f" ({sites[0]})" if sites else ""
         hint = (
             f" Add cloudflare.zone_id for {key}{where} in bigas.portfolio.yaml, "
-            f"or set CLOUDFLARE_ZONE_ID_{key} or BIGAS_CLOUDFLARE_ZONE_MAP."
+            f"or set {cloudflare_zone_id_env_name(key)} or BIGAS_CLOUDFLARE_ZONE_MAP."
         )
         raise CloudflareNotConfiguredError(
             f"Cloudflare is not enabled for portfolio project {key}.{hint}"
@@ -176,7 +180,9 @@ def get_cloudflare_crawler_policy(project_key: str) -> Dict[str, Any]:
     }
 
 
-def _payload_for_allow(_current: Dict[str, Any], allow: bool) -> Dict[str, Any]:
+def _payload_for_allow(allow: bool) -> Dict[str, Any]:
+    # Content-signal fields take allow, disallow, or disabled.
+    # ai_bots_protection takes block or disabled.
     if allow:
         return {
             "ai_bots_protection": "disabled",
@@ -187,8 +193,8 @@ def _payload_for_allow(_current: Dict[str, Any], allow: bool) -> Dict[str, Any]:
     return {
         "ai_bots_protection": "block",
         "ai_training": "disallow",
-        "ai_search": "block",
-        "ai_user": "block",
+        "ai_search": "disallow",
+        "ai_user": "disallow",
         "bot_preference_sync_enabled": True,
     }
 
@@ -204,9 +210,8 @@ def update_cloudflare_crawler_policy(
     except CloudflareNotConfiguredError as exc:
         return _not_configured_result(project_key, str(exc))
     try:
-        config = get_bot_management(ctx["zone_id"])
-        body = dict(config)
-        body.update(_payload_for_allow(config, allow_ai_crawlers))
+        get_bot_management(ctx["zone_id"])
+        body = _payload_for_allow(allow_ai_crawlers)
         payload = _request("PUT", f"/zones/{ctx['zone_id']}/bot_management", json_body=body)
     except CloudflareNotConfiguredError as exc:
         return _not_configured_result(ctx["project_key"], str(exc), ctx.get("domain") or "")
@@ -225,40 +230,146 @@ def update_cloudflare_crawler_policy(
     return out
 
 
+def _parse_robots_groups(text: str) -> List[Dict[str, Any]]:
+    """RFC 9309 groups: consecutive User-agent lines share the following rules."""
+    groups: List[Dict[str, Any]] = []
+    agents: List[str] = []
+    rules: List[Tuple[str, str]] = []
+    started_rules = False
+
+    def flush() -> None:
+        nonlocal agents, rules, started_rules
+        if agents:
+            groups.append({"agents": list(agents), "rules": list(rules)})
+        agents = []
+        rules = []
+        started_rules = False
+
+    for raw in (text or "").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        key = key.strip().lower()
+        value = value.strip()
+        if key == "user-agent":
+            if started_rules:
+                flush()
+            if value:
+                agents.append(value)
+            continue
+        if key in {"allow", "disallow"} and agents:
+            started_rules = True
+            rules.append((key, value))
+    flush()
+    return groups
+
+
+def _rules_for_user_agent(groups: List[Dict[str, Any]], user_agent: str) -> List[Tuple[str, str]]:
+    """Most specific product token wins. ``*`` applies only when nothing else matches."""
+    ua = (user_agent or "").strip().lower()
+    if not ua:
+        return []
+    specific: List[Tuple[int, List[Tuple[str, str]]]] = []
+    star_rules: List[Tuple[str, str]] = []
+    for group in groups:
+        best = 0
+        star = False
+        for agent in group["agents"]:
+            token = str(agent or "").strip().lower()
+            if not token:
+                continue
+            if token == "*":
+                star = True
+                continue
+            if token == ua or token in ua:
+                best = max(best, len(token))
+        if best:
+            specific.append((best, group["rules"]))
+        elif star:
+            star_rules.extend(group["rules"])
+    if specific:
+        top = max(item[0] for item in specific)
+        merged: List[Tuple[str, str]] = []
+        for length, rules in specific:
+            if length == top:
+                merged.extend(rules)
+        return merged
+    return list(star_rules)
+
+
+def _pattern_matches(pattern: str, path: str) -> bool:
+    """Prefix match. ``*`` is a wildcard and a trailing ``$`` anchors the end.
+
+    An empty pattern matches nothing. RFC 9309: ``Disallow:`` allows every path.
+    """
+    if not pattern:
+        return False
+    anchored = pattern.endswith("$")
+    body = pattern[:-1] if anchored else pattern
+    if not body:
+        return False
+    expr = "".join(".*" if ch == "*" else re.escape(ch) for ch in body)
+    if anchored:
+        expr += r"$"
+    return re.match(expr, path) is not None
+
+
+def _pattern_length(pattern: str) -> int:
+    return len(pattern.replace("*", "").replace("$", ""))
+
+
+def _access_allowed(rules: List[Tuple[str, str]], path: str) -> bool:
+    """Longest matching pattern wins. Allow beats Disallow on a tie. Default allow."""
+    best_len = -1
+    allowed = True
+    matched = False
+    for kind, pattern in rules:
+        if not _pattern_matches(pattern, path):
+            continue
+        length = _pattern_length(pattern)
+        if not matched or length > best_len:
+            matched = True
+            best_len = length
+            allowed = kind == "allow"
+        elif length == best_len and kind == "allow":
+            allowed = True
+    return allowed
+
+
+def _sample_path(pattern: str) -> str:
+    body = pattern[:-1] if pattern.endswith("$") else pattern
+    sample = body.replace("*", "x")
+    if not sample.startswith("/"):
+        sample = "/" + sample
+    return sample or "/"
+
+
+def _rules_disallow_all(rules: List[Tuple[str, str]]) -> bool:
+    """True when the group blocks ``/`` and no Allow rule opens another path."""
+    if _access_allowed(rules, "/"):
+        return False
+    for kind, pattern in rules:
+        if kind != "allow" or not pattern:
+            continue
+        if _access_allowed(rules, _sample_path(pattern)):
+            return False
+    return True
+
+
 def _robots_disallows_user_agent(text: str, user_agent: str) -> bool:
     """True when robots.txt disallows the whole site for this user agent.
 
     Consecutive ``User-agent`` lines share one group (RFC 9309). An empty
-    ``Disallow:`` means allow all, not disallow all.
+    ``Disallow:`` means allow all. A specific agent group wins over ``*``,
+    and ``Allow`` can open a path that ``Disallow: /`` would otherwise close.
     """
     if not text or not isinstance(user_agent, str) or not user_agent.strip():
         return False
-    ua = user_agent.strip()
-    active_agents: List[str] = []
-    saw_rules = False
-    for raw in text.splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
-        lower = line.lower()
-        if lower.startswith("user-agent:"):
-            if saw_rules:
-                active_agents = []
-                saw_rules = False
-            agent = line.split(":", 1)[1].strip()
-            if agent:
-                active_agents.append(agent)
-            continue
-        saw_rules = True
-        if not lower.startswith("disallow:") or not active_agents:
-            continue
-        path = line.split(":", 1)[1].strip()
-        if path != "/":
-            continue
-        for agent in active_agents:
-            if agent == "*" or ua.lower() == agent.lower() or agent.lower() in ua.lower():
-                return True
-    return False
+    rules = _rules_for_user_agent(_parse_robots_groups(text), user_agent)
+    if not rules:
+        return False
+    return _rules_disallow_all(rules)
 
 
 def _normalize_user_agents(user_agents: Optional[List[str]]) -> List[str]:
@@ -266,16 +377,22 @@ def _normalize_user_agents(user_agents: Optional[List[str]]) -> List[str]:
         return ["ClaudeBot", "Google-Extended", "GPTBot"]
     if not isinstance(user_agents, list):
         raise CloudflareError("user_agents must be a list of strings.")
+    if len(user_agents) > _MAX_USER_AGENTS:
+        raise CloudflareError(f"user_agents accepts at most {_MAX_USER_AGENTS} entries.")
     cleaned: List[str] = []
     for ua in user_agents:
         if not isinstance(ua, str):
             raise CloudflareError(
                 "user_agents must be non-empty strings without control characters."
             )
-        text = ua.strip()
-        if not text or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in ua):
             raise CloudflareError(
                 "user_agents must be non-empty strings without control characters."
+            )
+        text = ua.strip()
+        if not text or len(text) > _MAX_USER_AGENT_LENGTH:
+            raise CloudflareError(
+                f"user_agents entries must be 1-{_MAX_USER_AGENT_LENGTH} characters."
             )
         cleaned.append(text)
     return cleaned

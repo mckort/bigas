@@ -104,7 +104,12 @@ def test_update_policy_allow(monkeypatch):
     assert result["status"] == "executed"
     assert result["ai_crawlers_allowed"] is True
     assert calls[1][0] == "PUT"
-    assert calls[1][2]["ai_bots_protection"] == "disabled"
+    assert calls[1][2] == {
+        "ai_bots_protection": "disabled",
+        "ai_training": "disabled",
+        "ai_search": "disabled",
+        "ai_user": "disabled",
+    }
 
 
 def test_check_crawler_access_parses_robots(monkeypatch):
@@ -426,3 +431,63 @@ def test_request_tolerates_non_dict_api_errors(monkeypatch):
         cf._request("GET", "/zones/string-error")
     with pytest.raises(cf.CloudflareError, match="rejected"):
         cf._request("GET", "/zones/ok-body")
+
+
+def test_update_policy_block_uses_content_signals(monkeypatch):
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "tok")
+    calls = []
+
+    def fake_request(method, path, *, json_body=None):
+        calls.append((method, json_body))
+        return {"success": True, "result": dict(json_body or {})}
+
+    monkeypatch.setattr(cf, "_request", fake_request)
+    result = cf.update_cloudflare_crawler_policy("MYL", allow_ai_crawlers=False)
+    assert result["status"] == "executed"
+    assert result["ai_crawlers_allowed"] is False
+    assert calls[1][1] == {
+        "ai_bots_protection": "block",
+        "ai_training": "disallow",
+        "ai_search": "disallow",
+        "ai_user": "disallow",
+        "bot_preference_sync_enabled": True,
+    }
+
+
+def test_specific_agent_overrides_wildcard_group():
+    text = "User-agent: *\nDisallow: /\n\nUser-agent: GPTBot\nDisallow:\n"
+    assert cf._robots_disallows_user_agent(text, "GPTBot") is False
+    assert cf._robots_disallows_user_agent(text, "ClaudeBot") is True
+
+
+def test_allow_directive_is_not_a_full_block():
+    text = "User-agent: *\nDisallow: /\nAllow: /public\n"
+    assert cf._robots_disallows_user_agent(text, "GPTBot") is False
+    text = "User-agent: *\nDisallow: /\nAllow: /\n"
+    assert cf._robots_disallows_user_agent(text, "GPTBot") is False
+
+
+def test_hyphenated_project_zone_env_uses_underscore(monkeypatch):
+    monkeypatch.delenv("BIGAS_CLOUDFLARE_ZONE_MAP", raising=False)
+    monkeypatch.setenv("CLOUDFLARE_ZONE_ID_GPW-PROD", "hyphen-name")
+    monkeypatch.setenv("CLOUDFLARE_ZONE_ID_GPW_PROD", "underscore-name")
+    cfg = cloudflare_config_for_project("GPW-PROD")
+    assert cfg is not None
+    assert cfg["zone_id"] == "underscore-name"
+
+
+def test_check_rejects_json_array_and_too_many_user_agents():
+    client = _endpoint_client()
+    array_body = client.post("/mcp/tools/check_crawler_access", json=[])
+    assert array_body.status_code == 400
+    assert "JSON object" in array_body.get_json()["error"]
+    too_many = client.post(
+        "/mcp/tools/check_crawler_access",
+        json={"project_key": "MYL", "user_agents": [f"Bot{i}" for i in range(9)]},
+    )
+    assert too_many.status_code == 400
+    not_a_list = client.post(
+        "/mcp/tools/check_crawler_access",
+        json={"project_key": "MYL", "user_agents": "ClaudeBot"},
+    )
+    assert not_a_list.status_code == 400

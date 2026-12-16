@@ -647,6 +647,15 @@ def _resolve_portfolio_env_reference(value: str) -> str:
     return text
 
 
+def cloudflare_zone_id_env_name(project_key: str) -> str:
+    """Shell-safe ``CLOUDFLARE_ZONE_ID_<KEY>``. Hyphens become underscores."""
+    key = (project_key or "").strip().upper()
+    safe = re.sub(r"[^A-Za-z0-9_]", "_", key)
+    if not safe or safe[0].isdigit():
+        safe = f"P_{safe}" if safe else "P"
+    return f"CLOUDFLARE_ZONE_ID_{safe}"
+
+
 def _zone_id_from_env_map(project_key: str) -> str:
     """``BIGAS_CLOUDFLARE_ZONE_MAP`` value for ``project_key`` (uppercase keys)."""
     parsed = parse_csv_map(os.environ.get("BIGAS_CLOUDFLARE_ZONE_MAP") or "")
@@ -679,9 +688,9 @@ def cloudflare_config_for_project(project_key: Optional[str]) -> Optional[Dict[s
         zone_id = _resolve_portfolio_env_reference(str(cf_dict.get("zone_id") or "").strip())
     if not zone_id:
         if cf_dict:
-            zone_env = str(cf_dict.get("zone_id_env") or f"CLOUDFLARE_ZONE_ID_{key}").strip()
+            zone_env = str(cf_dict.get("zone_id_env") or "").strip() or cloudflare_zone_id_env_name(key)
         else:
-            zone_env = f"CLOUDFLARE_ZONE_ID_{key}"
+            zone_env = cloudflare_zone_id_env_name(key)
         if zone_env:
             zone_id = (os.environ.get(zone_env) or "").strip()
     if not zone_id:

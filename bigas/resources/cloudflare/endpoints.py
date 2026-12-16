@@ -83,17 +83,16 @@ def update_cloudflare_crawler_policy_endpoint():
 
 @cloudflare_bp.route("/check_crawler_access", methods=["POST"])
 def check_crawler_access_endpoint():
-    data = request.json or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Request data must be a JSON object"}), 400
     if not (data.get("url") or data.get("project_key")):
         return jsonify({"error": "url or project_key is required"}), 400
     try:
-        user_agents = data.get("user_agents")
-        if user_agents is not None and not isinstance(user_agents, list):
-            user_agents = None
         result = check_crawler_access(
             url=str(data.get("url") or ""),
             project_key=str(data.get("project_key") or ""),
-            user_agents=user_agents,
+            user_agents=data.get("user_agents"),
         )
         return jsonify(result)
     except CloudflareError as exc:
