@@ -96,6 +96,73 @@ def test_update_ticket_to_implement_allowed_for_operate():
     assert decision.outcome == policy.ALLOW
 
 
+def test_update_ticket_to_implement_denied_when_portfolio_repo_missing():
+    agent = _agent("operate")
+    agent["projects"] = {**agent["projects"], "ZZZ": "operate"}
+    decision = policy.decide(
+        agent,
+        "update_ticket",
+        arguments={"issue_key": "ZZZ-12", "status": "In Progress (AI)"},
+    )
+    assert decision.outcome == policy.DENY
+    assert decision.code == "portfolio_repo_missing"
+    assert "ZZZ" in decision.reason
+
+
+def _design_gate_ticket(project_key: str):
+    from bigas.tickets.store import get_ticket_store
+
+    store = get_ticket_store()
+    board = store.create_board("u1", name=project_key, project_key=project_key)
+    ticket = store.create_ticket(
+        board["board_id"],
+        title="Ready to implement",
+        description="## Plan\n\nReady.\n",
+        status="Design approval (manual)",
+    )
+    updated = store.update_ticket(ticket["ticket_id"], up_next=True)
+    return store, updated or ticket
+
+
+def _advance_into_implement(ticket, agent):
+    from flask import Flask, g
+
+    from bigas.tickets.up_next import GateJudgment, maybe_auto_advance_gate
+
+    moved = []
+    app = Flask(__name__)
+    with app.test_request_context():
+        g.gateway_agent = agent
+        maybe_auto_advance_gate(
+            issue_key=ticket["key"],
+            approval_status="Design approval (manual)",
+            artifact_text=str(ticket.get("description") or ""),
+            judge=lambda **_: GateJudgment(advance=True, questions=[], reason="clear"),
+            set_status=lambda key, status: moved.append((key, status)),
+            add_comment=lambda *_args: None,
+        )
+    return moved
+
+
+def test_up_next_guard_blocks_outside_agent_without_cursor_implement():
+    store, ticket = _design_gate_ticket("BIG")
+    agent = _agent("operate")
+    agent["services"] = {
+        **agent["services"],
+        "cursor_implement": gw_services.SERVICE_OFF,
+    }
+    with pytest.raises(ValueError, match="Cursor implement is off"):
+        _advance_into_implement(ticket, agent)
+    assert store.get_ticket(ticket["ticket_id"])["status"] == "Design approval (manual)"
+
+
+def test_up_next_guard_blocks_outside_agent_when_portfolio_repo_missing():
+    store, ticket = _design_gate_ticket("ZZZ")
+    with pytest.raises(ValueError, match="repository not configured"):
+        _advance_into_implement(ticket, _agent("operate"))
+    assert store.get_ticket(ticket["ticket_id"])["status"] == "Design approval (manual)"
+
+
 def test_update_ticket_other_status_does_not_require_cursor_implement():
     agent = _agent("operate")
     agent["services"] = {
