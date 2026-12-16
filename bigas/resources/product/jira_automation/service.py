@@ -286,7 +286,10 @@ class JiraAutomationService:
                 issue_key=issue_key,
                 to_status=to_status,
                 channel=notify_channel,
-                error=f"No GitHub repo mapped for project {project_key}",
+                error=(
+                    f"Portfolio project '{project_key}' repository not configured "
+                    "in bigas.portfolio.yaml"
+                ),
                 cache_key=cache_key,
                 release_quota=True,
             )

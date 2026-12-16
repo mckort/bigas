@@ -274,6 +274,27 @@ def decide(
                 "discord_off",
             )
 
+    if tool == "update_ticket" and gw_services.update_ticket_targets_implement(arguments):
+        if gw_services.effective_cursor_implement_mode(agent) != gw_services.SERVICE_WRITE:
+            return Decision(
+                DENY,
+                tier,
+                f"Moving cards into {gw_services.IMPLEMENT_COLUMN} needs Cursor implement on Write "
+                f"for {name} (Operate level, development module, CURSOR_API_KEY, and monthly cap).",
+                "cursor_implement_off",
+            )
+        keys, _ = gw_services.extract_project_keys(tool, arguments)
+        from bigas.portfolio import repo_map
+
+        for pk in keys:
+            if pk and not repo_map().get(pk):
+                return Decision(
+                    DENY,
+                    tier,
+                    f"Portfolio project '{pk}' repository not configured in bigas.portfolio.yaml.",
+                    "portfolio_repo_missing",
+                )
+
     # Empty {} is a real call (MCP sends it). None means "no call arguments"
     # (explain / visibility) and does not invent a project.
     if defn.scope == "project" and arguments is not None:
