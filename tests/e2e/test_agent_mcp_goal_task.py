@@ -307,7 +307,7 @@ def test_operate_project_trigger_deployment_runs_without_approval(app, monkeypat
 
 
 def test_propose_irreversible_autofix_held_with_safety_code(app):
-    """Irreversible Propose tools still wait for safety approval at every level."""
+    """autofix_pr without pipeline context waits for scoped autofix approval."""
     _seed_goal_linked_task()
     _, token = gw.connect_agent(AGENT_NAME, "propose", projects={"BIG": "propose"})
     agent = ExternalMcpClient(app.test_client(), token)
@@ -324,4 +324,4 @@ def test_propose_irreversible_autofix_held_with_safety_code(app):
         r for r in gw.recent_activity(agent_id, limit=20) if r.get("tool") == "autofix_pr" and r.get("decision") == "held"
     ]
     assert held_rows
-    assert held_rows[0].get("code") == "approval_required_safety_tier"
+    assert held_rows[0].get("code") == "approval_required_autofix"

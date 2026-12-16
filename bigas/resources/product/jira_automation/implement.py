@@ -11,7 +11,12 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from bigas.discord_webhook import post_to_discord
-from bigas.github_refs import format_pr_discord_line, parse_github_pr
+from bigas.github_refs import (
+    coerce_pr_number,
+    ensure_pipeline_pr_label,
+    format_pr_discord_line,
+    parse_github_pr,
+)
 from bigas.resources.cto.autofix.cursor_client import (
     CursorCloudAgentClient,
     CursorCloudAgentError,
@@ -324,6 +329,9 @@ def open_pr_from_branch(
     pr_title = (data.get("title") or title or "").strip()
     if not url:
         return "", "", "GitHub PR create returned no html_url"
+    pr_number = coerce_pr_number(data.get("number"))
+    if pr_number:
+        ensure_pipeline_pr_label(repo=repo, pr_number=pr_number, github_token=token)
     return url, pr_title, ""
 
 

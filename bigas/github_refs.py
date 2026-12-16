@@ -1,8 +1,12 @@
 """Parse GitHub PR URLs and Cursor agent links from free text."""
 from __future__ import annotations
 
+import logging
+import os
 import re
 from typing import Any, Optional, Tuple
+
+PIPELINE_PR_LABEL = "bigas-pipeline"
 
 GITHUB_PR_RE = re.compile(
     r"https?://(?:www\.)?github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)",
@@ -89,3 +93,41 @@ def resolve_repo_and_pr(
         if pr_out is None:
             pr_out = parsed_pr
     return repo_out, pr_out
+
+
+def ensure_pipeline_pr_label(
+    *,
+    repo: str,
+    pr_number: int,
+    github_token: str = "",
+) -> None:
+    """Attach ``bigas-pipeline`` so the gateway can recognize pipeline-opened PRs."""
+    if pr_number < 1 or not is_owner_repo(repo):
+        return
+    token = (github_token or os.environ.get("GITHUB_TOKEN") or "").strip()
+    if not token:
+        return
+    owner, name = repo.split("/", 1)
+    try:
+        import requests
+
+        url = f"https://api.github.com/repos/{owner}/{name}/issues/{pr_number}/labels"
+        resp = requests.post(
+            url,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+            json=[PIPELINE_PR_LABEL],
+            timeout=30,
+        )
+        resp.raise_for_status()
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "Could not add %s label to %s#%s",
+            PIPELINE_PR_LABEL,
+            repo,
+            pr_number,
+            exc_info=True,
+        )

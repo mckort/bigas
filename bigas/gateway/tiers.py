@@ -14,7 +14,7 @@ lets ``trigger_deployment`` run directly on Operate projects with ``deploy_sites
 """
 from __future__ import annotations
 
-from typing import Dict, FrozenSet
+from typing import Dict, FrozenSet, Optional
 
 LOOK = "look"
 PROPOSE = "propose"
@@ -124,11 +124,15 @@ TOOL_TIERS: Dict[str, str] = {
 
 _LOOK_PREFIXES = ("fetch_", "get_", "lookup_", "search_", "list_", "analyze_", "summarize_")
 
+# Conditional auto-run (see SCOPED_AUTO_TOOLS and bigas/gateway/autofix_policy.py).
+SCOPED_AUTO_TOOLS: Dict[str, str] = {
+    "autofix_pr": "pipeline_prs",
+}
+
 # Outside agents never run these directly; every gateway level gets a hold + approval.
 # create_github_pr stays Propose: a pull request is reviewable and counts as a proposal.
 IRREVERSIBLE_TOOLS: FrozenSet[str] = frozenset(
     {
-        "autofix_pr",
         "cherry_pick_hotfix",
         "create_release_notes",
         "fix_failed_deployment",
@@ -149,9 +153,24 @@ def is_financial(name: str) -> bool:
     return (name or "").strip() in FINANCIAL_TOOLS
 
 
+def scoped_auto_kind(name: str) -> Optional[str]:
+    return SCOPED_AUTO_TOOLS.get((name or "").strip()) or None
+
+
 def requires_safety_approval(name: str) -> bool:
     """True when an outside agent must hold for owner approval regardless of level."""
     return is_irreversible(name) or is_financial(name)
+
+
+def safety_tag_for_tool(name: str) -> Dict[str, object]:
+    """Metadata for gateway_whoami safety_tags."""
+    scoped = scoped_auto_kind(name)
+    return {
+        "tier": tool_tier(name),
+        "irreversible": is_irreversible(name),
+        "financial": is_financial(name),
+        "scoped_auto": scoped,
+    }
 
 
 def tool_tier(name: str) -> str:
