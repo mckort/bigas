@@ -26,6 +26,7 @@ KR_SOURCES = (
 )
 KR_DIRECTIONS = ("increase", "decrease", "maintain")
 KR_HEALTHS = ("on_track", "at_risk", "off_track", "unmeasured")
+KR_PROGRESS_HISTORY_CAP = 200
 
 
 def _utcnow() -> datetime:
@@ -87,6 +88,116 @@ def _as_float(value: Any, default: float = 0.0) -> float:
         return default
 
 
+def normalize_progress_point(raw: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    at = str(raw.get("at") or "").strip()
+    if not at:
+        return None
+    try:
+        value = float(raw.get("value"))
+    except (TypeError, ValueError):
+        return None
+    source = str(raw.get("source") or "").strip().lower()
+    if source and source not in KR_SOURCES:
+        source = "unknown"
+    return {"at": at, "value": value, "source": source}
+
+
+def normalize_progress_history(raw: Any) -> List[Dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    for item in raw:
+        point = normalize_progress_point(item)
+        if point:
+            out.append(point)
+    if len(out) > KR_PROGRESS_HISTORY_CAP:
+        out = out[-KR_PROGRESS_HISTORY_CAP:]
+    return out
+
+
+def append_kr_progress(
+    kr: Dict[str, Any],
+    value: Any,
+    *,
+    at: Optional[str] = None,
+    source: str = "",
+) -> Dict[str, Any]:
+    """Append one measurement point. Always records, even when value is unchanged."""
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return kr
+    stamp = str(at or "").strip() or _utcnow().isoformat()
+    src = str(source or kr.get("source") or "").strip().lower()
+    if src and src not in KR_SOURCES:
+        src = "unknown"
+    history = normalize_progress_history(kr.get("progress_history"))
+    history.append({"at": stamp, "value": numeric, "source": src})
+    if len(history) > KR_PROGRESS_HISTORY_CAP:
+        history = history[-KR_PROGRESS_HISTORY_CAP:]
+    kr["progress_history"] = history
+    return kr
+
+
+def merge_key_results_progress(
+    previous: Sequence[Dict[str, Any]],
+    incoming: Sequence[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Preserve history across saves; append once for manual measurements if needed."""
+    by_id = {str(kr.get("id") or ""): kr for kr in previous or []}
+    out: List[Dict[str, Any]] = []
+    for kr in incoming or []:
+        item = dict(kr)
+        old = by_id.get(str(item.get("id") or ""))
+        old_hist = normalize_progress_history((old or {}).get("progress_history"))
+        new_hist = normalize_progress_history(item.get("progress_history"))
+        # Prefer the longer series (engine may have already appended).
+        if len(old_hist) > len(new_hist):
+            merged = list(old_hist)
+            old_keys = {(p["at"], p["value"]) for p in old_hist}
+            for point in new_hist:
+                key = (point["at"], point["value"])
+                if key not in old_keys:
+                    merged.append(point)
+            new_hist = normalize_progress_history(merged)
+        elif not new_hist and old_hist:
+            new_hist = old_hist
+        item["progress_history"] = new_hist
+
+        if item.get("measurable") and old is not None:
+            signed_changed = str(item.get("signed_off_at") or "").strip() != str(
+                old.get("signed_off_at") or ""
+            ).strip()
+            current_changed = _as_float(item.get("current")) != _as_float(
+                old.get("current")
+            )
+            # Manual measurement only. Pulse/engine already appended via
+            # apply_current_updates — skip if last point matches this stamp.
+            if signed_changed or current_changed:
+                stamp = (
+                    str(item.get("signed_off_at") or "").strip()
+                    if signed_changed
+                    else str(item.get("updated_at") or "").strip()
+                ) or _utcnow().isoformat()
+                already = bool(new_hist) and new_hist[-1]["at"] == stamp
+                if not already:
+                    src = (
+                        "manual"
+                        if signed_changed
+                        else str(item.get("source") or "").strip()
+                    )
+                    append_kr_progress(
+                        item,
+                        item.get("current"),
+                        at=stamp,
+                        source=src,
+                    )
+        out.append(item)
+    return out
+
+
 def normalize_key_result(raw: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(raw, dict):
         return None
@@ -124,6 +235,7 @@ def normalize_key_result(raw: Any) -> Optional[Dict[str, Any]]:
         "signed_off_by": str(raw.get("signed_off_by") or "").strip(),
         "ai_note": str(raw.get("ai_note") or "").strip(),
         "last_off_pace_alert_at": str(raw.get("last_off_pace_alert_at") or "").strip(),
+        "progress_history": normalize_progress_history(raw.get("progress_history")),
     }
     if raw.get("last_off_pace_projected") is not None and raw.get("last_off_pace_projected") != "":
         item["last_off_pace_projected"] = _as_float(raw.get("last_off_pace_projected"))

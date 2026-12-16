@@ -6,7 +6,11 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
-from bigas.okr.model import normalize_key_results, promote_objective_type
+from bigas.okr.model import (
+    merge_key_results_progress,
+    normalize_key_results,
+    promote_objective_type,
+)
 from bigas.portfolio import ISSUE_KEY_RE as _ISSUE_KEY_RE
 from bigas.portfolio import issue_number_from_key, project_key_from_issue_key
 from bigas.tickets.constants import ISSUE_TYPES, columns_for_board, is_valid_status, normalize_issue_type
@@ -400,7 +404,9 @@ def _apply_ticket_field_updates(
             elif src in {"", "none", "null"}:
                 updates["kr_link_source"] = None
         elif key == "key_results":
-            updates["key_results"] = normalize_key_results(value)
+            incoming = normalize_key_results(value)
+            previous = normalize_key_results(ticket.get("key_results"))
+            updates["key_results"] = merge_key_results_progress(previous, incoming)
         elif key == "okr_cycle":
             updates["okr_cycle"] = (value or "").strip() or None
         elif key == "okr_owner":
