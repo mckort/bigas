@@ -1062,9 +1062,18 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
 
     tips = working_agreement_tips(intent_arg=INTENT_ARG)
     if irreversible or financial:
-        tips.append(
-            "Irreversible and financial tools always need owner approval, even at Operate level."
-        )
+        if (
+            "trigger_deployment" in groups["runs"]
+            and policy.trigger_deployment_runs_direct(agent, "trigger_deployment", None)
+        ):
+            tips.append(
+                "trigger_deployment runs directly on Operate projects when Deploy / sites is on Write. "
+                "Other irreversible and financial tools still need owner approval."
+            )
+        else:
+            tips.append(
+                "Irreversible and financial tools always need owner approval, even at Operate level."
+            )
     services_map = dict(agent.get("services") or gw_services.preset_services_for_level(agent.get("level") or "look"))
     services_map["cursor_implement"] = gw_services.effective_cursor_implement_mode(agent)
     projects_map = dict(agent.get("projects") or {})

@@ -46,11 +46,11 @@ Pick one level per agent. Start low; you can change the level later without a ne
 |---|---|---|---|
 | **Look** | Read reports, analytics, tickets, deploy status | nothing | 300 calls/hour and 10 approval requests/day |
 | **Propose** | Look, plus create tickets, PRs, drafts, PR reviews | nothing (all reviewable or reversible) | + 20 proposals/day (defaults; editable per agent) |
-| **Operate** | Propose, plus ask to deploy, release, cherry-pick | each of those, one by one | same defaults; editable per agent |
+| **Operate** | Propose, plus deploy (when Deploy / sites is Write), release, cherry-pick | release and cherry-pick (and other Act tools); not `trigger_deployment` when Deploy / sites is Write on an Operate project | same defaults; editable per agent |
 
 Every tool has a tier: **Look**, **Propose**, **Act** or **Never** (`bigas/gateway/tiers.py`). A new tool that is not classified counts as **Act**, so it waits for you until someone gives it a tier. **Never** tools (cleanup jobs, OAuth code exchange, webhooks) are off for every outside agent.
 
-Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). Those never run directly. When the project's level allows that tier and the service is on Write, the call waits for your approval with policy code `approval_required_safety_tier`; Operate cannot skip that wait. A Look or Propose project cannot ask to deploy, and Deploy or Releases left on Read cannot be approved into a deploy or hotfix. Each approval request counts toward **10 approval requests per day** at every level, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag. Owner credentials still run everything directly.
+Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). Most never run directly: when the project's level allows that tier and the service is on Write, the call waits for your approval with policy code `approval_required_safety_tier`. **Exception:** on a project where the agent has **Operate** and **Deploy / sites** is **Write**, `trigger_deployment` runs immediately (no `apr_*` approval). The policy uses each call's resolved project (not only the agent's global level), so an agent at global Propose with `MYL=operate` can deploy MYL directly. A Look or Propose project still cannot trigger deploys; Deploy left on Read cannot run `trigger_deployment`. Each approval request counts toward **10 approval requests per day**, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag and whether deploy runs directly. Owner credentials still run everything directly.
 
 Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit tier in `TOOL_TIERS` (no prefix fallback for catalog tools). Unlisted manifest-only tools still default to **Act**.
 
@@ -60,7 +60,7 @@ Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit 
 | `cherry_pick_hotfix` | Act | Production hotfix path |
 | `create_release_notes` | Act | Can publish a GitHub release |
 | `publish_external_channel` | Act | Posts to Dev.to / X when keys exist |
-| `trigger_deployment` | Act | Production or staging deploy |
+| `trigger_deployment` | Act | Production or staging deploy (runs directly on Operate + Deploy Write) |
 
 | Financial (safety hold) | Tier | Notes |
 |---|---|---|
@@ -70,7 +70,7 @@ Propose tools such as `create_github_pr` and `create_ticket` are **not** irrever
 
 `autofix_pr` is **scoped auto** (`pipeline_prs`): at Propose on a portfolio project with GitHub on Write, it runs directly when the pull request was opened by the Bigas pipeline (board card in **In Progress (AI)** or later, or GitHub label `bigas-pipeline`), targets a base branch listed in `autofix_auto_bases` for that repo (portfolio YAML; default `develop` and `staging-*`), autofix loop/cooldown guards have not tripped, and `force` is not set. Any other case waits for owner approval (`approval_required_autofix`). `force=true` always needs approval.
 
-Opening a pull request (`create_github_pr`) is not in that set. It stays a Propose action: Propose agents open it directly, and it counts toward proposals per day. `tools/list` follows the level, so a safety-tagged tool from a higher tier stays hidden unless that agent's `allow_tools` names it.
+Opening a pull request (`create_github_pr`) is not in that set. It stays a Propose action: Propose agents open it directly, and it counts toward proposals per day. `tools/list` follows the level and service matrix; `trigger_deployment` appears when the agent has at least one **Operate** project and **Deploy / sites** on Write (including a per-project Operate override). Other safety-tagged tools from a higher tier stay hidden unless that agent's `allow_tools` names them.
 
 ## Per-project and per-service access
 
@@ -79,7 +79,7 @@ Look, Propose and Operate are still **presets**, but the gateway enforces a matr
 | Axis | Modes | What it controls |
 |---|---|---|
 | **Projects** | Off · Look · Propose · Operate | Tickets, GitHub, deploys, GA4, and other project-scoped tools for that portfolio key (`bigas/gateway/services.py` extracts `project_key`, issue keys, repos, and sites from each call). |
-| **Services** | Off · Read · Write | GA4, ads platforms, board, GitHub, deploy, Discord side-effects, X drafts, **Cursor implement**, and the rest of the catalog in `bigas/gateway/services.py`. Write still routes irreversible and financial tools through **Needs you**. |
+| **Services** | Off · Read · Write | GA4, ads platforms, board, GitHub, deploy, Discord side-effects, X drafts, **Cursor implement**, and the rest of the catalog in `bigas/gateway/services.py`. Write routes most irreversible and financial tools through **Needs you**, except `trigger_deployment` on Operate projects as above. |
 
 - **Connect:** after picking a level, choose projects (default **none**) and optionally expand **Customize services**.
 - **New agents** start with no projects until you pick them. **Legacy agents** without a stored project list are treated as “all projects at the current level” once, with a cockpit prompt to confirm and save.
@@ -105,7 +105,7 @@ On **Outside agents** → open an agent, set **What it does** (`role`) and **Exp
 
 ## What the agent sees
 
-- `tools/list` shows only the tools its level allows, plus three gateway tools: `gateway_whoami`, `get_approval_status`, `list_my_approvals`. A safety-tagged tool from a higher tier is included only when `allow_tools` names it.
+- `tools/list` shows only the tools its level and services allow, plus three gateway tools: `gateway_whoami`, `get_approval_status`, `list_my_approvals`. `trigger_deployment` is listed when Deploy / sites is on Write and at least one allowed project is **Operate**. Other safety-tagged tools from a higher tier are included only when `allow_tools` names them.
 - A refused call says why in one sentence (for example: "create_ticket is a Propose tool and grok-growth has Look access. The owner can raise it to Propose in the cockpit.").
 - Agent tokens work only on `POST /mcp`, in the `Authorization` header. They are refused on `/mcp/tools/*`, the cockpit API and in the URL.
 - MCP `initialize` returns **`instructions`**: a short working agreement (also repeated in `gateway_whoami` tips). Outside agents should **claim** a card, **answer open questions** they can decide (or escalate only true owner decisions), and **progress** Research → Design → Implement (Cursor) → review/autofix until ready to merge. Final approval stays manual. Prefer `run_up_next` to start a queue. Use portfolio board keys only (never invent `SHARED` / `SHARED_VM`). Pass `project_key`, an issue key, or `repo` on project-scoped tools. Deploy helpers need their required fields (`repo`+`run_id`, `url`); do not call GitHub webhook endpoints as tools.
