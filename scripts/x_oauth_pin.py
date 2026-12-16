@@ -36,12 +36,18 @@ def main() -> int:
     account = (
         (sys.argv[1] if len(sys.argv) > 1 else "")
         or (os.environ.get("X_OAUTH_ACCOUNT") or "")
-        or "mylifesdeed"
     ).strip().lstrip("@")
     if not account:
         print("Pass a handle: python scripts/x_oauth_pin.py greenpromowear", file=sys.stderr)
         return 1
     suffix = "".join(ch if ch.isalnum() else "_" for ch in account).strip("_").upper()
+    if not suffix:
+        print(
+            "Handle must include a letter or number: "
+            "python scripts/x_oauth_pin.py greenpromowear",
+            file=sys.stderr,
+        )
+        return 1
 
     auth = tweepy.OAuth1UserHandler(api_key, api_secret, callback="oob")
     url = auth.get_authorization_url()
@@ -51,6 +57,9 @@ def main() -> int:
     print("3) Approve the app, then paste the PIN below\n")
 
     pin = input("PIN: ").strip()
+    if not pin:
+        print("PIN is required.", file=sys.stderr)
+        return 1
     access_token, access_secret = auth.get_access_token(pin)
     print(f"\nX_ACCESS_TOKEN_{suffix}={access_token}")
     print(f"X_ACCESS_SECRET_{suffix}={access_secret}")
