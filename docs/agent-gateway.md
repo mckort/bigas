@@ -46,13 +46,13 @@ Pick one level per agent. Start low; you can change the level later without a ne
 |---|---|---|---|
 | **Look** | Read reports, analytics, tickets, deploy status | nothing | 300 calls/hour and 10 approval requests/day |
 | **Propose** | Look, plus create/move cards, open PRs, launch Cursor implement through merge, draft X/email/Dev.to | nothing for reviewable work; never live-publishes or deploys | + 20 proposals/day (defaults; editable per agent) |
-| **Operate** | Propose, plus deploy / release / hotfix **directly** on Operate projects | Live publish per **External communication** matrix (Off / Needs you / Auto); email never Auto; Cloudflare crawler changes still Needs you | same defaults; editable per agent |
+| **Operate** | Propose, plus deploy / release / hotfix **directly** on Operate projects, including versioned `prepare_deploy` / `confirm_deploy` when Deploy / sites is Write | Live publish per **External communication** matrix (Off / Needs you / Auto); email never Auto; Cloudflare crawler changes still Needs you | same defaults; editable per agent |
 
 Levels are cumulative. Per-project mode can raise a single product to Operate while the agent stays Propose globally (for example `MYL=operate`).
 
 Every tool has a tier: **Look**, **Propose**, **Act** or **Never** (`bigas/gateway/tiers.py`). A new tool that is not classified counts as **Act**, so it waits for you until someone gives it a tier. **Never** tools (cleanup jobs, OAuth code exchange, webhooks) are off for every outside agent.
 
-Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). Most never run directly: when the project's level allows that tier and the service is on Write, the call waits for your approval with policy code `approval_required_safety_tier`. **Exception:** on a project where the agent has **Operate** and the matching service is **Write**, `trigger_deployment`, `fix_failed_deployment`, `create_release_notes`, and `cherry_pick_hotfix` run immediately (no `apr_*` approval) via `policy.operate_act_runs_direct`. Live `publish_external_channel` / Discord side-posts / email recipient tools follow the outbound matrix instead of a blanket irreversible hold. The policy uses each call's resolved project (not only the agent's global level), so an agent at global Propose with `MYL=operate` can deploy MYL directly. A Look or Propose project still cannot trigger deploys; Deploy left on Read cannot run `trigger_deployment`. Each approval request counts toward **10 approval requests per day**, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag and whether deploy runs directly. Owner credentials still run everything directly.
+Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). Most never run directly: when the project's level allows that tier and the service is on Write, the call waits for your approval with policy code `approval_required_safety_tier`. **Exception:** on a project where the agent has **Operate** and the matching service is **Write**, `trigger_deployment`, `fix_failed_deployment`, `create_release_notes`, and `cherry_pick_hotfix` run immediately (no `apr_*` approval) via `policy.operate_act_runs_direct`. `prepare_deploy`, `get_deploy_risk_report`, `confirm_deploy`, and `cancel_deploy` run the same way when Deploy / sites is Write (`policy.operate_release_deploy_runs_direct`). Live `publish_external_channel` / Discord side-posts / email recipient tools follow the outbound matrix instead of a blanket irreversible hold. The policy uses each call's resolved project (not only the agent's global level), so an agent at global Propose with `MYL=operate` can deploy MYL directly. A Look or Propose project still cannot trigger deploys; Deploy left on Read cannot run `trigger_deployment`. Each approval request counts toward **10 approval requests per day**, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag and whether deploy runs directly. Owner credentials still run everything directly.
 
 Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit tier in `TOOL_TIERS` (no prefix fallback for catalog tools). Unlisted manifest-only tools still default to **Act**.
 
@@ -62,6 +62,10 @@ Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit 
 | `cherry_pick_hotfix` | Act | Production hotfix path (**direct** on Operate + Releases Write) |
 | `create_release_notes` | Act | Can publish a GitHub release (**direct** on Operate + Releases Write) |
 | `trigger_deployment` | Act | Production or staging deploy (**direct** on Operate + Deploy Write) |
+| `prepare_deploy` | Act | Versioned prepare: release PR staging-x.y.z → main, review, merge, risk-check (Operate + Deploy Write; not visible to Look/Propose; runs directly) |
+| `get_deploy_risk_report` | Look | Risk report for the current prepared deploy after `prepare_deploy` (Operate + Deploy Write only) |
+| `confirm_deploy` | Act | Ship the prepared release to production (Operate + Deploy Write; runs directly) |
+| `cancel_deploy` | Act | Abort prepare / close release PR without deploying (Operate + Deploy Write; runs directly) |
 | `update_cloudflare_crawler_policy` | Act | Cloudflare AI crawler / managed robots.txt for a portfolio site (always Needs you) |
 
 `publish_external_channel` is Act but **not** in `IRREVERSIBLE_TOOLS`; the outbound matrix gates it (Off / Needs you / Auto). A channel that is not a connected outbound target is denied (`outbound_channel_unsupported`) instead of falling through to a generic Act hold.
@@ -74,7 +78,20 @@ Propose tools such as `create_github_pr` and `create_ticket` are **not** irrever
 
 `autofix_pr` is **scoped auto** (`pipeline_prs`): at Propose on a portfolio project with GitHub on Write, it runs directly when the pull request was opened by the Bigas pipeline (board card in **In Progress (AI)** or later, or GitHub label `bigas-pipeline`), targets a base branch listed in `autofix_auto_bases` for that repo (portfolio YAML; default `develop` and `staging-*`), autofix loop/cooldown guards have not tripped, and `force` is not set. Any other case waits for owner approval (`approval_required_autofix`). `force=true` always needs approval.
 
-Opening a pull request (`create_github_pr`) is not in that set. It stays a Propose action: Propose agents open it directly, and it counts toward proposals per day. `tools/list` follows the level and service matrix; `trigger_deployment` appears when the agent has at least one **Operate** project and **Deploy / sites** on Write (including a per-project Operate override). Other safety-tagged tools from a higher tier stay hidden unless that agent's `allow_tools` names them.
+Opening a pull request (`create_github_pr`) is not in that set. It stays a Propose action: Propose agents open it directly, and it counts toward proposals per day. `tools/list` follows the level and service matrix; `trigger_deployment` appears when the agent has at least one **Operate** project and **Deploy / sites** on Write (including a per-project Operate override). **`prepare_deploy`**, **`get_deploy_risk_report`**, **`confirm_deploy`**, and **`cancel_deploy`** use the same Operate + Deploy Write gate and are omitted entirely for Look and Propose agents (including per-project Propose overrides). Other safety-tagged tools from a higher tier stay hidden unless that agent's `allow_tools` names them.
+
+### Versioned prepare → deploy (production mode)
+
+For portfolio projects that ship from `staging-x.y.z` onto `main`, Operate agents with **Deploy / sites** on **Write** can run the full release cycle without Cockpit **Needs you**:
+
+| Tool | What it does |
+|---|---|
+| `prepare_deploy` | Runs prepare deploy for `project_key` (optional `version`): release PR, review/merge onto `main`, production risk check; returns `awaiting_confirm` with the report when ready, or `in_progress` while review/merge continues (call again or wait). |
+| `get_deploy_risk_report` | Returns `risk_level`, `risk_report`, diff summary, and `release_pr_number` for the prepared deploy (optional `release_pr_number` when several are open). |
+| `confirm_deploy` | Triggers production deploy for the prepared release (same as replying **yes** in DevOps chat). |
+| `cancel_deploy` | Clears the prepared confirm or closes an in-flight release PR without deploying (`reason` and `version` optional; `release_pr_number` closes that PR without using the default release). |
+
+Look and Propose agents cannot list or call these tools; the gateway returns **deny**, not an approval queue.
 
 ## Per-project and per-service access
 

@@ -60,6 +60,7 @@ TOOL_TIERS: Dict[str, str] = {
     "fetch_reddit_audience_report": LOOK,
     "google_ads_health_check": LOOK,
     "get_deployment_status": LOOK,
+    "get_deploy_risk_report": LOOK,
     "get_job_result": LOOK,
     "get_job_status": LOOK,
     "get_latest_report": LOOK,
@@ -120,6 +121,9 @@ TOOL_TIERS: Dict[str, str] = {
     "list_board_recipients": ACT,  # personal data (email addresses)
     "publish_external_channel": ACT,  # posts to Dev.to / X when keys exist
     "trigger_deployment": ACT,
+    "prepare_deploy": ACT,
+    "confirm_deploy": ACT,
+    "cancel_deploy": ACT,
     "update_cloudflare_crawler_policy": ACT,
     # Never: maintenance, OAuth plumbing, webhooks.
     "cleanup_old_activity": NEVER,
@@ -146,7 +150,19 @@ IRREVERSIBLE_TOOLS: FrozenSet[str] = frozenset(
         "fix_failed_deployment",
         # publish_external_channel: outbound matrix (Off / Needs you / Auto), not blanket hold
         "trigger_deployment",
+        "prepare_deploy",
+        "confirm_deploy",
         "update_cloudflare_crawler_policy",
+    }
+)
+
+# Versioned prepare → risk → deploy; Operate + Deploy Write only (see policy).
+OPERATE_RELEASE_DEPLOY_TOOLS: FrozenSet[str] = frozenset(
+    {
+        "prepare_deploy",
+        "get_deploy_risk_report",
+        "confirm_deploy",
+        "cancel_deploy",
     }
 )
 

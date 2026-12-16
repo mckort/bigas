@@ -109,8 +109,19 @@ CATALOG: Dict[str, ServiceDefinition] = {
         "deploy_sites",
         "Deploy / sites",
         "project",
-        _s("get_deployment_status", "check_deployment_risk", "check_website_health"),
-        _s("trigger_deployment", "fix_failed_deployment"),
+        _s(
+            "get_deployment_status",
+            "check_deployment_risk",
+            "check_website_health",
+            "get_deploy_risk_report",
+        ),
+        _s(
+            "trigger_deployment",
+            "fix_failed_deployment",
+            "prepare_deploy",
+            "confirm_deploy",
+            "cancel_deploy",
+        ),
     ),
     "cloudflare": ServiceDefinition(
         "cloudflare",

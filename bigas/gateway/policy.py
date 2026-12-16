@@ -15,6 +15,7 @@ from bigas.gateway.tiers import (
     ACT,
     LOOK,
     NEVER,
+    OPERATE_RELEASE_DEPLOY_TOOLS,
     PROPOSE,
     TIER_LABELS,
     is_financial,
@@ -154,6 +155,26 @@ def _any_project_allows_visible(agent: Dict[str, Any], tool: str, tier: str, all
     return False
 
 
+def _projects_all_operate(agent: Dict[str, Any], tool: str, arguments: Optional[Dict[str, Any]]) -> bool:
+    projects = agent.get("projects")
+    if not isinstance(projects, dict) or not projects:
+        return False
+    if arguments is not None:
+        keys, _ = gw_services.extract_project_keys(tool, arguments)
+        if not keys:
+            return False
+        return all(gw_services.project_mode(agent, pk) == "operate" for pk in keys)
+    return any((m or "").lower() == "operate" for m in projects.values())
+
+
+def _deploy_sites_operate_direct_eligible(
+    agent: Dict[str, Any], tool: str, arguments: Optional[Dict[str, Any]]
+) -> bool:
+    if gw_services.service_mode(agent, "deploy_sites") != gw_services.SERVICE_WRITE:
+        return False
+    return _projects_all_operate(agent, tool, arguments)
+
+
 def operate_act_runs_direct(
     agent: Dict[str, Any], tool: str, arguments: Optional[Dict[str, Any]] = None
 ) -> bool:
@@ -169,15 +190,7 @@ def operate_act_runs_direct(
     if tool in _RELEASES_DIRECT:
         if gw_services.service_mode(agent, "releases_hotfixes") != gw_services.SERVICE_WRITE:
             return False
-    projects = agent.get("projects")
-    if not isinstance(projects, dict) or not projects:
-        return False
-    if arguments is not None:
-        keys, _ = gw_services.extract_project_keys(tool, arguments)
-        if not keys:
-            return False
-        return all(gw_services.project_mode(agent, pk) == "operate" for pk in keys)
-    return any((m or "").lower() == "operate" for m in projects.values())
+    return _projects_all_operate(agent, tool, arguments)
 
 
 def trigger_deployment_runs_direct(
@@ -187,6 +200,18 @@ def trigger_deployment_runs_direct(
     if (tool or "").strip() != _TRIGGER_DEPLOYMENT:
         return False
     return operate_act_runs_direct(agent, tool, arguments)
+
+
+def operate_release_deploy_runs_direct(
+    agent: Dict[str, Any], tool: str, arguments: Optional[Dict[str, Any]] = None
+) -> bool:
+    """True when Operate + deploy_sites Write may run versioned prepare/deploy MCP tools."""
+    name = (tool or "").strip()
+    if name not in OPERATE_RELEASE_DEPLOY_TOOLS:
+        return False
+    if is_financial(name):
+        return False
+    return _deploy_sites_operate_direct_eligible(agent, name, arguments)
 
 
 def effective_level_key(agent: Dict[str, Any], tool: str, arguments: Optional[Dict[str, Any]]) -> str:
@@ -214,6 +239,14 @@ def tool_visible(agent: Dict[str, Any], tool: str) -> bool:
     """Whether the tool shows in this agent's tools/list (it may still be held)."""
     if agent.get("kind") == OWNER:
         return True
+    name = (tool or "").strip()
+    if name in OPERATE_RELEASE_DEPLOY_TOOLS:
+        if _matches(name, agent.get("deny_tools") or []):
+            return False
+        allow = agent.get("allow_tools") or []
+        if allow and not _matches(name, allow):
+            return False
+        return operate_release_deploy_runs_direct(agent, name, None)
     tier = tool_tier(tool)
     if tier == NEVER:
         return False
@@ -403,6 +436,19 @@ def decide(
     if tier == NEVER:
         return Decision(DENY, tier, f"{tool} is not available to outside agents.", "never")
 
+    if (tool or "").strip() in OPERATE_RELEASE_DEPLOY_TOOLS:
+        # None and {} are both a call with no project. tools/list visibility
+        # still uses operate_release_deploy_runs_direct(..., None) so an Operate
+        # project can see the tool before a project_key is chosen.
+        release_args = arguments if arguments is not None else {}
+        if not operate_release_deploy_runs_direct(agent, tool, release_args):
+            return Decision(
+                DENY,
+                tier,
+                f"{tool} requires Operate access on the project and Deploy / sites on Write.",
+                "level_too_low",
+            )
+
     defn = gw_services.service_for_tool(tool)
     if defn is None:
         return Decision(
@@ -501,7 +547,9 @@ def decide(
     if outbound is not None:
         return outbound
 
-    if operate_act_runs_direct(agent, tool, arguments):
+    if operate_act_runs_direct(agent, tool, arguments) or operate_release_deploy_runs_direct(
+        agent, tool, arguments
+    ):
         limits = level_limits(agent)
         used = used or {}
         counters = _configured_counters(limits, ("calls_per_hour",))
@@ -587,6 +635,17 @@ def explain(agent: Dict[str, Any], tool_names: Iterable[str]) -> Dict[str, List[
             out["not_available"].append(tool)
             continue
         d = decide(agent, tool)
+        # decide() with no arguments now requires a project_key, so whoami would
+        # otherwise hide a tool the agent can run on an Operate project. Paused
+        # and suspended agents still land in not_available (different deny code).
+        if (
+            (tool or "").strip() in OPERATE_RELEASE_DEPLOY_TOOLS
+            and d.outcome == DENY
+            and d.code == "level_too_low"
+            and operate_release_deploy_runs_direct(agent, tool, None)
+        ):
+            out["runs"].append(tool)
+            continue
         if d.outcome == HOLD:
             out["needs_approval"].append(tool)
         elif d.outcome == ALLOW:

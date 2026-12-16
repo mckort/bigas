@@ -46,6 +46,11 @@ TOOLS = [
     "create_ticket",
     "trigger_deployment",
     "update_cloudflare_crawler_policy",
+    "prepare_deploy",
+    "get_deploy_risk_report",
+    "confirm_deploy",
+    "cancel_deploy",
+    "cherry_pick_hotfix",
     "cleanup_old_reports",
 ]
 
@@ -146,6 +151,10 @@ _OPERATE_DIRECT = frozenset(
         "fix_failed_deployment",
         "create_release_notes",
         "cherry_pick_hotfix",
+        "prepare_deploy",
+        "confirm_deploy",
+        "cancel_deploy",
+        "get_deploy_risk_report",
     }
 )
 
@@ -832,17 +841,29 @@ def test_whoami_explains_level_and_limits():
     assert "ready to merge" in tips.lower()
     assert "claim_ticket" in tips
     assert "Deploy, release, and hotfix" in tips
+    assert "trigger_deployment" in tips and "run directly" in tips
     assert "outbound matrix" in tips.lower()
 
 
 def test_whoami_omits_direct_deploy_tip_when_trigger_deployment_is_denied():
     agent, token = _connect("grok", "operate")
-    gw.update_agent(agent["id"], deny_tools=["trigger_deployment"])
+    gw.update_agent(
+        agent["id"],
+        deny_tools=[
+            "trigger_deployment",
+            "prepare_deploy",
+            "get_deploy_risk_report",
+            "confirm_deploy",
+            "cancel_deploy",
+        ],
+    )
     result = _call(_app().test_client(), token, "gateway_whoami")
     data = result["structuredContent"]
     assert "trigger_deployment" not in data["runs_directly"]
+    assert "prepare_deploy" not in data["runs_directly"]
     tips = " ".join(data.get("tips") or [])
     assert "Deploy, release, and hotfix tools run directly" not in tips
+    assert "runs directly on Operate projects" not in tips
     assert "Irreversible and financial tools need owner approval" in tips
     assert "outbound matrix" in tips.lower()
 
