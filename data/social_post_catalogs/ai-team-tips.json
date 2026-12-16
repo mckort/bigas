@@ -40,7 +40,7 @@
     {
       "id": "tip-04",
       "pillar": "AI Agents & Workflows",
-      "text": "Chatbots hand you a checklist. Agents should leave a PR.\n\nIn Bigas, a board card becomes research, a plan, then code with review and autofix—through merge if you allow it.\n\nDon't ask for advice. Ask for a reviewable change. #Productivity #Developers",
+      "text": "Chatbots hand you a checklist. Agents should leave a PR.\n\nIn Bigas, a board card becomes research, a plan, then code with review and autofix, through merge if you allow it.\n\nDon't ask for advice. Ask for a reviewable change. #Productivity #Developers",
       "tags": [
         "Productivity",
         "Developers"
@@ -67,7 +67,7 @@
     {
       "id": "tip-07",
       "pillar": "MCP",
-      "text": "Don't give an agent the keys to everything.\n\nIn Bigas, outside agents get Look, Propose, or Operate—plus per-project and per-service caps. Deploy still needs your approval.\n\nLeast privilege for AI too. #AppSec #AI",
+      "text": "Don't give an agent the keys to everything.\n\nIn Bigas, outside agents get Look, Propose, or Operate, plus per-project and per-service caps. Deploy still needs your approval.\n\nLeast privilege for AI too. #AppSec #AI",
       "tags": [
         "AppSec",
         "AI"
@@ -76,7 +76,7 @@
     {
       "id": "tip-08",
       "pillar": "Bigas & solo founder HQ",
-      "text": "Agents ship fast—including the wrong work.\n\nBigas ties board cards to quarterly OKRs. If a task doesn't move a Key Result, don't run the agent on it.\n\nDirection before speed. #Startup #OKR",
+      "text": "Agents ship fast, including the wrong work.\n\nBigas ties board cards to quarterly OKRs. If a task doesn't move a Key Result, don't run the agent on it.\n\nDirection before speed. #Startup #OKR",
       "tags": [
         "Startup",
         "OKR"
@@ -85,7 +85,7 @@
     {
       "id": "tip-09",
       "pillar": "Bigas & solo founder HQ",
-      "text": "Runaway agents hit the credit card first.\n\nBigas tracks AI and cloud spend in the cockpit—by project and agent—with budgets and alerts beside delivery.\n\nCost is part of the ship loop. #FinOps #AI",
+      "text": "Runaway agents hit the credit card first.\n\nBigas tracks AI and cloud spend in the cockpit, by project and agent, with budgets and alerts beside delivery.\n\nCost is part of the ship loop. #FinOps #AI",
       "tags": [
         "FinOps",
         "AI"

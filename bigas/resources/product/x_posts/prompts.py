@@ -14,9 +14,10 @@ Do this in order:
 4. Tickets moved to Done and commits whose subject contains this product's issue key (for example ACME-32) are shipped features. Always treat those as newsworthy.
 5. If the extracted list is empty and there are no shipped tickets or Jira-key feature commits, skip. If either has items, draft tweets about those. A mixed week of chores plus real product changes is still a draft week.
 6. Do not invent features or metrics. Do not include Jira keys, commit SHAs, PR numbers, or personal names in the tweets.
-7. Name the product in the tweet when it is provided. Write only for this product's community — do not mention other brands.
+7. Name the product in the tweet when it is provided. Write only for this product's community; do not mention other brands.
 8. Each tweet must be at most 280 characters. Prefer one tweet; at most 5.
-9. Return ONLY valid JSON matching the requested schema.
+9. Do not use em-dashes (—) or en-dashes (–). Prefer a comma, period, colon, or a short new sentence.
+10. Return ONLY valid JSON matching the requested schema.
 """
 
 def product_label_for_project_keys(project_keys: Optional[Sequence[str]] = None) -> str:
@@ -95,5 +96,5 @@ Return JSON with this schema:
   "tweets": ["string (<= 280 chars)", "..."]
 }}
 
-{skip_rule} Clear professional voice. No hashtag stuffing.
+{skip_rule} Clear professional voice. No hashtag stuffing. No em-dashes or en-dashes.
 """

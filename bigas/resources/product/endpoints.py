@@ -2019,7 +2019,8 @@ def get_manifest():
                 "description": (
                     "Queue a new X social post on /social-posts (scheduled_at, optional paused status). "
                     "Does not publish; the scheduler posts when due. Outside agents need X (Twitter) on "
-                    "Write and project access. Max 280 characters."
+                    "Write and project access. Max 280 characters. Avoid em-dashes (—) and en-dashes (–); "
+                    "prefer commas, periods, or colons."
                 ),
                 "path": "/mcp/tools/create_social_post",
                 "method": "POST",
@@ -2032,7 +2033,10 @@ def get_manifest():
                         },
                         "text": {
                             "type": "string",
-                            "description": "Post body (max 280 characters)",
+                            "description": (
+                                "Post body (max 280 characters). Avoid em-dashes (—) and "
+                                "en-dashes (–); prefer commas, periods, or colons."
+                            ),
                         },
                         "scheduled_at": {
                             "type": "string",
@@ -2122,7 +2126,8 @@ def get_manifest():
                 "description": (
                     "Edit a queued social post: text, scheduled_at, or status "
                     "(paused / cancelled to stop the cron from posting; scheduled to resume). "
-                    "Does not publish. Get post_id from list_social_posts."
+                    "Does not publish. Get post_id from list_social_posts. When editing text, "
+                    "avoid em-dashes (—) and en-dashes (–)."
                 ),
                 "path": "/mcp/tools/update_social_post",
                 "method": "POST",
@@ -2135,7 +2140,10 @@ def get_manifest():
                         },
                         "text": {
                             "type": "string",
-                            "description": "Replacement post body (max 280 chars)",
+                            "description": (
+                                "Replacement post body (max 280 chars). Avoid em-dashes (—) "
+                                "and en-dashes (–); prefer commas, periods, or colons."
+                            ),
                         },
                         "status": {
                             "type": "string",
