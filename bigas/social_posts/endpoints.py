@@ -275,6 +275,10 @@ def list_social_posts_tool():
             forbidden = deny_if_project_forbidden(agent, project_key, write=False)
             if forbidden is not None:
                 return forbidden
+        # x_twitter Write lists X only, even when the caller omits channel or names another.
+        if channel and channel != "x":
+            return jsonify({"ok": False, "error": "channel must be x"}), 400
+        channel = "x"
         try:
             limit = int(body.get("limit", 50))
         except (TypeError, ValueError):
@@ -387,6 +391,9 @@ def update_social_post_tool():
             agent, str(existing.get("project_key") or ""), write=True
         )
         if forbidden is not None:
+            # 403 vs 404 would confirm that this post_id exists on another project.
+            if forbidden[1] == 403:
+                return jsonify({"ok": False, "error": "Post not found"}), 404
             return forbidden
         fields = {k: body[k] for k in ("text", "status", "scheduled_at") if k in body}
         try:

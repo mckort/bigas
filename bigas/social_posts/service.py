@@ -68,6 +68,22 @@ def require_scheduled_at(value: Any, *, empty_message: str) -> str:
     return when
 
 
+def _outside_agent_may_edit_channel(store: Any, post_id: str, existing: Dict[str, Any]) -> bool:
+    """True only for channel ``x``.
+
+    ``normalize_post`` rewrites unknown channels to ``x`` on Firestore reads, so a
+    check of the normalized row would let an outside agent edit a non-X document.
+    Prefer the channel stored on the document when the store can report it.
+    """
+    channel = str(existing.get("channel") or "").strip().lower()
+    reader = getattr(store, "stored_channel", None)
+    if callable(reader):
+        stored = reader(post_id)
+        if isinstance(stored, str) and stored.strip():
+            channel = stored.strip().lower()
+    return channel == "x"
+
+
 class SocialPostsService:
     def __init__(self, *, store=None, x_provider: Optional[XProvider] = None) -> None:
         self._store = store if store is not None else get_social_post_store()
@@ -221,6 +237,8 @@ class SocialPostsService:
         )
 
         existing = self.get_post(post_id)
+        if not _outside_agent_may_edit_channel(self._store, post_id, existing):
+            raise SocialPostsError("Outside agents may only edit x posts")
         status_now = str(existing.get("status") or "").strip().lower()
         if status_now not in OUTSIDE_AGENT_EDITABLE_STATUSES:
             raise SocialPostsError(

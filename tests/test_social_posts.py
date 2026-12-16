@@ -839,6 +839,36 @@ def test_update_post_for_outside_agent_strips_text(service):
     assert updated["char_count"] == len("Trimmed copy")
 
 
+def test_update_post_for_outside_agent_rejects_non_x_channel(service):
+    row = service.create_post(
+        project_key="MYL",
+        text="Queued on X, then retargeted.",
+        scheduled_at="2030-01-01T12:00:00+00:00",
+    )
+    service._store._posts[row["post_id"]]["channel"] = "linkedin"
+    with pytest.raises(SocialPostsError, match="only edit x"):
+        service.update_post_for_outside_agent(row["post_id"], {"text": "Hijacked copy"})
+    with pytest.raises(SocialPostsError, match="only edit x"):
+        service.update_post_for_outside_agent(row["post_id"], {"status": "cancelled"})
+    kept = service.get_post(row["post_id"])
+    assert kept["channel"] == "linkedin"
+    assert kept["text"].startswith("Queued on X")
+    assert kept["status"] == "scheduled"
+
+
+def test_update_post_for_outside_agent_uses_stored_channel(service, monkeypatch):
+    """Firestore get_post rewrites unknown channels to x; the raw field still blocks edits."""
+    row = service.create_post(
+        project_key="MYL",
+        text="Looks like X after normalize.",
+        scheduled_at="2030-01-01T12:00:00+00:00",
+    )
+    monkeypatch.setattr(service._store, "stored_channel", lambda post_id: "linkedin")
+    with pytest.raises(SocialPostsError, match="only edit x"):
+        service.update_post_for_outside_agent(row["post_id"], {"status": "cancelled"})
+    assert service.get_post(row["post_id"])["status"] == "scheduled"
+
+
 def test_update_post_for_outside_agent_blocks_posted(service):
     service.create_post(
         project_key="MYL",
@@ -1008,6 +1038,131 @@ def test_outside_agent_social_post_mcp(monkeypatch):
         )
         assert bad_update_when.status_code == 400
         assert "ISO-8601" in bad_update_when.get_json()["error"]
+
+        store_mod._store._posts["li-myl"] = {
+            "post_id": "li-myl",
+            "project_key": "MYL",
+            "channel": "linkedin",
+            "text": "LinkedIn queue row",
+            "status": "scheduled",
+            "scheduled_at": "2031-07-01T14:00:00+00:00",
+            "account": "someone",
+        }
+        store_mod._store._posts["vfa-foreign"] = {
+            "post_id": "vfa-foreign",
+            "project_key": "VFA",
+            "channel": "x",
+            "text": "Another project's X post",
+            "status": "scheduled",
+            "scheduled_at": "2031-07-01T14:00:00+00:00",
+            "account": "vfa",
+        }
+
+        scoped = _post_bound_agent(
+            client,
+            "/mcp/tools/list_social_posts",
+            {"project_key": "MYL"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert scoped.status_code == 200
+        scoped_ids = [p["post_id"] for p in scoped.get_json()["posts"]]
+        assert "li-myl" not in scoped_ids
+        assert all(p["channel"] == "x" for p in scoped.get_json()["posts"])
+
+        other_channel = _post_bound_agent(
+            client,
+            "/mcp/tools/list_social_posts",
+            {"project_key": "MYL", "channel": "linkedin"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert other_channel.status_code == 400
+        assert other_channel.get_json()["error"] == "channel must be x"
+
+        limited = _post_bound_agent(
+            client,
+            "/mcp/tools/list_social_posts",
+            {"project_key": "MYL", "limit": 1},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert limited.status_code == 200
+        assert limited.get_json()["count"] == 1
+
+        blocked_edit = _post_bound_agent(
+            client,
+            "/mcp/tools/update_social_post",
+            {"post_id": "li-myl", "text": "Should not land", "status": "cancelled"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert blocked_edit.status_code == 400
+        assert "only edit x" in blocked_edit.get_json()["error"]
+        assert store_mod._store.get_post("li-myl")["text"] == "LinkedIn queue row"
+        assert store_mod._store.get_post("li-myl")["status"] == "scheduled"
+
+        hidden = _post_bound_agent(
+            client,
+            "/mcp/tools/update_social_post",
+            {"post_id": "vfa-foreign", "status": "cancelled"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert hidden.status_code == 404
+        assert hidden.get_json()["error"] == "Post not found"
+        assert store_mod._store.get_post("vfa-foreign")["status"] == "scheduled"
+
+        missing_post = _post_bound_agent(
+            client,
+            "/mcp/tools/update_social_post",
+            {"post_id": "does-not-exist", "text": "Hello"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert missing_post.status_code == 404
+        assert missing_post.get_json()["error"] == "Post not found"
+
+        owner_listed = client.post(
+            "/mcp/tools/list_social_posts",
+            json={"project_key": "MYL"},
+            headers=headers,
+        )
+        assert owner_listed.status_code == 200
+        assert "li-myl" in [p["post_id"] for p in owner_listed.get_json()["posts"]]
+    finally:
+        store_mod._store = previous
+
+
+def test_create_social_post_strips_text_before_length_check(monkeypatch):
+    client, store_mod, previous = _social_client(monkeypatch, mode="restricted")
+    try:
+        padded = " " + ("x" * TWEET_MAX_CHARS) + " "
+        created = client.post(
+            "/mcp/tools/create_social_post",
+            json={
+                "project_key": "BIG",
+                "text": padded,
+                "scheduled_at": "2031-06-01T14:00:00+00:00",
+            },
+            headers={"X-Bigas-Access-Key": "owner-key"},
+        )
+        assert created.status_code == 200
+        post = created.get_json()["post"]
+        assert post["text"] == "x" * TWEET_MAX_CHARS
+        assert post["char_count"] == TWEET_MAX_CHARS
+
+        too_long = client.post(
+            "/mcp/tools/create_social_post",
+            json={
+                "project_key": "BIG",
+                "text": " " + ("y" * (TWEET_MAX_CHARS + 1)),
+                "scheduled_at": "2031-06-01T15:00:00+00:00",
+            },
+            headers={"X-Bigas-Access-Key": "owner-key"},
+        )
+        assert too_long.status_code == 400
+        assert "280" in too_long.get_json()["error"]
     finally:
         store_mod._store = previous
 

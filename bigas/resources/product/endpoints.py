@@ -1934,7 +1934,8 @@ def get_manifest():
                 "description": (
                     "List queued social posts from /social-posts (project, channel, status filters). "
                     "Does not publish. Use update_social_post to edit text/schedule or set status "
-                    "paused/cancelled. Outside agents only see allowed_projects. Prefer project_key=ACME "
+                    "paused/cancelled. Outside agents only see allowed_projects and channel x "
+                    "(optional limit 1–200, default 50). Prefer project_key=ACME "
                     "or BIG when cleaning a catalog."
                 ),
                 "path": "/mcp/tools/list_social_posts",
@@ -1948,13 +1949,23 @@ def get_manifest():
                         },
                         "channel": {
                             "type": "string",
-                            "description": "Optional channel filter (default all; usually x)",
+                            "description": (
+                                "Optional channel filter (owners: default all). "
+                                "Outside agents only receive channel x."
+                            ),
                         },
                         "status": {
                             "type": "string",
                             "description": (
                                 "Optional status filter: scheduled, publishing, posted, "
                                 "paused, failed, cancelled"
+                            ),
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": (
+                                "Outside agents: max rows to return, from 1 to 200 (default 50). "
+                                "Ignored for the owner access key."
                             ),
                         },
                     },
