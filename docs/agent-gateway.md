@@ -56,7 +56,6 @@ Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit 
 
 | Irreversible (safety hold) | Tier | Notes |
 |---|---|---|
-| `autofix_pr` | Propose | May merge after CI; not autonomous |
 | `fix_failed_deployment` | Propose | Retries a failed deploy |
 | `cherry_pick_hotfix` | Act | Production hotfix path |
 | `create_release_notes` | Act | Can publish a GitHub release |
@@ -68,6 +67,8 @@ Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit 
 | _(none today)_ | — | Ads services expose read tools only (`write_available=False`). Any new ad spend, billing, or budget write tool must be added to `FINANCIAL_TOOLS`. |
 
 Propose tools such as `create_github_pr` and `create_ticket` are **not** irreversible: they create reviewable GitHub or board state.
+
+`autofix_pr` is **scoped auto** (`pipeline_prs`): at Propose on a portfolio project with GitHub on Write, it runs directly when the pull request was opened by the Bigas pipeline (board card in **In Progress (AI)** or later, or GitHub label `bigas-pipeline`), targets a base branch listed in `autofix_auto_bases` for that repo (portfolio YAML; default `develop` and `staging-*`), autofix loop/cooldown guards have not tripped, and `force` is not set. Any other case waits for owner approval (`approval_required_autofix`). `force=true` always needs approval.
 
 Opening a pull request (`create_github_pr`) is not in that set. It stays a Propose action: Propose agents open it directly, and it counts toward proposals per day. `tools/list` follows the level, so a safety-tagged tool from a higher tier stays hidden unless that agent's `allow_tools` names it.
 

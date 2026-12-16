@@ -21,7 +21,17 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from bigas.gateway import budget, policy, services as gw_services
 from bigas.gateway.policy import ALLOW, DENY, LEVELS, OWNER, Decision
 from bigas.gateway.store import get_gateway_store, window_key
-from bigas.gateway.tiers import ACT, PROPOSE, TIER_LABELS, is_financial, is_irreversible, tool_tier
+from bigas.gateway.tiers import (
+    ACT,
+    PROPOSE,
+    SCOPED_AUTO_TOOLS,
+    TIER_LABELS,
+    is_financial,
+    is_irreversible,
+    safety_tag_for_tool,
+    scoped_auto_kind,
+    tool_tier,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -519,9 +529,54 @@ def check(
     blocked = budget.check_before_call(agent, tool)
     if blocked is not None:
         return blocked
-    return policy.decide(
+    decision = policy.decide(
         agent, tool, paused=is_paused(), used=_used(agent), arguments=arguments
     )
+    if (
+        tool == "autofix_pr"
+        and decision.outcome == policy.ALLOW
+        and agent.get("kind") != OWNER
+    ):
+        from bigas.gateway.autofix_policy import (
+            autofix_pr_hold_reason,
+            evaluate_autofix_pr_auto_run,
+        )
+
+        ok, detail = evaluate_autofix_pr_auto_run(agent, arguments or {})
+        if ok:
+            decision = policy.Decision(
+                policy.ALLOW,
+                decision.tier,
+                detail,
+                "pipeline_pr_auto_allowed",
+                decision.counters,
+            )
+        else:
+            limits = policy.level_limits(agent)
+            counters = [
+                name
+                for name in ("calls_per_hour", "approval_requests_per_day")
+                if name in limits
+            ]
+            used_map = _used(agent)
+            for key in counters:
+                cap = limits.get(key)
+                if cap is not None and used_map.get(key, 0) >= cap:
+                    return policy.Decision(
+                        policy.DENY,
+                        decision.tier,
+                        f"{agent.get('name') or agent.get('id')} has used all {cap} "
+                        f"{policy.LIMIT_LABELS[key]}. The limit resets automatically.",
+                        "limit_reached",
+                    )
+            decision = policy.Decision(
+                policy.HOLD,
+                decision.tier,
+                autofix_pr_hold_reason(detail),
+                "approval_required_autofix",
+                counters,
+            )
+    return decision
 
 
 def policy_context_for_call(
@@ -991,6 +1046,11 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
     visible = [t for t in tool_names if policy.tool_visible(agent, t)]
     irreversible = sorted(t for t in visible if is_irreversible(t))
     financial = sorted(t for t in visible if is_financial(t))
+    scoped_auto = {
+        t: scoped_auto_kind(t)
+        for t in visible
+        if scoped_auto_kind(t)
+    }
     limits = policy.level_limits(agent)
     used = _used(agent)
     pending = [
@@ -1026,12 +1086,18 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
         "irreversible_tools": irreversible,
         "financial_tools": financial,
         "safety_tags": {
-            t: {
-                "tier": tool_tier(t),
-                "irreversible": is_irreversible(t),
-                "financial": is_financial(t),
+            t: safety_tag_for_tool(t)
+            for t in sorted(set(irreversible) | set(financial) | set(scoped_auto))
+        },
+        "scoped_auto_tools": {
+            name: {
+                "scope": SCOPED_AUTO_TOOLS.get(name),
+                "condition": (
+                    "pipeline-opened PR on non-prod base (autofix_auto_bases), "
+                    "loop/cooldown guards OK, force=false"
+                ),
             }
-            for t in sorted(set(irreversible) | set(financial))
+            for name in sorted(scoped_auto)
         },
         "limits": {
             policy.LIMIT_LABELS[k]: {"used": used.get(k, 0), "max": v} for k, v in limits.items()
