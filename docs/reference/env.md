@@ -276,7 +276,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | Variable | Kind | Help | Example | Where to get |
 | --- | --- | --- | --- | --- |
 | `EXTERNAL_PUBLISH_DRAFT_TTL_HOURS` | Optional |  | `` |  |
-| `X_ACCOUNT_PROJECT_MAP` | Optional | CSV handle:PROJECT_KEY map for weekly drafts and /social-posts. New handles — see scripts/x_oauth_pin.py and docs/marketing/x-tips.md#add-an-x-account-for-auto-posting. | `bigasmyaiteam:BIG,greenpromowear:GPWW` |  |
+| `X_ACCOUNT_PROJECT_MAP` | Optional | CSV handle:PROJECT_KEY map for weekly drafts and /social-posts. New handles — see scripts/x_oauth_pin.py and docs/marketing/x-tips.md#add-an-x-account-for-auto-posting. | `handle:PROJECT_KEY` |  |
 | `X_POST_DRAFT_TTL_HOURS` | Optional |  | `` |  |
 | `X_ACCOUNTS` | Secret | Comma-separated X handles Bigas may post as. To add one, run scripts/x_oauth_pin.py then store X_ACCESS_TOKEN_<SUFFIX> / X_ACCESS_SECRET_<SUFFIX>. | `` | scripts/x_oauth_pin.py |
 | `X_CREDENTIALS_JSON` | Secret | JSON map of X account id to API credentials (preferred over per-account X_* env vars). | `{}` | developer.x.com |
