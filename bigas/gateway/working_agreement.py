@@ -17,13 +17,25 @@ def mcp_server_instructions() -> str:
     return (
         "Bigas outside-agent working agreement (board cards):\n"
         "\n"
-        "1. Card roles: Reporter created the card; Owner (assignee) drives the pipeline (comments, moves) without a claim; Implementer is claimed_by during research/plan/implement only. Call claim_ticket before exclusive AI work; release_ticket when that step finishes. update_ticket/comment_ticket set Owner if empty and return 409 if another Implementer holds the claim. Prefer search_tickets with unclaimed_only=true for free work.\n"
-        "2. Open questions at Description/Design approval: as Owner, answer what you can decide from the brief, research, plan, comments, and tools — post a comment and clear or resolve those questions so Up next can advance (no claim needed). Escalate only true board-owner decisions (product scope, spend, irreversible deploy/release) via Needs you / _intent — do not leave solvable questions waiting for a human.\n"
-        "3. Progress the pipeline end-to-end: Research → Design → Implement (In Progress (AI) / Cursor cloud opens the PR — do not implement those yourself in chat) → review/autofix until ready to merge. Do not stop after research or a single comment. Final approval stays manual for the board owner.\n"
+        "1. Card roles — Reporter created the card; card Owner drives comments/moves (no claim lease); "
+        "Implementer is the active claimed_by lease during research/plan/implement only. "
+        "Call claim_ticket before that exclusive AI work; release_ticket when the step finishes. "
+        "update_ticket/comment_ticket set card Owner if empty and return 409 if another Implementer holds the claim. "
+        "Prefer search_tickets with unclaimed_only=true for free work.\n"
+        "2. Open questions at Description/Design approval: as card Owner, answer what you can decide from the brief, "
+        "research, plan, comments, and tools — post a comment and clear or resolve those questions so Up next can advance "
+        "(no claim needed). Escalate only true board-owner decisions (product scope, spend, irreversible deploy/release) "
+        "via Needs you / _intent — do not leave solvable questions waiting for a human.\n"
+        "3. Progress the pipeline end-to-end: Research → Design → Implement (In Progress (AI) / Cursor cloud opens the PR — "
+        "do not implement those yourself in chat) → review/autofix until ready to merge. Do not stop after research or a "
+        "single comment. Final approval stays manual for the board owner.\n"
         "4. Prefer run_up_next to start a project's Up next queue instead of walking columns by hand.\n"
-        "5. Call gateway_whoami first if unsure what you may do. Add _intent (one sentence) on calls that need owner approval.\n"
-        f"6. Board/JQL project keys are portfolio keys only ({keys}). Never invent SHARED or SHARED_VM as a board project. Pass project_key, an issue key, or repo on project-scoped tools (including search_tickets).\n"
-        "7. Deploy helpers: get_deployment_status needs repo + run_id; check_website_health needs url; use fetch_github_action_logs for failed-run logs. Do not call GitHub webhook endpoints as tools.\n"
+        "5. Call gateway_whoami first if unsure what you may do. Add _intent (one sentence) on calls that need "
+        "board-owner approval (Needs you).\n"
+        f"6. Board/JQL project keys are portfolio keys only ({keys}). Never invent SHARED or SHARED_VM as a board project. "
+        "Pass project_key, an issue key, or repo on project-scoped tools (including search_tickets).\n"
+        "7. Deploy helpers: get_deployment_status needs repo + run_id; check_website_health needs url; "
+        "use fetch_github_action_logs for failed-run logs. Do not call GitHub webhook endpoints as tools.\n"
     )
 
 
@@ -33,17 +45,21 @@ def working_agreement_tips(*, intent_arg: str = "_intent") -> List[str]:
 
     keys = portfolio_key_phrase()
     return [
-        "Card roles: Owner drives comments/moves without a claim; claim_ticket only for research/plan/implement (Implementer); release when that step finishes; 409 if another Implementer holds the claim.",
         (
-            "Open questions at Description/Design approval: as Owner, answer what you can "
+            "Card roles: Reporter created it; card Owner drives comments/moves without a claim; "
+            "claim_ticket only for research/plan/implement (Implementer); release when that step finishes; "
+            "409 if another Implementer holds the claim."
+        ),
+        (
+            "Open questions at Description/Design approval: as card Owner, answer what you can "
             f"(comment + resolve, no claim); escalate only board-owner decisions via {intent_arg} / Needs you."
         ),
         (
             "Progress Research → Design → Implement (Cursor) → review/autofix until ready to merge; "
-            "Final approval stays manual. Prefer run_up_next to start a queue."
+            "Final approval stays manual for the board owner. Prefer run_up_next to start a queue."
         ),
         f"Portfolio project keys only ({keys}); never SHARED/SHARED_VM. Pass project_key, issue key, or repo on scoped tools.",
         "Deploy: get_deployment_status needs repo+run_id; check_website_health needs url; use fetch_github_action_logs — not webhooks.",
-        f"Add an '{intent_arg}' argument (one sentence) to any call to tell the owner why.",
-        "Tools that need approval return an approval_id at once; poll get_approval_status.",
+        f"Add an '{intent_arg}' argument (one sentence) on calls that need board-owner approval (Needs you).",
+        "Tools that need board-owner approval return an approval_id at once; poll get_approval_status.",
     ]

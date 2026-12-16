@@ -58,6 +58,27 @@ def test_comments_block_omits_header_when_items_are_empty():
     assert "Comments:" not in text
 
 
+def test_format_ticket_issue_shows_reporter_owner_implementer():
+    from bigas.gateway.mcp_text import format_ticket_issue
+
+    text = format_ticket_issue(
+        {
+            "key": "BIG-358",
+            "title": "Roles copy",
+            "status": "To Do",
+            "reporter": {"id": "claude", "display_name": "Claude"},
+            "owner": {"id": "grok-growth", "display_name": "Grok Growth"},
+            "claimed_by": "bigas-internal-worker",
+            "claimed_by_label": "Bigas implement",
+            "claim_expires_at": "2026-12-16T12:00:00+00:00",
+        }
+    )
+    assert "Reporter: Claude" in text
+    assert "Owner: Grok Growth" in text
+    assert "Implementer: Bigas implement (until 2026-12-16T12:00:00+00:00)" in text
+    assert "Claim:" not in text
+
+
 def test_comment_ticket_text_tolerates_null_comment():
     text = format_mcp_tool_response_text(
         "comment_ticket",
