@@ -62,6 +62,7 @@ Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit 
 | `create_release_notes` | Act | Can publish a GitHub release |
 | `publish_external_channel` | Act | Posts to Dev.to / X when keys exist |
 | `trigger_deployment` | Act | Production or staging deploy |
+| `update_cloudflare_crawler_policy` | Act | Cloudflare AI crawler / managed robots.txt for a portfolio site |
 
 | Financial (safety hold) | Tier | Notes |
 |---|---|---|
@@ -78,7 +79,19 @@ Look, Propose and Operate are still **presets**, but the gateway enforces a matr
 | Axis | Modes | What it controls |
 |---|---|---|
 | **Projects** | Off · Look · Propose · Operate | Tickets, GitHub, deploys, GA4, and other project-scoped tools for that portfolio key (`bigas/gateway/services.py` extracts `project_key`, issue keys, repos, and sites from each call). |
-| **Services** | Off · Read · Write | GA4, ads platforms, board, GitHub, deploy, Discord side-effects, X drafts, and the rest of the catalog in `bigas/gateway/services.py`. Write still routes irreversible and financial tools through **Needs you**. |
+| **Services** | Off · Read · Write | GA4, ads platforms, board, GitHub, deploy, Cloudflare edge, Discord side-effects, X drafts, and the rest of the catalog in `bigas/gateway/services.py`. Write still routes irreversible and financial tools through **Needs you**. |
+
+### Cloudflare managed robots.txt (portfolio sites)
+
+For sites on Cloudflare (for example MYL / `mylifesdeed.com`), outside agents can:
+
+| Tool | Tier | Notes |
+|---|---|---|
+| `get_cloudflare_crawler_policy` | Look | Reads Bot Management AI policy via Cloudflare API when `CLOUDFLARE_API_TOKEN` is set |
+| `check_crawler_access` | Look | Fetches live `/robots.txt` and probes common AI user agents |
+| `update_cloudflare_crawler_policy` | Act | Changes AI crawler blocking after **Needs you** approval (Operate + Cloudflare service on Write) |
+
+Per project, add `cloudflare.zone_id` in `bigas.portfolio.yaml` (or `BIGAS_CLOUDFLARE_ZONE_MAP`). The API token stays on the Bigas server as `CLOUDFLARE_API_TOKEN` and is never returned to MCP clients. If the token or zone mapping is missing, read tools return a structured `not_configured` response with owner setup steps.
 
 - **Connect:** after picking a level, choose projects (default **none**) and optionally expand **Customize services**.
 - **New agents** start with no projects until you pick them. **Legacy agents** without a stored project list are treated as “all projects at the current level” once, with a cockpit prompt to confirm and save.

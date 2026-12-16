@@ -45,6 +45,8 @@ TOOL_TIERS: Dict[str, str] = {
     "ask_analytics_question": LOOK,
     "check_deployment_risk": LOOK,
     "check_website_health": LOOK,
+    "check_crawler_access": LOOK,
+    "get_cloudflare_crawler_policy": LOOK,
     "fetch_ai_usage": LOOK,
     "fetch_analytics_report": LOOK,
     "fetch_custom_report": LOOK,
@@ -112,6 +114,7 @@ TOOL_TIERS: Dict[str, str] = {
     "list_board_recipients": ACT,  # personal data (email addresses)
     "publish_external_channel": ACT,  # posts to Dev.to / X when keys exist
     "trigger_deployment": ACT,
+    "update_cloudflare_crawler_policy": ACT,
     # Never: maintenance, OAuth plumbing, webhooks.
     "cleanup_old_activity": NEVER,
     "cleanup_old_reports": NEVER,

@@ -640,6 +640,45 @@ def deploy_repo_map() -> Dict[str, str]:
     return out
 
 
+def _resolve_portfolio_env_reference(value: str) -> str:
+    text = (value or "").strip()
+    if text.startswith("${") and text.endswith("}"):
+        return (os.environ.get(text[2:-1].strip()) or "").strip()
+    return text
+
+
+def cloudflare_config_for_project(project_key: Optional[str]) -> Optional[Dict[str, str]]:
+    """Zone id + primary domain when the project enables Cloudflare in the portfolio."""
+    key = (project_key or "").strip().upper()
+    if not key:
+        return None
+    row = _projects_by_key().get(key)
+    if not row:
+        return None
+    cf = row.get("cloudflare")
+    if not isinstance(cf, dict):
+        return None
+    if cf.get("enabled") is False:
+        return None
+    zone_id = _resolve_portfolio_env_reference(str(cf.get("zone_id") or "").strip())
+    if not zone_id:
+        zone_env = str(cf.get("zone_id_env") or f"CLOUDFLARE_ZONE_ID_{key}").strip()
+        zone_id = (os.environ.get(zone_env) or "").strip()
+    parsed = parse_csv_map(os.environ.get("BIGAS_CLOUDFLARE_ZONE_MAP") or "")
+    if not zone_id and key in parsed:
+        zone_id = parsed[key].strip()
+    if not zone_id:
+        return None
+    domain = ""
+    for site in row.get("sites") or []:
+        host = str(site).strip().lower()
+        host = re.sub(r"^https?://", "", host).split("/")[0]
+        if host:
+            domain = host
+            break
+    return {"zone_id": zone_id, "domain": domain}
+
+
 def integration_config(name: str) -> Dict[str, Any]:
     raw = _portfolio_document().get("integrations")
     if not isinstance(raw, dict):

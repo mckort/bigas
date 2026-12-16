@@ -11,6 +11,7 @@ blueprints:
 - bigas.resources.cto.endpoints:cto_bp
 - bigas.resources.cto.qa_agent.endpoints:qa_proposals_bp
 - bigas.resources.devops.endpoints:devops_bp
+- bigas.resources.cloudflare.endpoints:cloudflare_bp
 tools:
 - fetch_github_activity
 - fetch_github_action_logs
@@ -25,6 +26,9 @@ tools:
 - check_website_health
 - trigger_deployment
 - fix_failed_deployment
+- get_cloudflare_crawler_policy
+- update_cloudflare_crawler_policy
+- check_crawler_access
 - run_qa
 - website_monitor
 env:
@@ -127,6 +131,14 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: CLOUDFLARE_API_TOKEN
+    example: ''
+    help: Zone-scoped token with Bot Management Read/Write for portfolio sites in cloudflare.zone_id.
+    where_to_get: Cloudflare dashboard → My Profile → API Tokens
+  - name: BIGAS_CLOUDFLARE_ZONE_MAP
+    example: MYL:023e105f4ecef8ad9ca31a8372d0c353
+    help: Optional override mapping project key to Cloudflare zone id when not in portfolio yaml.
+    where_to_get: Cloudflare zone Overview → Zone ID
 needs_cloud: true
 needs_public_url: true
 schedules:
