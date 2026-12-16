@@ -228,10 +228,11 @@ class SocialPostsService:
             )
         allowed_fields: Dict[str, Any] = {}
         if "text" in fields:
-            err = validate_text_length(str(fields.get("text") or ""))
+            body = str(fields.get("text") or "").strip()
+            err = validate_text_length(body)
             if err:
                 raise SocialPostsError(err)
-            allowed_fields["text"] = str(fields["text"])
+            allowed_fields["text"] = body
         if "scheduled_at" in fields:
             allowed_fields["scheduled_at"] = require_scheduled_at(
                 fields.get("scheduled_at"),

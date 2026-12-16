@@ -825,6 +825,20 @@ def test_update_post_for_outside_agent_rejects_non_iso_scheduled_at(service):
     assert updated["scheduled_at"] == "2031-02-03T04:05:06+00:00"
 
 
+def test_update_post_for_outside_agent_strips_text(service):
+    row = service.create_post(
+        project_key="BIG",
+        text="Editable queue row.",
+        scheduled_at="2030-01-01T12:00:00+00:00",
+    )
+    updated = service.update_post_for_outside_agent(
+        row["post_id"],
+        {"text": "  Trimmed copy  "},
+    )
+    assert updated["text"] == "Trimmed copy"
+    assert updated["char_count"] == len("Trimmed copy")
+
+
 def test_update_post_for_outside_agent_blocks_posted(service):
     service.create_post(
         project_key="MYL",
