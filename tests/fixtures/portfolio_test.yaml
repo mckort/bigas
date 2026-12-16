@@ -117,6 +117,8 @@ projects:
       - mylifesdeed
     sites:
       - mylifesdeed.com
+    cloudflare:
+      zone_id: test-zone-myl
   - key: FRI
     repo: mckort/frimaninvestments
     branch: main

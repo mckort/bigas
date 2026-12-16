@@ -23,7 +23,9 @@ def mcp_server_instructions() -> str:
         "4. Prefer run_up_next to start a project's Up next queue instead of walking columns by hand.\n"
         "5. Call gateway_whoami first if unsure what you may do. Add _intent (one sentence) on calls that need owner approval.\n"
         f"6. Board/JQL project keys are portfolio keys only ({keys}). Never invent SHARED or SHARED_VM as a board project. Pass project_key, an issue key, or repo on project-scoped tools (including search_tickets).\n"
-        "7. Deploy helpers: get_deployment_status needs repo + run_id; check_website_health needs url; use fetch_github_action_logs for failed-run logs. Do not call GitHub webhook endpoints as tools.\n"
+        "7. Deploy helpers: get_deployment_status needs repo + run_id; check_website_health needs url; use fetch_github_action_logs for failed-run logs. "
+        "Cloudflare AI crawler changes: get_cloudflare_crawler_policy / check_crawler_access (read); update_cloudflare_crawler_policy needs Operate approval.\n"
+        "8. Do not call GitHub webhook endpoints as tools.\n"
     )
 
 
@@ -44,6 +46,7 @@ def working_agreement_tips(*, intent_arg: str = "_intent") -> List[str]:
         ),
         f"Portfolio project keys only ({keys}); never SHARED/SHARED_VM. Pass project_key, issue key, or repo on scoped tools.",
         "Deploy: get_deployment_status needs repo+run_id; check_website_health needs url; use fetch_github_action_logs — not webhooks.",
+        "Cloudflare: get_cloudflare_crawler_policy / check_crawler_access to inspect; update_cloudflare_crawler_policy waits for owner approval.",
         f"Add an '{intent_arg}' argument (one sentence) to any call to tell the owner why.",
         "Tools that need approval return an approval_id at once; poll get_approval_status.",
     ]

@@ -661,6 +661,71 @@ def deploy_repo_map() -> Dict[str, str]:
     return out
 
 
+def _resolve_portfolio_env_reference(value: str) -> str:
+    text = (value or "").strip()
+    if text.startswith("${") and text.endswith("}"):
+        return (os.environ.get(text[2:-1].strip()) or "").strip()
+    return text
+
+
+def cloudflare_zone_id_env_name(project_key: str) -> str:
+    """Shell-safe ``CLOUDFLARE_ZONE_ID_<KEY>``. Hyphens become underscores."""
+    key = (project_key or "").strip().upper()
+    safe = re.sub(r"[^A-Za-z0-9_]", "_", key)
+    if not safe or safe[0].isdigit():
+        safe = f"P_{safe}" if safe else "P"
+    return f"CLOUDFLARE_ZONE_ID_{safe}"
+
+
+def _zone_id_from_env_map(project_key: str) -> str:
+    """``BIGAS_CLOUDFLARE_ZONE_MAP`` value for ``project_key`` (uppercase keys)."""
+    parsed = parse_csv_map(os.environ.get("BIGAS_CLOUDFLARE_ZONE_MAP") or "")
+    for raw_key, raw_value in parsed.items():
+        if str(raw_key).strip().upper() == project_key:
+            return str(raw_value).strip()
+    return ""
+
+
+def cloudflare_config_for_project(project_key: Optional[str]) -> Optional[Dict[str, str]]:
+    """Zone id + primary domain for a portfolio project.
+
+    ``BIGAS_CLOUDFLARE_ZONE_MAP`` overrides ``cloudflare.zone_id``.
+    ``CLOUDFLARE_ZONE_ID_<PROJECT>`` (or ``cloudflare.zone_id_env``) supplies a
+    zone when YAML has none. Both env sources work without a ``cloudflare:``
+    block. ``cloudflare.enabled: false`` disables the project.
+    """
+    key = (project_key or "").strip().upper()
+    if not key:
+        return None
+    row = _projects_by_key().get(key)
+    if not row:
+        return None
+    cf = row.get("cloudflare")
+    cf_dict = cf if isinstance(cf, dict) else {}
+    if cf_dict.get("enabled") is False:
+        return None
+    zone_id = _zone_id_from_env_map(key)
+    if not zone_id and cf_dict:
+        zone_id = _resolve_portfolio_env_reference(str(cf_dict.get("zone_id") or "").strip())
+    if not zone_id:
+        if cf_dict:
+            zone_env = str(cf_dict.get("zone_id_env") or "").strip() or cloudflare_zone_id_env_name(key)
+        else:
+            zone_env = cloudflare_zone_id_env_name(key)
+        if zone_env:
+            zone_id = (os.environ.get(zone_env) or "").strip()
+    if not zone_id:
+        return None
+    domain = ""
+    for site in row.get("sites") or []:
+        host = str(site).strip().lower()
+        host = re.sub(r"^https?://", "", host).split("/")[0]
+        if host:
+            domain = host
+            break
+    return {"zone_id": zone_id, "domain": domain}
+
+
 def integration_config(name: str) -> Dict[str, Any]:
     raw = _portfolio_document().get("integrations")
     if not isinstance(raw, dict):

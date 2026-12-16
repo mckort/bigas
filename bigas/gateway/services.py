@@ -94,6 +94,14 @@ CATALOG: Dict[str, ServiceDefinition] = {
         _s("get_deployment_status", "check_deployment_risk", "check_website_health"),
         _s("trigger_deployment", "fix_failed_deployment"),
     ),
+    "cloudflare": ServiceDefinition(
+        "cloudflare",
+        "Cloudflare edge",
+        "project",
+        _s("get_cloudflare_crawler_policy", "check_crawler_access"),
+        _s("update_cloudflare_crawler_policy"),
+        notes="Portfolio cloudflare.zone_id required per project. CLOUDFLARE_API_TOKEN on the server only.",
+    ),
     "releases_hotfixes": ServiceDefinition(
         "releases_hotfixes",
         "Releases / hotfixes",
@@ -285,7 +293,7 @@ _ISSUE_ARG_KEYS = (
 )
 _REPO_ARG_KEYS = ("repository", "repo", "github_repo", "owner_repo")
 _SITE_ARG_KEYS = ("site_url", "url", "domain", "website", "site")
-_PROJECT_ARG_KEYS = ("project_key", "project_keys", "project", "jira_project_key")
+_PROJECT_ARG_KEYS = ("project_key", "project_keys", "project", "project_id", "jira_project_key")
 
 
 def catalog_tool_names() -> FrozenSet[str]:
@@ -376,6 +384,7 @@ def preset_services_for_level(level: str) -> Dict[str, str]:
         "website_monitor",
         "github_prs",
         "deploy_sites",
+        "cloudflare",
         "releases_hotfixes",
         "ai_usage",
     )
@@ -391,6 +400,7 @@ def preset_services_for_level(level: str) -> Dict[str, str]:
             "passorfund",
             "website_monitor",
             "deploy_sites",
+            "cloudflare",
         )
         set_read("discord")  # side-effect flag still needs Write for posting
         if level == "operate":

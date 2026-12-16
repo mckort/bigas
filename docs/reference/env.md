@@ -145,6 +145,8 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `DISCORD_WEBHOOK_URL_CTO` | Secret |  | `` |  |
 | `GITHUB_TOKEN` | Secret |  | `` |  |
 | `MONITOR_URLS` | Secret |  | `` |  |
+| `CLOUDFLARE_API_TOKEN` | Secret | Zone-scoped token with Bot Management Read/Write for portfolio sites in cloudflare.zone_id. | `` | Cloudflare dashboard → My Profile → API Tokens |
+| `BIGAS_CLOUDFLARE_ZONE_MAP` | Secret | Optional override mapping a project key to a Cloudflare zone id (KEY:zone_id). Overrides cloudflare.zone_id and applies when the portfolio has no cloudflare block. | `` | Cloudflare zone Overview → Zone ID |
 
 ## Model evaluation (`eval`)
 

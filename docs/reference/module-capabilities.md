@@ -22,6 +22,8 @@ Details: [Jira card to merged PR](../walkthroughs/jira-card-to-merged-pr.md), [P
 
 **Later:** DevOps — `BIGAS_DEPLOY_WORKFLOW_MAP` so chat can trigger the same GitHub Actions deploy you already run by hand.
 
+**Cloudflare (optional):** For sites whose `robots.txt` is managed at the edge, set `cloudflare.zone_id` on the project in `bigas.portfolio.yaml` and `CLOUDFLARE_API_TOKEN` on Bigas. Outside agents use `get_cloudflare_crawler_policy`, `check_crawler_access`, and `update_cloudflare_crawler_policy` through the gateway ([agent-gateway.md](../agent-gateway.md)).
+
 ### 2. CPO — product direction
 
 **Value:** The quarter has a scoreboard. You name the Objective; Key Results hold the numbers; board cards link to a KR. The Product Manager researches, plans, writes progress updates and release notes. Agents do not start work because a KR is red — you still drag.

@@ -95,6 +95,9 @@ def _manifest_loaders(
         from bigas.resources.devops.endpoints import get_manifest as devops_manifest
 
         loaders.append(devops_manifest)
+        from bigas.resources.cloudflare.endpoints import get_manifest as cloudflare_manifest
+
+        loaders.append(cloudflare_manifest)
     if "core" in active and _chat_enabled():
         from bigas.resources.chat.endpoints import get_manifest as chat_manifest
 

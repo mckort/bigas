@@ -26,3 +26,10 @@ projects:
     path: marketing
     deploy: [deploy.yml]
     deploy_repo: acme/infra
+
+# Optional: Cloudflare Bot Management / managed robots.txt for a site on Cloudflare.
+# Outside agents use gateway tools; CLOUDFLARE_API_TOKEN lives in Bigas env only.
+#  - key: MYL
+#    sites: [mylifesdeed.com]
+#    cloudflare:
+#      zone_id: "${CLOUDFLARE_ZONE_ID_MYL}"
