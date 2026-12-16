@@ -647,8 +647,23 @@ def _resolve_portfolio_env_reference(value: str) -> str:
     return text
 
 
+def _zone_id_from_env_map(project_key: str) -> str:
+    """``BIGAS_CLOUDFLARE_ZONE_MAP`` value for ``project_key`` (uppercase keys)."""
+    parsed = parse_csv_map(os.environ.get("BIGAS_CLOUDFLARE_ZONE_MAP") or "")
+    for raw_key, raw_value in parsed.items():
+        if str(raw_key).strip().upper() == project_key:
+            return str(raw_value).strip()
+    return ""
+
+
 def cloudflare_config_for_project(project_key: Optional[str]) -> Optional[Dict[str, str]]:
-    """Zone id + primary domain when the project enables Cloudflare in the portfolio."""
+    """Zone id + primary domain for a portfolio project.
+
+    ``BIGAS_CLOUDFLARE_ZONE_MAP`` overrides ``cloudflare.zone_id``.
+    ``CLOUDFLARE_ZONE_ID_<PROJECT>`` (or ``cloudflare.zone_id_env``) supplies a
+    zone when YAML has none. Both env sources work without a ``cloudflare:``
+    block. ``cloudflare.enabled: false`` disables the project.
+    """
     key = (project_key or "").strip().upper()
     if not key:
         return None
@@ -656,17 +671,19 @@ def cloudflare_config_for_project(project_key: Optional[str]) -> Optional[Dict[s
     if not row:
         return None
     cf = row.get("cloudflare")
-    if not isinstance(cf, dict):
+    cf_dict = cf if isinstance(cf, dict) else {}
+    if cf_dict.get("enabled") is False:
         return None
-    if cf.get("enabled") is False:
-        return None
-    zone_id = _resolve_portfolio_env_reference(str(cf.get("zone_id") or "").strip())
+    zone_id = _zone_id_from_env_map(key)
+    if not zone_id and cf_dict:
+        zone_id = _resolve_portfolio_env_reference(str(cf_dict.get("zone_id") or "").strip())
     if not zone_id:
-        zone_env = str(cf.get("zone_id_env") or f"CLOUDFLARE_ZONE_ID_{key}").strip()
-        zone_id = (os.environ.get(zone_env) or "").strip()
-    parsed = parse_csv_map(os.environ.get("BIGAS_CLOUDFLARE_ZONE_MAP") or "")
-    if not zone_id and key in parsed:
-        zone_id = parsed[key].strip()
+        if cf_dict:
+            zone_env = str(cf_dict.get("zone_id_env") or f"CLOUDFLARE_ZONE_ID_{key}").strip()
+        else:
+            zone_env = f"CLOUDFLARE_ZONE_ID_{key}"
+        if zone_env:
+            zone_id = (os.environ.get(zone_env) or "").strip()
     if not zone_id:
         return None
     domain = ""

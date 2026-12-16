@@ -7,12 +7,31 @@ from flask import Blueprint, jsonify, request
 
 from bigas.resources.cloudflare.service import (
     CloudflareError,
-    CloudflareNotConfiguredError,
     check_crawler_access,
     get_cloudflare_crawler_policy,
     update_cloudflare_crawler_policy,
 )
 from bigas.resources.marketing.utils import sanitize_error_message, validate_request_data
+
+_ALLOW_TRUE = {"1", "true", "yes", "on"}
+_ALLOW_FALSE = {"0", "false", "no", "off"}
+
+
+def _parse_allow_ai_crawlers(data: dict) -> bool:
+    """Return the allow flag. Missing means True. Null and unknown values are rejected."""
+    if "allow_ai_crawlers" not in data:
+        return True
+    allow = data.get("allow_ai_crawlers")
+    if isinstance(allow, bool):
+        return allow
+    if isinstance(allow, str):
+        token = allow.strip().lower()
+        if token in _ALLOW_TRUE:
+            return True
+        if token in _ALLOW_FALSE:
+            return False
+    raise ValueError("allow_ai_crawlers must be a boolean.")
+
 
 logger = logging.getLogger(__name__)
 
@@ -41,30 +60,20 @@ def update_cloudflare_crawler_policy_endpoint():
     is_valid, error_msg = validate_request_data(data, required_fields=["project_key"])
     if not is_valid:
         return jsonify({"error": error_msg}), 400
-    allow = data.get("allow_ai_crawlers", True)
-    if isinstance(allow, str):
-        allow = allow.strip().lower() in {"1", "true", "yes", "on"}
+    try:
+        allow = _parse_allow_ai_crawlers(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     try:
         result = update_cloudflare_crawler_policy(
             data["project_key"],
-            allow_ai_crawlers=bool(allow),
+            allow_ai_crawlers=allow,
             reason=str(data.get("reason") or ""),
         )
         status_code = 200
         if result.get("status") == "not_configured":
             status_code = 503
         return jsonify(result), status_code
-    except CloudflareNotConfiguredError as exc:
-        return (
-            jsonify(
-                {
-                    "status": "not_configured",
-                    "message": str(exc),
-                    "owner_action": str(exc),
-                }
-            ),
-            503,
-        )
     except CloudflareError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
@@ -141,7 +150,10 @@ def get_manifest():
                         },
                         "url": {
                             "type": "string",
-                            "description": "Site URL to check (optional if project_key maps to a site).",
+                            "description": (
+                                "Portfolio site URL. When project_key is also set, the host must "
+                                "be one of that project's sites. Optional if project_key maps to a site."
+                            ),
                         },
                         "user_agents": {
                             "type": "array",

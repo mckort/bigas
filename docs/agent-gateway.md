@@ -88,7 +88,7 @@ For sites on Cloudflare (for example MYL / `mylifesdeed.com`), outside agents ca
 | Tool | Tier | Notes |
 |---|---|---|
 | `get_cloudflare_crawler_policy` | Look | Reads Bot Management AI policy via Cloudflare API when `CLOUDFLARE_API_TOKEN` is set |
-| `check_crawler_access` | Look | Fetches live `/robots.txt` and probes common AI user agents |
+| `check_crawler_access` | Look | Fetches live `/robots.txt` for a portfolio site and probes common AI user agents |
 | `update_cloudflare_crawler_policy` | Act | Changes AI crawler blocking after **Needs you** approval (Operate + Cloudflare service on Write) |
 
 Per project, add `cloudflare.zone_id` in `bigas.portfolio.yaml` (or `BIGAS_CLOUDFLARE_ZONE_MAP`). The API token stays on the Bigas server as `CLOUDFLARE_API_TOKEN` and is never returned to MCP clients. If the token or zone mapping is missing, read tools return a structured `not_configured` response with owner setup steps.

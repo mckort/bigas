@@ -136,6 +136,7 @@ IRREVERSIBLE_TOOLS: FrozenSet[str] = frozenset(
         "fix_failed_deployment",
         "publish_external_channel",
         "trigger_deployment",
+        "update_cloudflare_crawler_policy",
     }
 )
 
