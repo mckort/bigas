@@ -526,3 +526,98 @@ def test_mark_released_clears_needs_mark_released(monkeypatch):
     after = lookup_board_release_defaults("VFA")
     assert after["needs_mark_released"] == []
 
+
+@pytest.fixture
+def client():
+    from app import create_app
+
+    app = create_app()
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        yield c
+
+
+def test_ship_project_release_route(client, monkeypatch):
+    seen = {}
+
+    def _ship(project_key, fix_version, *, target_ref=None, deploy=True):
+        seen["args"] = {
+            "project_key": project_key,
+            "fix_version": fix_version,
+            "target_ref": target_ref,
+            "deploy": deploy,
+        }
+        return {"github_release": {"tag_name": "v0.12.0"}, "deploy": {"workflow_run_id": 7}}
+
+    monkeypatch.setattr("bigas.tickets.releases.ship_release", _ship)
+
+    missing = client.post("/mcp/tools/ship_project_release", json={})
+    assert missing.status_code == 400
+
+    bad_ref = client.post(
+        "/mcp/tools/ship_project_release",
+        json={"project_key": "MYL", "fix_version": "0.12.0", "target_ref": 123},
+    )
+    assert bad_ref.status_code == 400
+    assert bad_ref.get_json()["error"] == "target_ref must be a string"
+    assert "args" not in seen
+
+    ok = client.post(
+        "/mcp/tools/ship_project_release",
+        json={
+            "project_key": "myl",
+            "fix_version": " 0.12.0 ",
+            "target_ref": " main ",
+            "deploy": False,
+        },
+    )
+    assert ok.status_code == 200
+    body = ok.get_json()
+    assert body["ok"] is True
+    assert body["github_release"]["tag_name"] == "v0.12.0"
+    assert seen["args"] == {
+        "project_key": "MYL",
+        "fix_version": "0.12.0",
+        "target_ref": "main",
+        "deploy": False,
+    }
+
+
+def test_mark_project_release_released_route(client, monkeypatch):
+    seen = {}
+
+    def _mark(project_key, fix_version, *, target_ref=None):
+        seen["args"] = {
+            "project_key": project_key,
+            "fix_version": fix_version,
+            "target_ref": target_ref,
+        }
+        return {"release": {"released": True}, "github_release": {"tag_name": "v0.12.0"}}
+
+    monkeypatch.setattr("bigas.tickets.releases.mark_release_released", _mark)
+
+    missing = client.post("/mcp/tools/mark_project_release_released", json={"project_key": "MYL"})
+    assert missing.status_code == 400
+
+    bad_ref = client.post(
+        "/mcp/tools/mark_project_release_released",
+        json={"project_key": "MYL", "fix_version": "0.12.0", "target_ref": {"ref": "main"}},
+    )
+    assert bad_ref.status_code == 400
+    assert bad_ref.get_json()["error"] == "target_ref must be a string"
+    assert "args" not in seen
+
+    ok = client.post(
+        "/mcp/tools/mark_project_release_released",
+        json={"project_key": "myl", "fix_version": "0.12.0"},
+    )
+    assert ok.status_code == 200
+    body = ok.get_json()
+    assert body["ok"] is True
+    assert body["release"]["released"] is True
+    assert seen["args"] == {
+        "project_key": "MYL",
+        "fix_version": "0.12.0",
+        "target_ref": None,
+    }
+
