@@ -165,6 +165,8 @@ def change_agent(agent_id: str):
         }
         if "limits" in body:
             kwargs["limits"] = body.get("limits")
+        if "limit_boosts" in body:
+            kwargs["limit_boosts"] = body.get("limit_boosts")
         for key in budget.BUDGET_FIELDS:
             if key in body:
                 kwargs[key] = body.get(key)

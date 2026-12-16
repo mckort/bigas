@@ -6,6 +6,8 @@ reason the agent can act on.
 """
 from __future__ import annotations
 
+import math
+import time
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from typing import Any, Dict, Iterable, List, Optional
@@ -95,6 +97,9 @@ LIMIT_WINDOWS = {
     "approval_requests_per_day": 86400,
 }
 
+# Temporary Outside-agent raises last this many hours, then fall back to permanent overrides.
+LIMIT_BOOST_HOURS = 24
+
 
 @dataclass
 class Decision:
@@ -109,12 +114,50 @@ class Decision:
         return self.outcome == ALLOW
 
 
-def level_limits(agent: Dict[str, Any]) -> Dict[str, int]:
+def permanent_level_limits(agent: Dict[str, Any]) -> Dict[str, int]:
+    """Level defaults plus permanent overrides — ignores temporary boosts."""
     level = LEVELS.get(agent.get("level") or "", {})
     limits = dict(level.get("limits") or {})
     for key, value in (agent.get("limits") or {}).items():
         if key in LIMIT_WINDOWS and isinstance(value, int) and value >= 0:
             limits[key] = value
+    return limits
+
+
+def active_limit_boost(boost: Any, now: Optional[float] = None) -> Optional[Dict[str, Any]]:
+    """Return ``{max, until}`` when the boost is still in force, else None."""
+    if not isinstance(boost, dict):
+        return None
+    until = boost.get("until")
+    max_v = boost.get("max")
+    # bool subclasses int, so isinstance(True, int) is true. Reject it before
+    # treating True as a timestamp or a max of 1.
+    if isinstance(until, bool) or isinstance(max_v, bool):
+        return None
+    if not isinstance(until, (int, float)) or not isinstance(max_v, int) or max_v < 0:
+        return None
+    try:
+        until_f = float(until)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    # NaN and inf compare false against `until <= now`, which would never expire.
+    if not math.isfinite(until_f):
+        return None
+    ts = time.time() if now is None else now
+    if until_f <= ts:
+        return None
+    return {"max": max_v, "until": until_f}
+
+
+def level_limits(agent: Dict[str, Any], now: Optional[float] = None) -> Dict[str, int]:
+    limits = permanent_level_limits(agent)
+    ts = time.time() if now is None else now
+    for key, boost in (agent.get("limit_boosts") or {}).items():
+        if key not in LIMIT_WINDOWS:
+            continue
+        active = active_limit_boost(boost, ts)
+        if active is not None:
+            limits[key] = active["max"]
     return limits
 
 

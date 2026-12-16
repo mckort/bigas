@@ -5,6 +5,7 @@
     python -m bigas.gateway explain grok-growth
     python -m bigas.gateway level grok-growth operate
     python -m bigas.gateway limit grok-growth proposals_per_day 40
+    python -m bigas.gateway limit grok-growth proposals_per_day 200 --for 24h
     python -m bigas.gateway pause grok-growth        # or: resume
     python -m bigas.gateway new-token grok-growth
     python -m bigas.gateway remove grok-growth
@@ -72,6 +73,13 @@ def main(argv=None) -> int:
     p.add_argument("name")
     p.add_argument("key", choices=sorted(policy.LIMIT_WINDOWS))
     p.add_argument("value", nargs="?", default=None, help="Whole number, or omit to use the level default")
+    p.add_argument(
+        "--for",
+        dest="boost_for",
+        choices=("24h",),
+        default=None,
+        help="Temporary raise only (24h), then revert to the permanent override or level default",
+    )
     for cmd in ("pause", "resume", "remove", "new-token"):
         p = sub.add_parser(cmd)
         p.add_argument("name")
@@ -146,19 +154,34 @@ def main(argv=None) -> int:
             agent = gw.get_agent(args.name)
             if not agent:
                 raise gw.GatewayError(f"No agent called {args.name}.")
-            limits = dict(agent.get("limits") or {})
-            if args.value is None:
-                limits.pop(args.key, None)
-            else:
-                # Pass the text through so a bad value raises GatewayError.
-                limits[args.key] = args.value
-            agent = gw.update_agent(args.name, limits=limits)
-            effective = policy.level_limits(agent)
             label = policy.LIMIT_LABELS[args.key]
-            if args.value is None:
-                print(f"{agent['id']}: {label} back to level default ({effective.get(args.key)}).")
+            if args.boost_for:
+                if args.value is None:
+                    raise gw.GatewayError(
+                        "Temporary raise needs a value, for example: "
+                        "limit NAME proposals_per_day 200 --for 24h"
+                    )
+                agent = gw.apply_limit_boosts(args.name, {args.key: args.value}, hours=policy.LIMIT_BOOST_HOURS)
+                effective = policy.level_limits(agent)
+                until = (agent.get("limit_boosts") or {}).get(args.key, {}).get("until")
+                until_txt = _when(until) if until else "?"
+                print(
+                    f"{agent['id']}: {label} raised to {effective.get(args.key)} until {until_txt} "
+                    f"(then back to permanent {policy.permanent_level_limits(agent).get(args.key)})."
+                )
             else:
-                print(f"{agent['id']}: {label} set to {effective.get(args.key)}.")
+                limits = dict(agent.get("limits") or {})
+                if args.value is None:
+                    limits.pop(args.key, None)
+                else:
+                    # Pass the text through so a bad value raises GatewayError.
+                    limits[args.key] = args.value
+                agent = gw.update_agent(args.name, limits=limits)
+                effective = policy.level_limits(agent)
+                if args.value is None:
+                    print(f"{agent['id']}: {label} back to level default ({effective.get(args.key)}).")
+                else:
+                    print(f"{agent['id']}: {label} set to {effective.get(args.key)}.")
         elif args.cmd in ("pause", "resume"):
             gw.update_agent(args.name, suspended=args.cmd == "pause")
             print(f"{args.name} {'paused' if args.cmd == 'pause' else 'resumed'}.")

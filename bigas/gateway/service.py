@@ -11,6 +11,7 @@ import copy
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -396,6 +397,99 @@ def _normalize_limit_overrides(raw: Any) -> Dict[str, int]:
     return out
 
 
+def _parse_limit_max(key: str, value: Any) -> int:
+    if isinstance(value, bool):
+        raise GatewayError(f"{key} must be a whole number.")
+    # int(20.5) is 20. Reject fractional numbers instead of truncating them.
+    if isinstance(value, float) and not value.is_integer():
+        raise GatewayError(f"{key} must be a whole number.")
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise GatewayError(f"{key} must be a whole number.") from exc
+    if number < 0:
+        raise GatewayError(f"{key} must be 0 or more.")
+    return number
+
+
+def _prune_expired_boosts(
+    boosts: Optional[Dict[str, Any]], now: Optional[float] = None
+) -> Dict[str, Dict[str, Any]]:
+    """Drop expired or malformed temporary boosts."""
+    ts = time.time() if now is None else now
+    out: Dict[str, Dict[str, Any]] = {}
+    for key, boost in (boosts or {}).items():
+        if key not in policy.LIMIT_WINDOWS:
+            continue
+        active = policy.active_limit_boost(boost, ts)
+        if active is not None:
+            out[key] = active
+    return out
+
+
+def _normalize_limit_boost_patch(
+    raw: Any, *, now: Optional[float] = None, hours: int = policy.LIMIT_BOOST_HOURS
+) -> Tuple[Dict[str, Dict[str, Any]], set[str]]:
+    """Validate a boost patch.
+
+    Returns ``(updates, clear_keys)``. ``null`` / ``""`` and an already-expired
+    ``until`` clear that key. Omit a key to leave the stored boost alone.
+    """
+    if raw is None:
+        return {}, set()
+    if not isinstance(raw, dict):
+        raise GatewayError(
+            "limit_boosts must be an object, for example {\"proposals_per_day\": 200}."
+        )
+    if hours <= 0:
+        raise GatewayError("boost hours must be greater than 0.")
+    ts = time.time() if now is None else now
+    until = ts + (hours * 3600)
+    out: Dict[str, Dict[str, Any]] = {}
+    clear: set[str] = set()
+    for key, value in raw.items():
+        if key not in policy.LIMIT_WINDOWS:
+            raise GatewayError(
+                f"Unknown limit {key}. Use: {', '.join(sorted(policy.LIMIT_WINDOWS))}."
+            )
+        if value is None or value == "":
+            clear.add(key)
+            continue
+        if isinstance(value, dict):
+            max_v = _parse_limit_max(key, value.get("max"))
+            raw_until = value.get("until")
+            if raw_until is None:
+                out[key] = {"max": max_v, "until": until}
+                continue
+            if isinstance(raw_until, bool):
+                raise GatewayError(f"{key} until must be a unix timestamp.")
+            try:
+                until_v = float(raw_until)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise GatewayError(f"{key} until must be a unix timestamp.") from exc
+            if not math.isfinite(until_v):
+                raise GatewayError(f"{key} until must be a unix timestamp.")
+            # A timestamp already in the past clears that boost instead of
+            # leaving the previous one running.
+            if until_v <= ts:
+                clear.add(key)
+                continue
+            out[key] = {"max": max_v, "until": until_v}
+        else:
+            out[key] = {"max": _parse_limit_max(key, value), "until": until}
+    return out, clear
+
+
+def apply_limit_boosts(
+    agent_id: str,
+    values: Dict[str, Any],
+    *,
+    hours: int = policy.LIMIT_BOOST_HOURS,
+) -> Dict[str, Any]:
+    """Raise one or more limits temporarily; permanent overrides stay unchanged."""
+    return update_agent(agent_id, limit_boosts=values, limit_boost_hours=hours)
+
+
 def update_agent(agent_id: str, **changes: Any) -> Dict[str, Any]:
     agent = _require_agent(agent_id)
     if changes.get("level") is not None:
@@ -410,6 +504,31 @@ def update_agent(agent_id: str, **changes: Any) -> Dict[str, Any]:
         # Replace the whole override map. null clears every override.
         # Omit a key (or pass null for that key) to use the level default.
         agent["limits"] = _normalize_limit_overrides(changes["limits"])
+        # Permanent save clears every temporary boost so the two cannot fight.
+        agent["limit_boosts"] = {}
+    if "limit_boosts" in changes:
+        hours = changes.get("limit_boost_hours", policy.LIMIT_BOOST_HOURS)
+        try:
+            hours = int(hours)
+        except (TypeError, ValueError) as exc:
+            raise GatewayError("boost hours must be a whole number.") from exc
+        raw_boosts = changes["limit_boosts"]
+        if raw_boosts is None:
+            agent["limit_boosts"] = {}
+        else:
+            if not isinstance(raw_boosts, dict):
+                raise GatewayError(
+                    "limit_boosts must be an object, for example {\"proposals_per_day\": 200}."
+                )
+            now = time.time()
+            boosts = _prune_expired_boosts(agent.get("limit_boosts"), now)
+            patch, clear_keys = _normalize_limit_boost_patch(raw_boosts, now=now, hours=hours)
+            for key in clear_keys:
+                boosts.pop(key, None)
+            boosts.update(patch)
+            agent["limit_boosts"] = boosts
+    else:
+        agent["limit_boosts"] = _prune_expired_boosts(agent.get("limit_boosts"))
     if changes.get("suspended") is not None:
         agent["suspended"] = bool(changes["suspended"])
         if agent["suspended"]:
@@ -1192,17 +1311,29 @@ def agent_view(agent: Dict[str, Any], tool_names: Optional[List[str]] = None) ->
     used = _used(agent)
     level_defaults = dict(level.get("limits") or {})
     overrides = agent.get("limits") or {}
-    out["limits"] = [
-        {
-            "key": k,
-            "label": policy.LIMIT_LABELS[k],
-            "used": used.get(k, 0),
-            "max": v,
-            "default": level_defaults.get(k, v),
-            "overridden": k in overrides,
-        }
-        for k, v in policy.level_limits(agent).items()
-    ]
+    permanent = policy.permanent_level_limits(agent)
+    now = time.time()
+    boosts = _prune_expired_boosts(agent.get("limit_boosts"), now)
+    # Persist pruned boosts so expired rows do not linger after a cockpit load.
+    if boosts != (agent.get("limit_boosts") or {}):
+        agent["limit_boosts"] = boosts
+        _save_agent(agent)
+    out["limits"] = []
+    for k, v in policy.level_limits(agent, now).items():
+        active = policy.active_limit_boost(boosts.get(k), now)
+        out["limits"].append(
+            {
+                "key": k,
+                "label": policy.LIMIT_LABELS[k],
+                "used": used.get(k, 0),
+                "max": v,
+                "default": level_defaults.get(k, v),
+                "permanent_max": permanent.get(k, v),
+                "overridden": k in overrides,
+                "boosted": active is not None,
+                "boost_until": active["until"] if active else None,
+            }
+        )
     if tool_names is not None:
         out["tools"] = policy.explain(agent, tool_names)
     out["budget"] = budget_info

@@ -10,6 +10,7 @@ import {
   removeGatewayAgent,
   updateGatewayAgent,
 } from '../lib/api'
+import { boostLimitsPayload, permanentLimitsPayload } from '../lib/agentLimitDraft'
 
 // Outside agents (Grok and other MCP clients) and their approval requests.
 // Renders nothing when the gateway is off, so installs without it see no change.
@@ -875,7 +876,17 @@ function AgentMonthlyBudget({ agent, busy, onSave }) {
   )
 }
 
-function AgentLimits({ limits, busy, onSave }) {
+function formatBoostUntil(until) {
+  if (until == null || !Number.isFinite(Number(until))) return ''
+  const d = new Date(Number(until) * 1000)
+  if (Number.isNaN(d.getTime())) return ''
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const today = new Date()
+  if (d.toDateString() === today.toDateString()) return `until ${time}`
+  return `until ${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`
+}
+
+function AgentLimits({ limits, busy, onSave, onBoost }) {
   const [draft, setDraft] = useState(() =>
     Object.fromEntries((limits || []).map((l) => [l.key, String(l.max)]))
   )
@@ -896,28 +907,46 @@ function AgentLimits({ limits, busy, onSave }) {
     setError('')
   }
 
-  const save = () => {
-    const payload = {}
+  const parseDraft = () => {
+    const values = {}
     for (const row of limits) {
       const raw = (draft[row.key] ?? '').trim()
       if (raw === '') continue
       const n = Number(raw)
       if (!Number.isInteger(n) || n < 0) {
         setError(`${row.label} must be a whole number, 0 or more.`)
-        return
+        return null
       }
-      // Only send overrides that differ from the level default; omit = use default.
-      if (n !== row.default) payload[row.key] = n
+      values[row.key] = n
+    }
+    return values
+  }
+
+  const save = () => {
+    const values = parseDraft()
+    if (!values) return
+    setError('')
+    onSave(permanentLimitsPayload(limits, values))
+  }
+
+  const boost = () => {
+    const values = parseDraft()
+    if (!values) return
+    const payload = boostLimitsPayload(limits, values)
+    if (!Object.keys(payload).length) {
+      setError('Change a max above the saved permanent value to raise it for 24 hours.')
+      return
     }
     setError('')
-    onSave(payload)
+    onBoost(payload)
   }
 
   return (
     <div>
       <h4 className="text-sm font-medium mb-1">Today&apos;s limits</h4>
       <p className="text-xs text-muted mb-2">
-        Defaults follow the access level. Change a max to override for this agent only.
+        Defaults follow the access level. Save permanently, or raise for 24 hours without changing the
+        saved custom/default.
       </p>
       <ul className="text-sm space-y-2">
         {limits.map((l) => (
@@ -926,6 +955,14 @@ function AgentLimits({ limits, busy, onSave }) {
               {l.label}
               {l.overridden ? (
                 <span className="ml-1 text-[11px] text-amber-700 dark:text-amber-300">(custom)</span>
+              ) : null}
+              {l.boosted ? (
+                <span
+                  className="ml-1 text-[11px] text-sky-700 dark:text-sky-300"
+                  title={formatBoostUntil(l.boost_until)}
+                >
+                  (24h{l.boost_until ? ` ${formatBoostUntil(l.boost_until)}` : ''})
+                </span>
               ) : null}
             </span>
             <span className="flex items-center gap-2">
@@ -956,9 +993,14 @@ function AgentLimits({ limits, busy, onSave }) {
       </ul>
       {error ? <p className="text-sm text-red-600 dark:text-red-400 mt-2">{error}</p> : null}
       {dirty ? (
-        <button type="button" className="btn-secondary text-sm mt-2" disabled={busy} onClick={save}>
-          Save limits
-        </button>
+        <div className="flex flex-wrap gap-2 mt-2">
+          <button type="button" className="btn-secondary text-sm" disabled={busy} onClick={save}>
+            Save limits
+          </button>
+          <button type="button" className="btn-ghost text-sm" disabled={busy} onClick={boost}>
+            Raise for 24 hours
+          </button>
+        </div>
       ) : null}
     </div>
   )
@@ -1025,6 +1067,9 @@ function AgentManager({ agentId, levels, catalog, onChanged, onRemoved, showToas
         limits={agent.limits || []}
         busy={busy}
         onSave={(limits) => change({ limits }, `Limits updated for ${agent.name}`)}
+        onBoost={(limit_boosts) =>
+          change({ limit_boosts }, `24h limit raise set for ${agent.name}`)
+        }
       />
 
       <AgentMonthlyBudget
