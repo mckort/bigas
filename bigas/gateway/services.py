@@ -191,8 +191,15 @@ CATALOG: Dict[str, ServiceDefinition] = {
         "x_twitter",
         "X (Twitter)",
         "global",
-        _s(),
-        _s("generate_weekly_x_post", "draft_external_publish", "publish_external_channel"),
+        _s("list_social_posts"),
+        _s(
+            "generate_weekly_x_post",
+            "draft_external_publish",
+            "publish_external_channel",
+            "create_social_post",
+            "schedule_social_post",
+            "update_social_post",
+        ),
     ),
     "devto": ServiceDefinition(
         "devto",

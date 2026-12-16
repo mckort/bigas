@@ -90,6 +90,20 @@ Look, Propose and Operate are still **presets**, but the gateway enforces a matr
 - **Accounted** stays Off with copy that the gateway does not proxy books yet.
 - **Cursor implement** — at **Operate** preset, outside agents get **Write** when the **development** module is active, `CURSOR_API_KEY` is set, and the optional monthly Cursor run cap (`monthly_cursor_runs_limit`) is not exceeded. `gateway_whoami` reports the **effective** mode (Write may show as Off when any prerequisite is missing). Moving a card into **In Progress (AI)** via `update_ticket` (or `run_up_next` auto-advance) requires Cursor implement on Write; the mapped GitHub repo for that portfolio key must exist in `bigas.portfolio.yaml`.
 
+### X queued posts (`/social-posts`)
+
+Outside agents with **X (Twitter)** on **Write** and **Propose** or **Operate** on a project can queue and edit scheduled X posts without the owner access key:
+
+| Tool | Tier | Notes |
+|---|---|---|
+| `list_social_posts` | Look | Lists `x` posts for `allowed_projects` only (optional `project_key`; `limit` 1–200, default 50). |
+| `create_social_post` / `schedule_social_post` | Propose | New row in `scheduled` or `paused`; does not publish live. |
+| `update_social_post` | Propose | Edit `text` / `scheduled_at` or set `scheduled`, `paused`, `cancelled` on `x` rows already scheduled or paused. |
+
+`scheduled_at` on create, and on outside-agent updates, must be an ISO-8601 timestamp. Outside agents cannot override `account` (the project handle is used) or list, queue, or edit a `channel` other than `x`.
+
+`seed_social_posts` and `post_scheduled_social` stay owner-only (catalog seed and cron publish). `publish_external_channel` remains **Act** / irreversible.
+
 ## Approvals
 
 When an outside agent calls a tool that needs you — an Act tool on an Operate project, or an irreversible or financial tool whose project level and service Write mode allow it — Bigas stores the call exactly as sent and answers the agent at once with an `approval_id`. You see the request at the top of **Needs you**, with the agent's reason (agents can add an `_intent` argument), what it will send, and **Approve and run** or **Deny**. Discord gets a short message if `DISCORD_WEBHOOK_URL_GATEWAY` (or the Chief of Staff or Product webhook) is set.

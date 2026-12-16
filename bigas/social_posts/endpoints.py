@@ -3,29 +3,27 @@ from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
 
-from bigas.access import (
-    is_valid_mcp_credential,
-    provided_mcp_credential,
-    unauthorized_response,
-    verify_scheduled_task_auth,
-)
+from bigas.access import verify_scheduled_task_auth
 from bigas.chat.auth import require_chat_auth
 from bigas.social_posts.catalog import valid_series_name
+from bigas.social_posts.gateway_auth import (
+    agent_created_by,
+    deny_if_project_forbidden,
+    filter_posts_for_agent,
+    require_owner_mcp_only,
+    require_owner_mcp_or_outside_agent,
+    validate_outside_status,
+    validate_text_length,
+)
 from bigas.social_posts.models import SOCIAL_POST_STATUSES
-from bigas.social_posts.service import SocialPostsError, SocialPostsService
+from bigas.social_posts.service import SocialPostsError, SocialPostsService, require_scheduled_at
+from bigas.tickets.claims import current_gateway_agent, is_outside_gateway_agent
 
 social_posts_bp = Blueprint("social_posts_bp", __name__)
 
 
 def _service() -> SocialPostsService:
     return SocialPostsService()
-
-
-def _require_mcp_owner():
-    """Owner access key required even when BIGAS_ACCESS_MODE is open."""
-    if not is_valid_mcp_credential(provided_mcp_credential()):
-        return unauthorized_response({"detail": "Invalid or missing access key"})
-    return None
 
 
 def _reject_series(series: str):
@@ -239,7 +237,7 @@ def post_scheduled_social_tool():
 @social_posts_bp.route("/mcp/tools/seed_social_posts", methods=["POST"])
 def seed_social_posts_tool():
     """Load a versioned catalog series into the /social-posts queue (owner access key)."""
-    denied = _require_mcp_owner()
+    denied = require_owner_mcp_only()
     if denied is not None:
         return denied
     body = request.get_json(silent=True) or {}
@@ -257,40 +255,153 @@ def seed_social_posts_tool():
 
 @social_posts_bp.route("/mcp/tools/list_social_posts", methods=["POST"])
 def list_social_posts_tool():
-    """List queued social posts (owner access key). Does not publish."""
-    denied = _require_mcp_owner()
+    """List queued social posts. Owner key or outside agent (scoped). Does not publish."""
+    denied = require_owner_mcp_or_outside_agent()
     if denied is not None:
         return denied
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
         body = {}
+    agent = current_gateway_agent()
+    outside = is_outside_gateway_agent(agent)
     project_key = str(body.get("project_key") or "").strip().upper() or None
     channel = str(body.get("channel") or "").strip().lower() or None
     status = str(body.get("status") or "").strip().lower() or None
     bad_status = _reject_status(status)
     if bad_status is not None:
         return bad_status
+    if outside:
+        if project_key:
+            forbidden = deny_if_project_forbidden(agent, project_key, write=False)
+            if forbidden is not None:
+                return forbidden
+        # x_twitter Write lists X only, even when the caller omits channel or names another.
+        if channel and channel != "x":
+            return jsonify({"ok": False, "error": "channel must be x"}), 400
+        channel = "x"
+        try:
+            limit = int(body.get("limit", 50))
+        except (TypeError, ValueError):
+            limit = 50
+        limit = max(1, min(200, limit))
+    else:
+        limit = None
     posts = _service().list_posts(
         project_key=project_key,
         channel=channel,
         status=status,
         ensure_catalog=False,
     )
+    if outside:
+        posts = filter_posts_for_agent(posts, agent)
+        if limit is not None:
+            posts = posts[:limit]
     return jsonify({"ok": True, "count": len(posts), "posts": posts})
 
 
-@social_posts_bp.route("/mcp/tools/update_social_post", methods=["POST"])
-def update_social_post_tool():
-    """Edit or cancel/pause a queued social post (owner access key). Does not publish."""
-    denied = _require_mcp_owner()
+def _create_social_post_handler():
+    """Create a queued social post (owner or outside agent). Does not publish."""
+    denied = require_owner_mcp_or_outside_agent()
     if denied is not None:
         return denied
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
         body = {}
+    agent = current_gateway_agent()
+    outside = is_outside_gateway_agent(agent)
+    project_key = str(body.get("project_key") or "").strip().upper()
+    if outside:
+        forbidden = deny_if_project_forbidden(agent, project_key, write=True)
+        if forbidden is not None:
+            return forbidden
+    text_err = validate_text_length(str(body.get("text") or ""))
+    if text_err:
+        return jsonify({"ok": False, "error": text_err}), 400
+    try:
+        scheduled_at = require_scheduled_at(
+            body.get("scheduled_at"),
+            empty_message="scheduled_at is required",
+        )
+    except SocialPostsError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    status = str(body.get("status") or "scheduled").strip().lower()
+    if outside:
+        st_err = validate_outside_status(status, required=False)
+        if st_err:
+            return jsonify({"ok": False, "error": st_err}), 400
+        if status not in {"scheduled", "paused"}:
+            return jsonify({"ok": False, "error": "status must be scheduled or paused"}), 400
+    else:
+        bad_status = _reject_status(status)
+        if bad_status is not None:
+            return bad_status
+    channel = str(body.get("channel") or "x").strip().lower() or "x"
+    if outside and channel != "x":
+        return jsonify({"ok": False, "error": "channel must be x"}), 400
+    created_by = agent_created_by(agent) if outside else None
+    account = None if outside else (str(body.get("account") or "").strip() or None)
+    try:
+        row = _service().create_post(
+            project_key=project_key,
+            text=str(body.get("text") or ""),
+            scheduled_at=scheduled_at,
+            channel=channel,
+            status=status,
+            created_by=created_by,
+            account=account,
+        )
+    except SocialPostsError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"ok": True, "post": row})
+
+
+@social_posts_bp.route("/mcp/tools/create_social_post", methods=["POST"])
+def create_social_post_tool():
+    """Schedule a new social post on the /social-posts queue. Does not publish."""
+    return _create_social_post_handler()
+
+
+@social_posts_bp.route("/mcp/tools/schedule_social_post", methods=["POST"])
+def schedule_social_post_tool():
+    """Alias for create_social_post (queued X post)."""
+    return _create_social_post_handler()
+
+
+@social_posts_bp.route("/mcp/tools/update_social_post", methods=["POST"])
+def update_social_post_tool():
+    """Edit or cancel/pause a queued social post. Does not publish."""
+    denied = require_owner_mcp_or_outside_agent()
+    if denied is not None:
+        return denied
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        body = {}
+    agent = current_gateway_agent()
+    outside = is_outside_gateway_agent(agent)
     post_id = str(body.get("post_id") or "").strip()
     if not post_id:
         return jsonify({"ok": False, "error": "post_id is required"}), 400
+    svc = _service()
+    if outside:
+        try:
+            existing = svc.get_post(post_id)
+        except SocialPostsError:
+            return jsonify({"ok": False, "error": "Post not found"}), 404
+        forbidden = deny_if_project_forbidden(
+            agent, str(existing.get("project_key") or ""), write=True
+        )
+        if forbidden is not None:
+            # 403 vs 404 would confirm that this post_id exists on another project.
+            if forbidden[1] == 403:
+                return jsonify({"ok": False, "error": "Post not found"}), 404
+            return forbidden
+        fields = {k: body[k] for k in ("text", "status", "scheduled_at") if k in body}
+        try:
+            row = svc.update_post_for_outside_agent(post_id, fields)
+        except SocialPostsError as exc:
+            status = 404 if "not found" in str(exc).lower() else 400
+            return jsonify({"ok": False, "error": str(exc)}), status
+        return jsonify({"ok": True, "post": row})
     fields = {
         k: body[k]
         for k in (
@@ -323,7 +434,7 @@ def update_social_post_tool():
             return bad_status
         fields["status"] = str(fields["status"]).strip().lower()
     try:
-        row = _service().update_post(post_id, fields)
+        row = svc.update_post(post_id, fields)
     except SocialPostsError as exc:
         status = 404 if "not found" in str(exc).lower() else 400
         return jsonify({"ok": False, "error": str(exc)}), status

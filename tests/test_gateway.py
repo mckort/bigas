@@ -151,6 +151,28 @@ def test_safety_tagged_tools_hold_at_operate_with_write(tool):
     assert d.code == "approval_required_safety_tier"
 
 
+def test_social_post_tools_visible_with_x_twitter_write():
+    agent = _agent("propose", projects={"MYL": "propose"})
+    agent["services"] = {
+        **gw_services.preset_services_for_level("propose"),
+        "x_twitter": gw_services.SERVICE_WRITE,
+    }
+    assert policy.tool_visible(agent, "list_social_posts")
+    assert policy.tool_visible(agent, "create_social_post")
+    assert policy.tool_visible(agent, "update_social_post")
+    assert not policy.tool_visible(agent, "seed_social_posts")
+
+    look = _agent("look", projects={"MYL": "look"})
+    look["services"] = {
+        **gw_services.preset_services_for_level("look"),
+        "x_twitter": gw_services.SERVICE_READ,
+    }
+    assert policy.tool_visible(look, "list_social_posts")
+    assert not policy.tool_visible(look, "create_social_post")
+    d = policy.decide(look, "create_social_post", arguments={"project_key": "MYL"})
+    assert d.outcome == policy.DENY
+
+
 def test_ads_write_tools_require_financial_tag():
     for sid, defn in gw_services.CATALOG.items():
         if not sid.endswith("_ads"):

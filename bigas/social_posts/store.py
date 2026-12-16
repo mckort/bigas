@@ -65,6 +65,13 @@ class MemorySocialPostStore:
             row = self._posts.get((post_id or "").strip())
             return dict(row) if row else None
 
+    def stored_channel(self, post_id: str) -> Optional[str]:
+        """Channel as stored, before ``normalize_post`` rewrites unknown values to ``x``."""
+        row = self.get_post(post_id)
+        if not row:
+            return None
+        return str(row.get("channel") or "").strip().lower()
+
     def put_post(self, row: Dict[str, Any]) -> Dict[str, Any]:
         norm = normalize_post(row)
         if not norm:
@@ -196,6 +203,14 @@ class FirestoreSocialPostStore:
         if not snap.exists:
             return None
         return normalize_post(snap.to_dict())
+
+    def stored_channel(self, post_id: str) -> Optional[str]:
+        """Channel as stored, before ``normalize_post`` rewrites unknown values to ``x``."""
+        snap = self._posts.document((post_id or "").strip()).get()
+        if not snap.exists:
+            return None
+        data = snap.to_dict() or {}
+        return str(data.get("channel") or "").strip().lower()
 
     def put_post(self, row: Dict[str, Any]) -> Dict[str, Any]:
         norm = normalize_post(row)
