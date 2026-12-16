@@ -202,7 +202,7 @@ Before changing a card, outside agents should call **`claim_ticket`** (Propose t
 
 When Up next pauses at Description/Design approval on open questions, that is not “wait forever for a human”: the agent should answer what it can (comment + clear/resolve the questions), escalate only product/spend/irreversible owner decisions via Needs you / `_intent`, then advance so the card continues toward Implement and a ready-to-merge PR.
 
-Internal AI column triggers (Research, Design, Implement) claim as `bigas-internal-worker` without changing the card's assignee, and skip when an external agent already holds the lock. The board shows a lock badge; the ticket detail modal includes **Force release** for the board owner.
+Internal AI column triggers (Research, Design, Implement) claim as `bigas-internal-worker` without changing the card's assignee. When an Outside Agent already holds the lock (typical after auto-claim on `comment_ticket` / `update_ticket` before moving into an AI column), the worker **overtakes** that lease so Cursor still starts. Owner leases and an active worker claim still block. The board shows a lock badge; the ticket detail modal includes **Force release** for the board owner.
 
 Default lease: **2 hours** (`BIGAS_TICKET_CLAIM_TTL_SECONDS`, default 7200). Expired claims can be taken over; the event is stored on the card's `claim_audit` trail.
 

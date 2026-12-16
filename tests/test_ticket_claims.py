@@ -171,6 +171,45 @@ def test_automation_claim_keeps_assignee():
     assert released.get("assignee", {}).get("id") == "marcus"
 
 
+def test_automation_claim_overtakes_outside_agent():
+    """BIG-350: Claude auto-claim before AI status move must not skip Cursor."""
+    from bigas.tickets.claims import finish_automation_claim, try_automation_claim
+
+    store = get_ticket_store()
+    board = store.create_board("dev-user", name="Bigas", project_key="BIG")
+    store.create_ticket(
+        board["board_id"],
+        title="Outside agent drove card",
+        key="BIG-950",
+        assignee={"type": "agent", "id": "claude", "display_name": "Claude"},
+    )
+    svc = TicketClaimService()
+    svc.claim("BIG-950", claimer_id="claude", ttl_seconds=7200)
+    assert store.get_ticket_by_key("BIG-950").get("claimed_by") == "claude"
+
+    ok, reason = try_automation_claim("BIG-950")
+    assert ok, reason
+    ticket = store.get_ticket_by_key("BIG-950")
+    assert ticket.get("claimed_by") == "bigas-internal-worker"
+    assert ticket.get("assignee", {}).get("id") == "claude"
+    events = [row.get("event") for row in ticket.get("claim_audit") or []]
+    assert "automation_claim_overtake" in events
+    finish_automation_claim("BIG-950")
+
+
+def test_automation_claim_does_not_overtake_owner():
+    from bigas.tickets.claims import try_automation_claim
+
+    store = get_ticket_store()
+    _seed_ticket(store, "BIG-951")
+    TicketClaimService().claim("BIG-951", claimer_id="owner-key", ttl_seconds=7200)
+
+    ok, reason = try_automation_claim("BIG-951")
+    assert not ok
+    assert "owner-key" in reason
+    assert store.get_ticket_by_key("BIG-951").get("claimed_by") == "owner-key"
+
+
 def test_conflict_message_omits_blank_expiry():
     from bigas.tickets.claims import _conflict_message
 
