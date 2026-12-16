@@ -127,7 +127,7 @@ def prepare_deploy_endpoint():
     Versioned prepare deploy: merge staging-x.y.z onto main, then risk-check.
 
     Outside agents only (Operate on project, Deploy / sites Write). Request JSON:
-      {"project_key": "MYL", "version": "0.12.0"}  # version optional (default board release)
+      {"project_key": "ACME", "version": "0.12.0"}  # version optional (default board release)
     """
     from bigas.resources.devops.gateway_release import (
         GatewayReleaseError,
@@ -158,7 +158,7 @@ def get_deploy_risk_report_endpoint():
     Read the production risk report for a prepared deploy (after prepare_deploy).
 
     Request JSON:
-      {"project_key": "MYL", "release_pr_number": 99}  # PR number optional when unambiguous
+      {"project_key": "ACME", "release_pr_number": 99}  # PR number optional when unambiguous
     """
     from bigas.resources.devops.gateway_release import (
         GatewayReleaseError,
@@ -196,7 +196,7 @@ def confirm_deploy_endpoint():
     Deploy main to production for a prepared release (yes on prepare confirm).
 
     Request JSON:
-      {"project_key": "MYL", "release_pr_number": 99}
+      {"project_key": "ACME", "release_pr_number": 99}
     """
     from bigas.resources.devops.gateway_release import (
         GatewayReleaseError,
@@ -234,7 +234,7 @@ def cancel_deploy_endpoint():
     Cancel a prepared deploy without shipping (no / close release PR).
 
     Request JSON:
-      {"project_key": "MYL", "release_pr_number": 99, "reason": "optional note"}
+      {"project_key": "ACME", "release_pr_number": 99, "reason": "optional note"}
     """
     from bigas.resources.devops.gateway_release import (
         GatewayReleaseError,
