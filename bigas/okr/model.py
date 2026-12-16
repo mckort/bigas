@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import uuid
 from datetime import datetime, timezone
@@ -98,6 +99,8 @@ def normalize_progress_point(raw: Any) -> Optional[Dict[str, Any]]:
         value = float(raw.get("value"))
     except (TypeError, ValueError):
         return None
+    if not math.isfinite(value):
+        return None
     source = str(raw.get("source") or "").strip().lower()
     if source and source not in KR_SOURCES:
         source = "unknown"
@@ -129,6 +132,8 @@ def append_kr_progress(
         numeric = float(value)
     except (TypeError, ValueError):
         return kr
+    if not math.isfinite(numeric):
+        return kr
     stamp = str(at or "").strip() or _utcnow().isoformat()
     src = str(source or kr.get("source") or "").strip().lower()
     if src and src not in KR_SOURCES:
@@ -139,6 +144,36 @@ def append_kr_progress(
         history = history[-KR_PROGRESS_HISTORY_CAP:]
     kr["progress_history"] = history
     return kr
+
+
+def _history_tail_key(
+    history: Sequence[Dict[str, Any]],
+) -> Optional[tuple[str, float]]:
+    if not history:
+        return None
+    last = history[-1]
+    return (last["at"], last["value"])
+
+
+def _merge_progress_histories(
+    old_hist: Sequence[Dict[str, Any]],
+    new_hist: Sequence[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Union two series by measurement time and keep the newest window.
+
+    At KR_PROGRESS_HISTORY_CAP both sides have the same length, so a longer
+    list cannot tell which side recorded the newer points.
+    """
+    seen = {(point["at"], point["value"]) for point in old_hist}
+    combined = list(old_hist)
+    for point in new_hist:
+        key = (point["at"], point["value"])
+        if key in seen:
+            continue
+        seen.add(key)
+        combined.append(point)
+    combined.sort(key=lambda point: point["at"])
+    return normalize_progress_history(combined)
 
 
 def merge_key_results_progress(
@@ -153,15 +188,16 @@ def merge_key_results_progress(
         old = by_id.get(str(item.get("id") or ""))
         old_hist = normalize_progress_history((old or {}).get("progress_history"))
         new_hist = normalize_progress_history(item.get("progress_history"))
-        # Prefer the longer series (engine may have already appended).
-        if len(old_hist) > len(new_hist):
-            merged = list(old_hist)
-            old_keys = {(p["at"], p["value"]) for p in old_hist}
-            for point in new_hist:
-                key = (point["at"], point["value"])
-                if key not in old_keys:
-                    merged.append(point)
-            new_hist = normalize_progress_history(merged)
+        # Longer series wins. At the cap both are the same length, so also
+        # merge when the tails differ — a stale client payload must not drop
+        # measurements recorded since it was fetched.
+        tails_differ = (
+            bool(old_hist)
+            and bool(new_hist)
+            and _history_tail_key(old_hist) != _history_tail_key(new_hist)
+        )
+        if len(old_hist) > len(new_hist) or tails_differ:
+            new_hist = _merge_progress_histories(old_hist, new_hist)
         elif not new_hist and old_hist:
             new_hist = old_hist
         item["progress_history"] = new_hist
@@ -173,15 +209,28 @@ def merge_key_results_progress(
             current_changed = _as_float(item.get("current")) != _as_float(
                 old.get("current")
             )
+            updated_changed = str(item.get("updated_at") or "").strip() != str(
+                old.get("updated_at") or ""
+            ).strip()
             # Manual measurement only. Pulse/engine already appended via
-            # apply_current_updates — skip if last point matches this stamp.
+            # apply_current_updates — skip when the last point is this
+            # stamp and value. An unchanged updated_at is the previous
+            # measurement time, not the time of this one.
             if signed_changed or current_changed:
-                stamp = (
-                    str(item.get("signed_off_at") or "").strip()
-                    if signed_changed
-                    else str(item.get("updated_at") or "").strip()
-                ) or _utcnow().isoformat()
-                already = bool(new_hist) and new_hist[-1]["at"] == stamp
+                if signed_changed:
+                    stamp = str(item.get("signed_off_at") or "").strip()
+                elif updated_changed:
+                    stamp = str(item.get("updated_at") or "").strip()
+                else:
+                    stamp = ""
+                stamp = stamp or _utcnow().isoformat()
+                current_value = _as_float(item.get("current"))
+                last = new_hist[-1] if new_hist else None
+                already = (
+                    last is not None
+                    and last["at"] == stamp
+                    and last["value"] == current_value
+                )
                 if not already:
                     src = (
                         "manual"

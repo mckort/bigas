@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime, timezone
 
 import pytest
 
@@ -18,6 +19,7 @@ from bigas.okr.model import (
     append_kr_progress,
     merge_key_results_progress,
     normalize_key_result,
+    normalize_progress_point,
 )
 from bigas.okr.plan import apply_current_updates
 from bigas.tickets import store as ticket_store_module
@@ -208,6 +210,149 @@ def test_merge_no_double_append_when_engine_already_recorded():
     merged = merge_key_results_progress(previous, incoming)
     assert len(merged[0]["progress_history"]) == 1
     assert merged[0]["progress_history"][0]["value"] == 256.0
+
+
+def test_merge_current_only_without_updated_at_bump_appends(monkeypatch):
+    monkeypatch.setattr(
+        "bigas.okr.model._utcnow",
+        lambda: datetime(2026, 12, 16, 15, 0, tzinfo=timezone.utc),
+    )
+    previous = [
+        {
+            "id": "kr-a",
+            "measurable": True,
+            "current": 116,
+            "updated_at": "2026-12-09T10:00:00+00:00",
+            "source": "ga4",
+            "progress_history": [
+                {"at": "2026-12-09T10:00:00+00:00", "value": 116, "source": "ga4"},
+            ],
+        }
+    ]
+    incoming = [
+        {
+            **previous[0],
+            "current": 256,
+        }
+    ]
+    merged = merge_key_results_progress(previous, incoming)
+    hist = merged[0]["progress_history"]
+    assert len(hist) == 2
+    assert hist[-1] == {
+        "at": "2026-12-16T15:00:00+00:00",
+        "value": 256.0,
+        "source": "ga4",
+    }
+
+
+def test_merge_same_stamp_different_value_still_appends():
+    previous = [
+        {
+            "id": "kr-a",
+            "measurable": True,
+            "current": 116,
+            "updated_at": "2026-12-09T10:00:00+00:00",
+            "source": "ga4",
+            "progress_history": [
+                {"at": "2026-12-16T10:00:00+00:00", "value": 116, "source": "ga4"},
+            ],
+        }
+    ]
+    incoming = [
+        {
+            **previous[0],
+            "current": 256,
+            "updated_at": "2026-12-16T10:00:00+00:00",
+        }
+    ]
+    merged = merge_key_results_progress(previous, incoming)
+    hist = merged[0]["progress_history"]
+    assert [point["value"] for point in hist] == [116.0, 256.0]
+    assert hist[-1]["at"] == "2026-12-16T10:00:00+00:00"
+
+
+def test_merge_at_cap_keeps_newer_stored_tail():
+    def point(i):
+        month = (i // 28) + 1
+        day = (i % 28) + 1
+        return {
+            "at": f"2026-{month:02d}-{day:02d}T12:00:00+00:00",
+            "value": float(i),
+            "source": "ga4",
+        }
+
+    stored = [point(i) for i in range(1, KR_PROGRESS_HISTORY_CAP + 1)]
+    stale = [point(i) for i in range(0, KR_PROGRESS_HISTORY_CAP)]
+    previous = [
+        {
+            "id": "kr-a",
+            "measurable": True,
+            "current": float(KR_PROGRESS_HISTORY_CAP),
+            "updated_at": stored[-1]["at"],
+            "source": "ga4",
+            "progress_history": stored,
+        }
+    ]
+    incoming = [
+        {
+            "id": "kr-a",
+            "measurable": True,
+            "current": float(KR_PROGRESS_HISTORY_CAP),
+            "updated_at": stored[-1]["at"],
+            "source": "ga4",
+            "progress_history": stale,
+        }
+    ]
+    merged = merge_key_results_progress(previous, incoming)
+    hist = merged[0]["progress_history"]
+    assert len(hist) == KR_PROGRESS_HISTORY_CAP
+    assert hist[0]["value"] == 1.0
+    assert hist[-1]["value"] == float(KR_PROGRESS_HISTORY_CAP)
+
+
+def test_merge_keeps_points_from_both_sides_when_tails_differ():
+    previous = [
+        {
+            "id": "kr-a",
+            "measurable": True,
+            "current": 30,
+            "updated_at": "2026-12-16T10:00:00+00:00",
+            "source": "ga4",
+            "progress_history": [
+                {"at": "2026-12-09T10:00:00+00:00", "value": 10, "source": "ga4"},
+                {"at": "2026-12-16T10:00:00+00:00", "value": 30, "source": "ga4"},
+            ],
+        }
+    ]
+    incoming = [
+        {
+            "id": "kr-a",
+            "measurable": True,
+            "current": 30,
+            "updated_at": "2026-12-16T10:00:00+00:00",
+            "source": "ga4",
+            "progress_history": [
+                {"at": "2026-12-09T10:00:00+00:00", "value": 10, "source": "ga4"},
+                {"at": "2026-12-12T10:00:00+00:00", "value": 20, "source": "manual"},
+            ],
+        }
+    ]
+    merged = merge_key_results_progress(previous, incoming)
+    assert [point["value"] for point in merged[0]["progress_history"]] == [10.0, 20.0, 30.0]
+
+
+def test_normalize_and_append_reject_non_finite_values():
+    stamp = "2026-12-16T10:00:00+00:00"
+    assert normalize_progress_point({"at": stamp, "value": float("nan"), "source": "ga4"}) is None
+    assert normalize_progress_point({"at": stamp, "value": float("inf"), "source": "ga4"}) is None
+    assert (
+        normalize_progress_point({"at": stamp, "value": float("-inf"), "source": "ga4"})
+        is None
+    )
+    kr = {"source": "ga4", "progress_history": []}
+    append_kr_progress(kr, float("nan"), at=stamp)
+    append_kr_progress(kr, float("inf"), at=stamp)
+    assert kr["progress_history"] == []
 
 
 def test_update_ticket_key_results_records_sign_off_history():
