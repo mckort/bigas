@@ -140,6 +140,25 @@ def repo_map() -> Dict[str, str]:
     return out
 
 
+DEFAULT_AUTOFIX_AUTO_BASES: Tuple[str, ...] = ("develop", "staging-*")
+
+
+def autofix_auto_bases_for_repo(repo: str) -> List[str]:
+    """Whitelist of base branches that allow gateway auto-run for ``autofix_pr``."""
+    wanted = (repo or "").strip().lower()
+    if wanted:
+        for row in _projects_raw():
+            mapped = str(row.get("repo") or "").strip()
+            if mapped.lower() == wanted:
+                bases = row.get("autofix_auto_bases")
+                if isinstance(bases, list):
+                    parsed = [str(b).strip() for b in bases if str(b).strip()]
+                    if parsed:
+                        return parsed
+                break
+    return list(DEFAULT_AUTOFIX_AUTO_BASES)
+
+
 def repo_base_branch_map() -> Dict[str, str]:
     """owner/repo → default branch."""
     out: Dict[str, str] = {}
