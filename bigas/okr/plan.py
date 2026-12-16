@@ -507,6 +507,8 @@ def apply_current_updates(
     updates: Sequence[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
     """Copy LLM/heuristic current values onto matching measurable KRs."""
+    from bigas.okr.model import append_kr_progress
+
     by_id = {str(kr.get("id") or ""): kr for kr in key_results}
     now = datetime.now(timezone.utc).isoformat()
     for raw in updates or []:
@@ -518,7 +520,8 @@ def apply_current_updates(
         if "current" not in raw:
             continue
         try:
-            kr["current"] = float(raw["current"])
+            current = float(raw["current"])
+            kr["current"] = current
             ts = str(raw.get("updated_at") or "").strip() or now
             kr["updated_at"] = ts
             src = str(raw.get("source") or "").strip().lower()
@@ -528,6 +531,12 @@ def apply_current_updates(
                 note = str(raw.get("ai_note") or "").strip()
                 if note:
                     kr["ai_note"] = note
+            append_kr_progress(
+                kr,
+                current,
+                at=ts,
+                source=src or str(kr.get("source") or ""),
+            )
         except (TypeError, ValueError):
             continue
     return key_results
