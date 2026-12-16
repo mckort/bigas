@@ -124,6 +124,10 @@ Requires `GOOGLE_ADS_DEVELOPER_TOKEN` plus ADC (Cloud Run SA or local ADC). Gran
 | Endpoint | Description |
 |---|---|
 | `POST check_deployment_risk` | Compare git refs and flag migrations, lockfiles, deploy config before production deploy |
+| `POST prepare_deploy` | Versioned prepare deploy (staging-x.y.z → main); outside agents Operate + Deploy Write only |
+| `POST get_deploy_risk_report` | Risk report for a prepared deploy (gateway Operate only) |
+| `POST confirm_deploy` | Confirm and trigger production deploy after prepare (gateway Operate only) |
+| `POST cancel_deploy` | Cancel prepared deploy or close release PR (gateway Operate only) |
 | `POST trigger_deployment` | Dispatch GitHub Actions deploy workflow(s) via `workflow_dispatch` |
 | `POST get_deployment_status` | Poll a GitHub Actions workflow run by ID |
 | `POST check_website_health` | HTTP GET health check on a live site URL |

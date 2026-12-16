@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Any, Dict
+from typing import Any, Dict, Optional, Tuple
 
 from flask import Blueprint, jsonify, request
 
@@ -13,7 +13,6 @@ from bigas.resources.devops.service import (
     check_website_health,
     create_github_pr,
     fetch_github_action_logs,
-    get_commit_diff,
     get_deployment_status,
     trigger_deployment,
 )
@@ -36,6 +35,42 @@ from bigas.resources.product.jira_automation.service import (
 
 devops_bp = Blueprint("devops_bp", __name__, url_prefix="/mcp/tools")
 logger = logging.getLogger(__name__)
+
+
+def _gateway_outside_agent_id() -> str:
+    """Outside-agent id, or the owner id when the gateway credential is an owner token.
+
+    Policy allows owner credentials to call these tools. Rejecting them here
+    turned a permitted call into HTTP 400.
+    """
+    from bigas.tickets.claims import current_gateway_agent, is_outside_gateway_agent
+
+    agent = current_gateway_agent()
+    kind = str(agent.get("kind") or "").strip().lower() if isinstance(agent, dict) else ""
+    if not is_outside_gateway_agent(agent) and kind != "owner":
+        raise DevOpsError(
+            "prepare_deploy and related tools require an outside agent or owner gateway token."
+        )
+    aid = (agent.get("id") or "").strip() if isinstance(agent, dict) else ""
+    if not aid:
+        raise DevOpsError("Could not resolve gateway agent identity.")
+    return aid
+
+
+def _gateway_release_request() -> Tuple[Optional[Dict[str, Any]], Any]:
+    """JSON object for the gateway release tools, or a 400 response."""
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return None, (jsonify({"error": "JSON body must be an object"}), 400)
+    project_key = data.get("project_key")
+    if not isinstance(project_key, str) or not project_key.strip():
+        return None, (jsonify({"error": "project_key is required"}), 400)
+    cleaned = dict(data)
+    cleaned["project_key"] = project_key.strip()
+    return cleaned, None
+
 
 # Hotfix PRs ship full file contents (e.g. README ~100KB+). Keep marketing's
 # 10KB default elsewhere; only this endpoint needs the larger ceiling.
@@ -106,6 +141,154 @@ def trigger_deployment_endpoint():
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         logger.exception("trigger_deployment failed")
+        return jsonify({"error": sanitize_error_message(str(e))}), 500
+
+
+@devops_bp.route("/prepare_deploy", methods=["POST"])
+def prepare_deploy_endpoint():
+    """
+    Versioned prepare deploy: merge staging-x.y.z onto main, then risk-check.
+
+    Outside agents (Operate on the project, Deploy / sites Write) or an owner gateway token.
+    Request JSON:
+      {"project_key": "ACME", "version": "0.12.0"}  # version optional (default board release)
+    """
+    from bigas.resources.devops.gateway_release import (
+        GatewayReleaseError,
+        gateway_prepare_deploy,
+    )
+
+    data, error_response = _gateway_release_request()
+    if not isinstance(data, dict):
+        return error_response
+    project_key = data["project_key"]
+    try:
+        result = gateway_prepare_deploy(
+            agent_id=_gateway_outside_agent_id(),
+            project_key=project_key,
+            version=data.get("version"),
+        )
+        return jsonify(result)
+    except (DevOpsError, GatewayReleaseError) as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.exception("prepare_deploy failed")
+        return jsonify({"error": sanitize_error_message(str(e))}), 500
+
+
+@devops_bp.route("/get_deploy_risk_report", methods=["POST"])
+def get_deploy_risk_report_endpoint():
+    """
+    Read the production risk report for a prepared deploy (after prepare_deploy).
+
+    Request JSON:
+      {"project_key": "ACME", "release_pr_number": 99}  # PR number optional when unambiguous
+    """
+    from bigas.resources.devops.gateway_release import (
+        GatewayReleaseError,
+        gateway_get_deploy_risk_report,
+    )
+
+    data, error_response = _gateway_release_request()
+    if not isinstance(data, dict):
+        return error_response
+    project_key = data["project_key"]
+    pr_raw = data.get("release_pr_number")
+    pr_number = None
+    if pr_raw is not None and pr_raw != "":
+        try:
+            pr_number = int(pr_raw)
+        except (TypeError, ValueError):
+            return jsonify({"error": "release_pr_number must be an integer"}), 400
+    try:
+        result = gateway_get_deploy_risk_report(
+            agent_id=_gateway_outside_agent_id(),
+            project_key=project_key,
+            release_pr_number=pr_number,
+        )
+        return jsonify(result)
+    except (DevOpsError, GatewayReleaseError) as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.exception("get_deploy_risk_report failed")
+        return jsonify({"error": sanitize_error_message(str(e))}), 500
+
+
+@devops_bp.route("/confirm_deploy", methods=["POST"])
+def confirm_deploy_endpoint():
+    """
+    Deploy main to production for a prepared release (yes on prepare confirm).
+
+    Request JSON:
+      {"project_key": "ACME", "release_pr_number": 99}
+    """
+    from bigas.resources.devops.gateway_release import (
+        GatewayReleaseError,
+        gateway_confirm_deploy,
+    )
+
+    data, error_response = _gateway_release_request()
+    if not isinstance(data, dict):
+        return error_response
+    project_key = data["project_key"]
+    pr_raw = data.get("release_pr_number")
+    pr_number = None
+    if pr_raw is not None and pr_raw != "":
+        try:
+            pr_number = int(pr_raw)
+        except (TypeError, ValueError):
+            return jsonify({"error": "release_pr_number must be an integer"}), 400
+    try:
+        result = gateway_confirm_deploy(
+            agent_id=_gateway_outside_agent_id(),
+            project_key=project_key,
+            release_pr_number=pr_number,
+        )
+        return jsonify(result)
+    except (DevOpsError, GatewayReleaseError) as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.exception("confirm_deploy failed")
+        return jsonify({"error": sanitize_error_message(str(e))}), 500
+
+
+@devops_bp.route("/cancel_deploy", methods=["POST"])
+def cancel_deploy_endpoint():
+    """
+    Cancel a prepared deploy without shipping (no / close release PR).
+
+    Request JSON:
+      {"project_key": "ACME", "release_pr_number": 99, "version": "0.12.0", "reason": "optional note"}
+    """
+    from bigas.resources.devops.gateway_release import (
+        GatewayReleaseError,
+        gateway_cancel_deploy,
+    )
+
+    data, error_response = _gateway_release_request()
+    if not isinstance(data, dict):
+        return error_response
+    project_key = data["project_key"]
+    pr_raw = data.get("release_pr_number")
+    pr_number = None
+    if pr_raw is not None and pr_raw != "":
+        try:
+            pr_number = int(pr_raw)
+        except (TypeError, ValueError):
+            return jsonify({"error": "release_pr_number must be an integer"}), 400
+    try:
+        result = gateway_cancel_deploy(
+            agent_id=_gateway_outside_agent_id(),
+            project_key=project_key,
+            release_pr_number=pr_number,
+            reason=data.get("reason"),
+            version=data.get("version"),
+        )
+        return jsonify(result)
+    except (DevOpsError, GatewayReleaseError) as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.exception("cancel_deploy failed")
         return jsonify({"error": sanitize_error_message(str(e))}), 500
 
 
@@ -467,6 +650,110 @@ def get_manifest():
                             "description": "Head ref to deploy (default: default branch)",
                         },
                     },
+                },
+            },
+            {
+                "name": "prepare_deploy",
+                "description": (
+                    "Production-mode versioned prepare: open or reuse the release PR from "
+                    "staging-x.y.z onto main, run review/merge, then risk-check before deploy. "
+                    "Outside agents need Operate on the project and Deploy / sites on Write."
+                ),
+                "path": "/mcp/tools/prepare_deploy",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_key": {
+                            "type": "string",
+                            "description": "Portfolio project key (" + keys + "). Required.",
+                        },
+                        "version": {
+                            "type": "string",
+                            "description": "Release semver X.Y.Z (optional; default board release)",
+                        },
+                    },
+                    "required": ["project_key"],
+                },
+            },
+            {
+                "name": "get_deploy_risk_report",
+                "description": (
+                    "Read the production risk report for the current prepared deploy "
+                    "(after prepare_deploy reached await confirm). Operate + Deploy Write only."
+                ),
+                "path": "/mcp/tools/get_deploy_risk_report",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_key": {
+                            "type": "string",
+                            "description": "Portfolio project key (" + keys + "). Required.",
+                        },
+                        "release_pr_number": {
+                            "type": "integer",
+                            "description": "Release PR number when several prepares are open",
+                        },
+                    },
+                    "required": ["project_key"],
+                },
+            },
+            {
+                "name": "confirm_deploy",
+                "description": (
+                    "Ship the prepared release: trigger production deploy for main after a "
+                    "successful prepare_deploy risk check. Operate + Deploy Write only."
+                ),
+                "path": "/mcp/tools/confirm_deploy",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_key": {
+                            "type": "string",
+                            "description": "Portfolio project key (" + keys + "). Required.",
+                        },
+                        "release_pr_number": {
+                            "type": "integer",
+                            "description": "Release PR when several prepares are open",
+                        },
+                    },
+                    "required": ["project_key"],
+                },
+            },
+            {
+                "name": "cancel_deploy",
+                "description": (
+                    "Abort a prepared deploy: clear the yes/no confirm or close an in-flight "
+                    "release PR without deploying. Operate + Deploy Write only."
+                ),
+                "path": "/mcp/tools/cancel_deploy",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_key": {
+                            "type": "string",
+                            "description": "Portfolio project key (" + keys + "). Required.",
+                        },
+                        "release_pr_number": {
+                            "type": "integer",
+                            "description": "Release PR when several are open",
+                        },
+                        "version": {
+                            "type": "string",
+                            "description": (
+                                "Release semver X.Y.Z when release_pr_number is omitted "
+                                "(optional; default board release)"
+                            ),
+                        },
+                        "reason": {
+                            "type": "string",
+                            "description": "Optional note posted when closing a release PR",
+                        },
+                    },
+                    "required": ["project_key"],
                 },
             },
             {

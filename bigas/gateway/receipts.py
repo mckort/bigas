@@ -24,7 +24,15 @@ STATUS_FAILED = "failed"
 STATUS_TIMED_OUT = "timed_out"
 
 TERMINAL_DEPLOY_TOOLS = frozenset(
-    {"trigger_deployment", "cherry_pick_hotfix", "fix_failed_deployment", "ship_project_release"}
+    {
+        "trigger_deployment",
+        "prepare_deploy",
+        "confirm_deploy",
+        "cancel_deploy",
+        "cherry_pick_hotfix",
+        "fix_failed_deployment",
+        "ship_project_release",
+    }
 )
 PR_TOOLS = frozenset({"create_github_pr", "review_and_comment_pr"})
 CARD_MOVE_TOOLS = frozenset({"update_ticket"})

@@ -1071,6 +1071,41 @@ def test_list_commits_empty_body_is_no_commits(monkeypatch):
     assert client.list_commits("acme", "mobile", sha="main") == []
 
 
+def test_close_pull_request_posts_issue_comment(monkeypatch):
+    from bigas.resources.devops.github_actions import GitHubActionsClient
+
+    calls = []
+
+    class _Resp:
+        status_code = 200
+        text = "{}"
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"state": "closed", "number": 9}
+
+    def _patch(url, headers=None, json=None, timeout=None):
+        calls.append(("patch", url, json))
+        return _Resp()
+
+    def _post(url, headers=None, json=None, timeout=None):
+        calls.append(("post", url, json))
+        return _Resp()
+
+    monkeypatch.setattr("bigas.resources.devops.github_actions.requests.patch", _patch)
+    monkeypatch.setattr("bigas.resources.devops.github_actions.requests.post", _post)
+    GitHubActionsClient("test-token").close_pull_request("acme", "web", 9, comment="bye")
+    assert calls[0][0] == "patch"
+    assert calls[0][1].endswith("/pulls/9")
+    assert calls[1] == (
+        "post",
+        "https://api.github.com/repos/acme/web/issues/9/comments",
+        {"body": "bye"},
+    )
+
+
 def test_path_deploy_components():
     assert path_deploy_components("web/src/App.tsx") == frozenset({"web"})
     assert path_deploy_components("backend/src/index.ts") == frozenset({"backend"})

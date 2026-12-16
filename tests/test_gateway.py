@@ -45,6 +45,10 @@ TOOLS = [
     "get_latest_report",
     "create_ticket",
     "trigger_deployment",
+    "prepare_deploy",
+    "get_deploy_risk_report",
+    "confirm_deploy",
+    "cancel_deploy",
     "cherry_pick_hotfix",
     "cleanup_old_reports",
 ]
@@ -140,7 +144,13 @@ def test_irreversible_and_financial_tools_are_cataloged():
         assert name in TOOL_TIERS, name
 
 
-@pytest.mark.parametrize("tool", sorted((IRREVERSIBLE_TOOLS | FINANCIAL_TOOLS) - {"trigger_deployment"}))
+@pytest.mark.parametrize(
+    "tool",
+    sorted(
+        (IRREVERSIBLE_TOOLS | FINANCIAL_TOOLS)
+        - {"trigger_deployment", "prepare_deploy", "confirm_deploy"}
+    ),
+)
 def test_safety_tagged_tools_hold_at_operate_with_write(tool):
     agent = _agent("operate")
     defn = gw_services.service_for_tool(tool)
@@ -798,17 +808,27 @@ def test_whoami_explains_level_and_limits():
     assert "open questions" in tips.lower()
     assert "ready to merge" in tips.lower()
     assert "claim_ticket" in tips
-    assert "trigger_deployment runs directly" in tips
+    assert "trigger_deployment" in tips and "run directly" in tips
 
 
 def test_whoami_omits_direct_deploy_tip_when_trigger_deployment_is_denied():
     agent, token = _connect("grok", "operate")
-    gw.update_agent(agent["id"], deny_tools=["trigger_deployment"])
+    gw.update_agent(
+        agent["id"],
+        deny_tools=[
+            "trigger_deployment",
+            "prepare_deploy",
+            "get_deploy_risk_report",
+            "confirm_deploy",
+            "cancel_deploy",
+        ],
+    )
     result = _call(_app().test_client(), token, "gateway_whoami")
     data = result["structuredContent"]
     assert "trigger_deployment" not in data["runs_directly"]
+    assert "prepare_deploy" not in data["runs_directly"]
     tips = " ".join(data.get("tips") or [])
-    assert "trigger_deployment runs directly" not in tips
+    assert "runs directly on Operate projects" not in tips
     assert "Irreversible and financial" in tips
 
 

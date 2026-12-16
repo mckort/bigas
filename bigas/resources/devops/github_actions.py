@@ -679,6 +679,22 @@ class GitHubActionsClient:
             return items[0] if isinstance(items[0], dict) else None
         return None
 
+    def get_pull_request(self, owner: str, repo: str, pr_number: int) -> Dict[str, Any]:
+        """Return one pull request. 404 when the repo or number does not exist."""
+        url = f"https://api.github.com/repos/{owner}/{repo}/pulls/{int(pr_number)}"
+        resp = requests.get(url, headers=self._headers, timeout=30)
+        if resp.status_code == 404:
+            raise GitHubActionsError(
+                f"Pull request not found: {owner}/{repo}#{int(pr_number)}"
+            )
+        if resp.status_code in (401, 403):
+            raise GitHubActionsError(
+                f"GitHub auth failed ({resp.status_code}): {_github_error_detail(resp)}"
+            )
+        resp.raise_for_status()
+        data = resp.json() if resp.text else {}
+        return data if isinstance(data, dict) else {}
+
     def create_pull_request(
         self,
         owner: str,
@@ -706,6 +722,43 @@ class GitHubActionsClient:
             )
         resp.raise_for_status()
         return resp.json() or {}
+
+    def close_pull_request(
+        self,
+        owner: str,
+        repo: str,
+        pr_number: int,
+        *,
+        comment: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Close an open pull request. Optional comment on the PR thread."""
+        url = f"https://api.github.com/repos/{owner}/{repo}/pulls/{int(pr_number)}"
+        resp = requests.patch(
+            url,
+            headers=self._headers,
+            json={"state": "closed"},
+            timeout=30,
+        )
+        if resp.status_code in (401, 403):
+            raise GitHubActionsError(
+                f"GitHub auth failed ({resp.status_code}): {_github_error_detail(resp)}"
+            )
+        resp.raise_for_status()
+        data = resp.json() if resp.text else {}
+        text = (comment or "").strip()
+        if text:
+            comments_url = (
+                f"https://api.github.com/repos/{owner}/{repo}/issues/{int(pr_number)}/comments"
+            )
+            comment_resp = requests.post(
+                comments_url,
+                headers=self._headers,
+                json={"body": text},
+                timeout=30,
+            )
+            if comment_resp.status_code not in (401, 403):
+                comment_resp.raise_for_status()
+        return data if isinstance(data, dict) else {}
 
     def get_file_text(self, owner: str, repo: str, path: str, ref: str) -> Optional[str]:
         """Text of ``path`` at ``ref``, or None when the file does not exist there."""
