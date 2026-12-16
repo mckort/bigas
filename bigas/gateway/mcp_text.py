@@ -31,25 +31,25 @@ def _format_labels(labels: Any) -> str:
 
 def _actor_label(actor: Any) -> str:
     if isinstance(actor, dict):
-        return str(actor.get("display_name") or actor.get("id") or "").strip()
+        name = str(actor.get("display_name") or "").strip()
+        return name or str(actor.get("id") or "").strip()
     return str(actor or "").strip()
 
 
 def _format_implementer(payload: Dict[str, Any]) -> str:
     """Active Implementer lease from claim blob or flat claimed_by fields."""
     claim = payload.get("claim")
-    if isinstance(claim, dict):
-        holder = str(
-            claim.get("claimed_by_label") or claim.get("claimed_by") or ""
-        ).strip()
+    if isinstance(claim, dict) and claim:
+        holder = str(claim.get("claimed_by_label") or "").strip() or _actor_label(
+            claim.get("claimed_by")
+        )
         expires = str(claim.get("claim_expires_at") or "").strip()
     else:
-        holder = str(
-            payload.get("claimed_by_label")
-            or payload.get("implementer")
-            or payload.get("claimed_by")
-            or ""
-        ).strip()
+        holder = (
+            str(payload.get("claimed_by_label") or "").strip()
+            or _actor_label(payload.get("implementer"))
+            or _actor_label(payload.get("claimed_by"))
+        )
         expires = str(payload.get("claim_expires_at") or "").strip()
     if not holder:
         return ""
