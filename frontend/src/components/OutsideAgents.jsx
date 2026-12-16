@@ -106,7 +106,8 @@ function TokenAndSetup({ token, instructions }) {
         <p className="text-sm font-semibold">Copy the token now</p>
         <p className="text-xs text-muted">
           Bigas shows it once. Put it in <b>this outside agent&apos;s</b> secrets (Grok Bot, a limited MCP client), not in chat.
-          Your own Cursor Desktop should keep using your <b>owner access key</b> — not this token — or claims will show up as this agent.
+          Your own Cursor Desktop should keep using your <b>board-owner access key</b> — not this token —
+          or card Owner / Implementer actions will show up as this Outside Agent.
         </p>
         <div className="flex gap-2 items-center mt-2">
           <code className="text-xs break-all flex-1 bg-bg rounded px-2 py-1.5 border border-border">{token}</code>
@@ -603,7 +604,7 @@ function AgentHeartbeatMonitor({ agent, busy, onSave }) {
       <input
         type="text"
         className="input w-full mb-2 text-sm"
-        placeholder="Checks Ready column for unclaimed cards"
+        placeholder="Checks Ready for cards with no Implementer claim"
         value={role}
         onChange={(e) => setRole(e.target.value)}
       />

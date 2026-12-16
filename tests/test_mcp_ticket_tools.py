@@ -58,6 +58,84 @@ def test_comments_block_omits_header_when_items_are_empty():
     assert "Comments:" not in text
 
 
+def test_format_ticket_issue_shows_reporter_owner_implementer():
+    from bigas.gateway.mcp_text import format_ticket_issue
+
+    text = format_ticket_issue(
+        {
+            "key": "BIG-358",
+            "title": "Roles copy",
+            "status": "To Do",
+            "reporter": {"id": "claude", "display_name": "Claude"},
+            "owner": {"id": "grok-growth", "display_name": "Grok Growth"},
+            "claimed_by": "bigas-internal-worker",
+            "claimed_by_label": "Bigas implement",
+            "claim_expires_at": "2026-12-16T12:00:00+00:00",
+        }
+    )
+    assert "Reporter: Claude" in text
+    assert "Owner: Grok Growth" in text
+    assert "Implementer: Bigas implement (until 2026-12-16T12:00:00+00:00)" in text
+    assert "Claim:" not in text
+
+
+def test_format_implementer_uses_actor_label_and_empty_claim_fallback():
+    from bigas.gateway.mcp_text import format_ticket_issue
+
+    as_implementer = format_ticket_issue(
+        {
+            "key": "BIG-358",
+            "title": "Roles copy",
+            "implementer": {"id": "worker-1", "display_name": "Cursor cloud"},
+        }
+    )
+    assert "Implementer: Cursor cloud" in as_implementer
+    assert "display_name" not in as_implementer
+
+    as_claimed_by = format_ticket_issue(
+        {
+            "key": "BIG-358",
+            "title": "Roles copy",
+            "claimed_by": {"id": "worker-2", "display_name": "Grok implement"},
+        }
+    )
+    assert "Implementer: Grok implement" in as_claimed_by
+
+    from_claim = format_ticket_issue(
+        {
+            "key": "BIG-358",
+            "title": "Roles copy",
+            "claim": {
+                "claimed_by": {"id": "worker-3", "display_name": "Lease holder"},
+                "claim_expires_at": "2026-12-16T18:00:00+00:00",
+            },
+        }
+    )
+    assert "Implementer: Lease holder (until 2026-12-16T18:00:00+00:00)" in from_claim
+
+    whitespace_name = format_ticket_issue(
+        {
+            "key": "BIG-358",
+            "title": "Roles copy",
+            "reporter": {"id": "claude", "display_name": "   "},
+            "implementer": {"id": "worker-id", "display_name": "   "},
+        }
+    )
+    assert "Reporter: claude" in whitespace_name
+    assert "Implementer: worker-id" in whitespace_name
+
+    empty_claim = format_ticket_issue(
+        {
+            "key": "BIG-358",
+            "title": "Roles copy",
+            "claim": {},
+            "claimed_by": "flat-worker",
+            "claim_expires_at": "2026-12-16T19:00:00+00:00",
+        }
+    )
+    assert "Implementer: flat-worker (until 2026-12-16T19:00:00+00:00)" in empty_claim
+
+
 def test_comment_ticket_text_tolerates_null_comment():
     text = format_mcp_tool_response_text(
         "comment_ticket",

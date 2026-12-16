@@ -199,7 +199,7 @@ API: `GET /api/agent-runs` (filters: `agent`, `card_id`, `outcome`), `GET /api/a
 | Role | Field | Meaning |
 |---|---|---|
 | **Reporter** | `reporter` | Who created the card |
-| **Owner** | `assignee` (API also returns `owner`) | Who drives the pipeline — comments, answers open questions, moves columns. No claim lease. |
+| **Owner** (card Owner) | `assignee` (API also returns `owner`) | Who drives the pipeline — comments, answers open questions, moves columns. No claim lease. Not the same as the **board owner** (human who approves Needs you / Act tools). |
 | **Implementer** | `claimed_by` (API also returns `implementer`) | Who holds the exclusive work lease during research / plan / implement |
 
 Before exclusive AI work, outside agents should call **`claim_ticket`** (Propose tier). Bigas sets `claimed_by`, `claimed_at`, and `claim_expires_at` in one Firestore transaction (or in-memory lock in tests) and **does not change Owner**. It returns **409** if another agent still holds an active lease. Call **`heartbeat_ticket`** on long runs and **`release_ticket`** when that step finishes. Use **`search_tickets`** with `unclaimed_only: true` to find cards with no active Implementer.

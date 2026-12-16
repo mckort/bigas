@@ -29,14 +29,33 @@ def _format_labels(labels: Any) -> str:
     return ""
 
 
-def _format_claim(claim: Any) -> str:
-    if not isinstance(claim, dict):
+def _actor_label(actor: Any) -> str:
+    if isinstance(actor, dict):
+        name = str(actor.get("display_name") or "").strip()
+        return name or str(actor.get("id") or "").strip()
+    return str(actor or "").strip()
+
+
+def _format_implementer(payload: Dict[str, Any]) -> str:
+    """Active Implementer lease from claim blob or flat claimed_by fields."""
+    claim = payload.get("claim")
+    if isinstance(claim, dict) and claim:
+        holder = str(claim.get("claimed_by_label") or "").strip() or _actor_label(
+            claim.get("claimed_by")
+        )
+        expires = str(claim.get("claim_expires_at") or "").strip()
+    else:
+        holder = (
+            str(payload.get("claimed_by_label") or "").strip()
+            or _actor_label(payload.get("implementer"))
+            or _actor_label(payload.get("claimed_by"))
+        )
+        expires = str(payload.get("claim_expires_at") or "").strip()
+    if not holder:
         return ""
-    holder = str(claim.get("claimed_by_label") or claim.get("claimed_by") or "").strip()
-    expires = str(claim.get("claim_expires_at") or "").strip()
-    if holder and expires:
+    if expires:
         return f"{holder} (until {expires})"
-    return holder or expires or ""
+    return holder
 
 
 def _format_comments_block(comments: Any) -> str:
@@ -74,17 +93,23 @@ def format_ticket_issue(payload: Dict[str, Any]) -> str:
     labels = _format_labels(payload.get("labels"))
     if labels:
         parts.append(f"Labels: {labels}")
-    claim = _format_claim(payload.get("claim"))
+    roles = []
+    reporter = _actor_label(payload.get("reporter"))
+    owner = _actor_label(payload.get("owner") or payload.get("assignee"))
+    implementer = _format_implementer(payload)
+    if reporter:
+        roles.append(f"Reporter: {reporter}")
+    if owner:
+        roles.append(f"Owner: {owner}")
+    if implementer:
+        roles.append(f"Implementer: {implementer}")
+    if roles:
+        parts.append(" | ".join(roles))
     up_next = payload.get("up_next")
-    meta = []
-    if claim:
-        meta.append(f"Claim: {claim}")
     if up_next is True:
-        meta.append("Up next: yes")
+        parts.append("Up next: yes")
     elif up_next is False and "up_next" in payload:
-        meta.append("Up next: no")
-    if meta:
-        parts.append(" | ".join(meta))
+        parts.append("Up next: no")
     url = str(payload.get("url") or "").strip()
     if url:
         parts.append(f"URL: {url}")
