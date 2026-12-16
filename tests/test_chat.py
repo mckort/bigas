@@ -885,6 +885,22 @@ def test_chat_callback(client):
     assert any("Async task complete" in m["content"] for m in messages)
 
 
+def test_ensure_thread_keeps_existing_row():
+    from bigas.chat.db import MemoryChatStore
+
+    store = MemoryChatStore()
+    created = store.ensure_thread("fixed-thread", user_id="gateway", agent_id="agent-a")
+    store.patch_thread("fixed-thread", message_count=4)
+    again = store.ensure_thread("fixed-thread", user_id="other", agent_id="agent-b")
+    assert again["thread_id"] == created["thread_id"]
+    assert again["user_id"] == "gateway"
+    assert again["agent_id"] == "agent-a"
+    assert again["message_count"] == 4
+    stored = store.get_thread("fixed-thread")
+    assert stored["message_count"] == 4
+    assert stored["user_id"] == "gateway"
+
+
 def test_get_or_create_agent_thread_reuses_existing():
     from bigas.chat.db import get_chat_store
 

@@ -679,6 +679,22 @@ class GitHubActionsClient:
             return items[0] if isinstance(items[0], dict) else None
         return None
 
+    def get_pull_request(self, owner: str, repo: str, pr_number: int) -> Dict[str, Any]:
+        """Return one pull request. 404 when the repo or number does not exist."""
+        url = f"https://api.github.com/repos/{owner}/{repo}/pulls/{int(pr_number)}"
+        resp = requests.get(url, headers=self._headers, timeout=30)
+        if resp.status_code == 404:
+            raise GitHubActionsError(
+                f"Pull request not found: {owner}/{repo}#{int(pr_number)}"
+            )
+        if resp.status_code in (401, 403):
+            raise GitHubActionsError(
+                f"GitHub auth failed ({resp.status_code}): {_github_error_detail(resp)}"
+            )
+        resp.raise_for_status()
+        data = resp.json() if resp.text else {}
+        return data if isinstance(data, dict) else {}
+
     def create_pull_request(
         self,
         owner: str,
@@ -731,7 +747,6 @@ class GitHubActionsClient:
         data = resp.json() if resp.text else {}
         text = (comment or "").strip()
         if text:
-            # Pull-request comments are created on the issue comments collection.
             comments_url = (
                 f"https://api.github.com/repos/{owner}/{repo}/issues/{int(pr_number)}/comments"
             )

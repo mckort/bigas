@@ -13,7 +13,6 @@ from bigas.resources.devops.service import (
     check_website_health,
     create_github_pr,
     fetch_github_action_logs,
-    get_commit_diff,
     get_deployment_status,
     trigger_deployment,
 )
@@ -39,14 +38,22 @@ logger = logging.getLogger(__name__)
 
 
 def _gateway_outside_agent_id() -> str:
+    """Outside-agent id, or the owner id when the gateway credential is an owner token.
+
+    Policy allows owner credentials to call these tools. Rejecting them here
+    turned a permitted call into HTTP 400.
+    """
     from bigas.tickets.claims import current_gateway_agent, is_outside_gateway_agent
 
     agent = current_gateway_agent()
-    if not is_outside_gateway_agent(agent):
-        raise DevOpsError("prepare_deploy and related tools require an outside agent gateway token.")
-    aid = (agent.get("id") or "").strip()
+    kind = str(agent.get("kind") or "").strip().lower() if isinstance(agent, dict) else ""
+    if not is_outside_gateway_agent(agent) and kind != "owner":
+        raise DevOpsError(
+            "prepare_deploy and related tools require an outside agent or owner gateway token."
+        )
+    aid = (agent.get("id") or "").strip() if isinstance(agent, dict) else ""
     if not aid:
-        raise DevOpsError("Could not resolve outside agent identity.")
+        raise DevOpsError("Could not resolve gateway agent identity.")
     return aid
 
 
@@ -60,7 +67,9 @@ def _gateway_release_request() -> Tuple[Optional[Dict[str, Any]], Any]:
     project_key = data.get("project_key")
     if not isinstance(project_key, str) or not project_key.strip():
         return None, (jsonify({"error": "project_key is required"}), 400)
-    return data, None
+    cleaned = dict(data)
+    cleaned["project_key"] = project_key.strip()
+    return cleaned, None
 
 
 # Hotfix PRs ship full file contents (e.g. README ~100KB+). Keep marketing's
@@ -140,7 +149,8 @@ def prepare_deploy_endpoint():
     """
     Versioned prepare deploy: merge staging-x.y.z onto main, then risk-check.
 
-    Outside agents only (Operate on project, Deploy / sites Write). Request JSON:
+    Outside agents (Operate on the project, Deploy / sites Write) or an owner gateway token.
+    Request JSON:
       {"project_key": "ACME", "version": "0.12.0"}  # version optional (default board release)
     """
     from bigas.resources.devops.gateway_release import (
