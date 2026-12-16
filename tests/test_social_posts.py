@@ -766,6 +766,65 @@ def test_create_post_rejects_long_text(service):
         )
 
 
+@pytest.mark.parametrize("scheduled_at", ["tomorrow", "not-a-date", "2026-13-40"])
+def test_create_post_rejects_non_iso_scheduled_at(service, scheduled_at):
+    with pytest.raises(SocialPostsError, match="ISO-8601"):
+        service.create_post(
+            project_key="BIG",
+            text="Will not queue.",
+            scheduled_at=scheduled_at,
+        )
+
+
+def test_create_post_accepts_zulu_scheduled_at(service):
+    row = service.create_post(
+        project_key="BIG",
+        text="Zulu timestamp is fine.",
+        scheduled_at="2030-01-01T12:00:00Z",
+    )
+    assert row["scheduled_at"] == "2030-01-01T12:00:00Z"
+
+
+def test_create_post_ids_unique_within_same_second(service, monkeypatch):
+    fixed = datetime(2030, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed
+
+    monkeypatch.setattr("bigas.social_posts.service.datetime", FrozenDateTime)
+    first = service.create_post(
+        project_key="BIG",
+        text="First post in the same second.",
+        scheduled_at="2030-01-02T12:00:00+00:00",
+    )
+    second = service.create_post(
+        project_key="BIG",
+        text="Second post in the same second.",
+        scheduled_at="2030-01-02T12:00:00+00:00",
+    )
+    assert first["post_id"] != second["post_id"]
+    assert service.get_post(first["post_id"])["text"].startswith("First")
+    assert service.get_post(second["post_id"])["text"].startswith("Second")
+
+
+def test_update_post_for_outside_agent_rejects_non_iso_scheduled_at(service):
+    row = service.create_post(
+        project_key="BIG",
+        text="Editable queue row.",
+        scheduled_at="2030-01-01T12:00:00+00:00",
+    )
+    with pytest.raises(SocialPostsError, match="ISO-8601"):
+        service.update_post_for_outside_agent(row["post_id"], {"scheduled_at": "tomorrow"})
+    with pytest.raises(SocialPostsError, match="non-empty ISO"):
+        service.update_post_for_outside_agent(row["post_id"], {"scheduled_at": "  "})
+    updated = service.update_post_for_outside_agent(
+        row["post_id"], {"scheduled_at": "2031-02-03T04:05:06+00:00"}
+    )
+    assert updated["scheduled_at"] == "2031-02-03T04:05:06+00:00"
+
+
 def test_update_post_for_outside_agent_blocks_posted(service):
     service.create_post(
         project_key="MYL",
@@ -832,6 +891,54 @@ def test_outside_agent_social_post_mcp(monkeypatch):
         assert row["status"] == "scheduled"
         assert row.get("created_by") == "agent:grok-growth"
 
+        monkeypatch.setattr(
+            "bigas.social_posts.service.account_for_project",
+            lambda project_key: "projecthandle",
+        )
+        overridden = _post_bound_agent(
+            client,
+            "/mcp/tools/schedule_social_post",
+            {
+                "project_key": "MYL",
+                "text": "Alias ignores a foreign handle.",
+                "scheduled_at": "2031-06-02T14:00:00+00:00",
+                "account": "@SomeoneElse",
+            },
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert overridden.status_code == 200
+        assert overridden.get_json()["post"]["account"] == "projecthandle"
+
+        bad_channel = _post_bound_agent(
+            client,
+            "/mcp/tools/create_social_post",
+            {
+                "project_key": "MYL",
+                "text": "Wrong channel.",
+                "scheduled_at": "2031-06-03T14:00:00+00:00",
+                "channel": "linkedin",
+            },
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert bad_channel.status_code == 400
+        assert bad_channel.get_json()["error"] == "channel must be x"
+
+        bad_when = _post_bound_agent(
+            client,
+            "/mcp/tools/create_social_post",
+            {
+                "project_key": "MYL",
+                "text": "Not a timestamp.",
+                "scheduled_at": "tomorrow",
+            },
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert bad_when.status_code == 400
+        assert "ISO-8601" in bad_when.get_json()["error"]
+
         denied_vfa = _post_bound_agent(
             client,
             "/mcp/tools/create_social_post",
@@ -877,6 +984,40 @@ def test_outside_agent_social_post_mcp(monkeypatch):
         )
         assert bad_status.status_code == 400
         assert "cancelled" in bad_status.get_json()["error"]
+
+        bad_update_when = _post_bound_agent(
+            client,
+            "/mcp/tools/update_social_post",
+            {"post_id": post_id, "scheduled_at": "not-a-date"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert bad_update_when.status_code == 400
+        assert "ISO-8601" in bad_update_when.get_json()["error"]
+    finally:
+        store_mod._store = previous
+
+
+def test_owner_create_social_post_can_override_account(monkeypatch):
+    monkeypatch.setattr(
+        "bigas.social_posts.service.account_for_project",
+        lambda project_key: "projecthandle",
+    )
+    client, store_mod, previous = _social_client(monkeypatch, mode="restricted")
+    try:
+        created = client.post(
+            "/mcp/tools/create_social_post",
+            json={
+                "project_key": "BIG",
+                "text": "Owner sets the handle.",
+                "scheduled_at": "2031-06-01T14:00:00+00:00",
+                "account": "@OwnerHandle",
+                "channel": "x",
+            },
+            headers={"X-Bigas-Access-Key": "owner-key"},
+        )
+        assert created.status_code == 200
+        assert created.get_json()["post"]["account"] == "ownerhandle"
     finally:
         store_mod._store = previous
 

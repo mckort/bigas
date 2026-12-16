@@ -16,7 +16,7 @@ from bigas.social_posts.gateway_auth import (
     validate_text_length,
 )
 from bigas.social_posts.models import SOCIAL_POST_STATUSES
-from bigas.social_posts.service import SocialPostsError, SocialPostsService
+from bigas.social_posts.service import SocialPostsError, SocialPostsService, require_scheduled_at
 from bigas.tickets.claims import current_gateway_agent, is_outside_gateway_agent
 
 social_posts_bp = Blueprint("social_posts_bp", __name__)
@@ -313,9 +313,13 @@ def _create_social_post_handler():
     text_err = validate_text_length(str(body.get("text") or ""))
     if text_err:
         return jsonify({"ok": False, "error": text_err}), 400
-    scheduled_at = str(body.get("scheduled_at") or "").strip()
-    if not scheduled_at:
-        return jsonify({"ok": False, "error": "scheduled_at is required"}), 400
+    try:
+        scheduled_at = require_scheduled_at(
+            body.get("scheduled_at"),
+            empty_message="scheduled_at is required",
+        )
+    except SocialPostsError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
     status = str(body.get("status") or "scheduled").strip().lower()
     if outside:
         st_err = validate_outside_status(status, required=False)
@@ -327,8 +331,11 @@ def _create_social_post_handler():
         bad_status = _reject_status(status)
         if bad_status is not None:
             return bad_status
-    channel = str(body.get("channel") or "x").strip().lower()
+    channel = str(body.get("channel") or "x").strip().lower() or "x"
+    if outside and channel != "x":
+        return jsonify({"ok": False, "error": "channel must be x"}), 400
     created_by = agent_created_by(agent) if outside else None
+    account = None if outside else (str(body.get("account") or "").strip() or None)
     try:
         row = _service().create_post(
             project_key=project_key,
@@ -337,7 +344,7 @@ def _create_social_post_handler():
             channel=channel,
             status=status,
             created_by=created_by,
-            account=str(body.get("account") or "").strip() or None,
+            account=account,
         )
     except SocialPostsError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400

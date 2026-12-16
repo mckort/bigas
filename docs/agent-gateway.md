@@ -98,6 +98,8 @@ Outside agents with **X (Twitter)** on **Write** and **Propose** or **Operate** 
 | `create_social_post` / `schedule_social_post` | Propose | New row in `scheduled` or `paused`; does not publish live. |
 | `update_social_post` | Propose | Edit `text` / `scheduled_at` or set `scheduled`, `paused`, `cancelled` on rows already scheduled or paused. |
 
+`scheduled_at` on create, and on outside-agent updates, must be an ISO-8601 timestamp. Outside agents cannot override `account` (the project handle is used) or queue a `channel` other than `x`.
+
 `seed_social_posts` and `post_scheduled_social` stay owner-only (catalog seed and cron publish). `publish_external_channel` remains **Act** / irreversible.
 
 ## Approvals

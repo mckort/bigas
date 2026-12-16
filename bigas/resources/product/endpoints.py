@@ -1898,11 +1898,14 @@ def get_manifest():
                         },
                         "channel": {
                             "type": "string",
-                            "description": "Channel (default x)",
+                            "description": "Channel (default x). Outside agents may only use x.",
                         },
                         "account": {
                             "type": "string",
-                            "description": "Optional X handle override (without @)",
+                            "description": (
+                                "Optional X handle override (without @). "
+                                "Outside agents cannot set this; the project account is used."
+                            ),
                         },
                     },
                     "required": ["project_key", "text", "scheduled_at"],
