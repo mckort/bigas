@@ -656,11 +656,7 @@ def test_operate_trigger_deployment_runs_directly_via_mcp():
 def test_act_tool_is_held_then_runs_exactly_as_sent_after_approval():
     app = _app()
     client = app.test_client()
-    agent, token = _connect("grok", "operate")
-    gw.update_agent(
-        agent["id"],
-        services={**agent["services"], "deploy_sites": gw_services.SERVICE_READ},
-    )
+    _, token = _connect("grok", "operate")
     result = _call(client, token, "cherry_pick_hotfix", {"project_key": "BIG", "_intent": "hotfix"})
     assert result["isError"] is False
     pending = result["structuredContent"]
@@ -781,6 +777,17 @@ def test_whoami_explains_level_and_limits():
     assert "ready to merge" in tips.lower()
     assert "claim_ticket" in tips
     assert "trigger_deployment runs directly" in tips
+
+
+def test_whoami_omits_direct_deploy_tip_when_trigger_deployment_is_denied():
+    agent, token = _connect("grok", "operate")
+    gw.update_agent(agent["id"], deny_tools=["trigger_deployment"])
+    result = _call(_app().test_client(), token, "gateway_whoami")
+    data = result["structuredContent"]
+    assert "trigger_deployment" not in data["runs_directly"]
+    tips = " ".join(data.get("tips") or [])
+    assert "trigger_deployment runs directly" not in tips
+    assert "Irreversible and financial" in tips
 
 
 def test_initialize_returns_working_agreement_for_outside_agents():
