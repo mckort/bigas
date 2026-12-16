@@ -1882,7 +1882,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Board project key (e.g. MYL, VFA)",
+                            "description": "Board project key (e.g. BIG, ACME)",
                         },
                         "text": {
                             "type": "string",
