@@ -16,6 +16,11 @@
 plugins/.git
 plugins/.git/**
 
+# Version-controlled social post seed catalogs (POF/VFA/MYL/AI tips).
+!data/
+!data/social_post_catalogs/
+!data/social_post_catalogs/**
+
 # Strip caches and local artifacts even inside allowed trees
 frontend/node_modules/
 frontend/dist/
