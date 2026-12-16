@@ -291,6 +291,16 @@ def test_manifest_includes_create_ticket():
     assert releases["parameters"]["required"] == ["project_key"]
     assert "pr_base" in releases["description"]
     assert "forbidden_pr_bases" in releases["description"]
+    assert "needs_mark_released" in releases["description"]
+    ship = tools["ship_project_release"]
+    mark = tools["mark_project_release_released"]
+    notes = tools["create_release_notes"]
+    assert ship["path"] == "/mcp/tools/ship_project_release"
+    assert set(ship["parameters"]["required"]) == {"project_key", "fix_version"}
+    assert "needs_mark_released" in ship["description"]
+    assert mark["path"] == "/mcp/tools/mark_project_release_released"
+    assert set(mark["parameters"]["required"]) == {"project_key", "fix_version"}
+    assert "mark_project_release_released" in notes["description"]
 
 
 @pytest.fixture

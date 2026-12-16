@@ -136,7 +136,12 @@ CATALOG: Dict[str, ServiceDefinition] = {
         "Releases / hotfixes",
         "project",
         _s(),
-        _s("create_release_notes", "cherry_pick_hotfix"),
+        _s(
+            "create_release_notes",
+            "ship_project_release",
+            "mark_project_release_released",
+            "cherry_pick_hotfix",
+        ),
     ),
     "okrs": ServiceDefinition(
         "okrs",

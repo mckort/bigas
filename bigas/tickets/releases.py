@@ -167,11 +167,17 @@ def lookup_board_release_defaults(project_key: str) -> Dict[str, Any]:
         for item in releases
         if (item.get("released") or item.get("pr_locked")) and item.get("name")
     ]
+    needs_mark_released = [
+        item["name"]
+        for item in releases
+        if item.get("pr_locked") and not item.get("released") and item.get("name")
+    ]
     return {
         "project_key": proj,
         "default_version": default,
         "pr_base": pr_base,
         "forbidden_pr_bases": [base for base in forbidden_pr_bases if base],
+        "needs_mark_released": needs_mark_released,
         "releases": releases,
     }
 

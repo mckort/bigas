@@ -102,6 +102,8 @@ _TOOL_STEP: Dict[str, str] = {
     "get_deploy_risk_report": "production_deploy",
     "confirm_deploy": "production_deploy",
     "cancel_deploy": "production_deploy",
+    "ship_project_release": "production_deploy",
+    "mark_project_release_released": "production_deploy",
     "get_deployment_status": "production_deploy",
     "check_website_health": "production_deploy",
     "check_deployment_risk": "production_deploy",

@@ -24,8 +24,9 @@ def mcp_server_instructions() -> str:
         "5. Call gateway_whoami first if unsure what you may do. Add _intent (one sentence) on calls that need owner approval.\n"
         f"6. Board/JQL project keys are portfolio keys only ({keys}). Never invent SHARED or SHARED_VM as a board project. Pass project_key, an issue key, or repo on project-scoped tools (including search_tickets).\n"
         "7. Deploy helpers: get_deployment_status needs repo + run_id; check_website_health needs url; use fetch_github_action_logs for failed-run logs. "
-        "Cloudflare AI crawler changes: get_cloudflare_crawler_policy / check_crawler_access (read); update_cloudflare_crawler_policy needs Operate approval.\n"
-        "8. Do not call GitHub webhook endpoints as tools.\n"
+        "Cloudflare AI crawler changes: get_cloudflare_crawler_policy / check_crawler_access (read); update_cloudflare_crawler_policy needs Operate approval. "
+        "Do not call GitHub webhook endpoints as tools.\n"
+        "8. Versioned ship: deploy of main alone does not close a board cut. After a green versioned deploy, call lookup_board_releases; if needs_mark_released is non-empty (or the cut is still released:false), call mark_project_release_released for each version. When the cut is not on prod yet, use ship_project_release first (creates vX.Y.Z and deploys that tag), then post-check, then mark if still open. Prefer mark_project_release_released over create_release_notes when you only need to close the cut.\n"
     )
 
 
@@ -47,6 +48,11 @@ def working_agreement_tips(*, intent_arg: str = "_intent") -> List[str]:
         f"Portfolio project keys only ({keys}); never SHARED/SHARED_VM. Pass project_key, issue key, or repo on scoped tools.",
         "Deploy: get_deployment_status needs repo+run_id; check_website_health needs url; use fetch_github_action_logs — not webhooks.",
         "Cloudflare: get_cloudflare_crawler_policy / check_crawler_access to inspect; update_cloudflare_crawler_policy waits for owner approval.",
+        (
+            "Versioned ship: after green deploy, lookup_board_releases — if needs_mark_released "
+            "lists a cut, call mark_project_release_released. Use ship_project_release when the "
+            "cut is not on prod yet. Deploy of main alone does not close a board cut."
+        ),
         f"Add an '{intent_arg}' argument (one sentence) to any call to tell the owner why.",
         "Tools that need approval return an approval_id at once; poll get_approval_status.",
     ]

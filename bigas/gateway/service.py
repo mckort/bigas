@@ -39,7 +39,12 @@ TOKEN_PREFIX = "bga_"
 CACHE_SECONDS = 90
 APPROVAL_TTL_SECONDS = 24 * 3600
 SHORT_APPROVAL_TTL_SECONDS = 2 * 3600
-SHORT_TTL_TOOLS = {"trigger_deployment", "cherry_pick_hotfix"}
+SHORT_TTL_TOOLS = {
+    "trigger_deployment",
+    "cherry_pick_hotfix",
+    "ship_project_release",
+    "mark_project_release_released",
+}
 MAX_RESULT_CHARS = 20000
 INTENT_ARG = "_intent"
 

@@ -67,9 +67,12 @@ def lookup_board_releases_tool_description() -> str:
     else:
         hint = ""
     return (
-        f"Required before opening {subject} pull request.{hint} Returns pr_base "
+        f"Required before opening {subject} pull request.{hint} Also call after a "
+        "green versioned deploy. Returns pr_base "
         "(current unreleased staging-x.y.z), forbidden_pr_bases "
-        "(released or PR-locked cuts — never open or push there), and "
+        "(released or PR-locked cuts — never open or push there), "
+        "needs_mark_released (pr_locked cuts still open — call "
+        "mark_project_release_released for each), and "
         "releases[].released / releases[].pr_locked. Use pr_base. Ignore "
         "ticket fix_version when that version is released or pr_locked, "
         "unless the PR is a labeled hotfix. Do not guess from git "

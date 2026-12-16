@@ -98,6 +98,7 @@ def test_lookup_treats_pr_locked_like_released(monkeypatch):
     assert looked["default_version"] == "0.8.0"
     assert looked["pr_base"] == "staging-0.8.0"
     assert looked["forbidden_pr_bases"] == ["staging-0.7.0"]
+    assert looked["needs_mark_released"] == ["0.7.0"]
     assert fix_version_for_new_ticket("VFA", git_ref="staging-0.7.0") == "0.8.0"
     eight = get_release_store().get_release_by_name("VFA", "0.8.0")
     assert eight["is_default"] is True
@@ -498,3 +499,30 @@ def test_workflow_success_on_tag_closes_release(monkeypatch):
     assert closed is not None
     assert closed["release"]["released"] is True
     assert maybe_close_board_release_from_workflow({**payload, "action": "requested"}) is None
+
+
+def test_mark_released_clears_needs_mark_released(monkeypatch):
+    monkeypatch.setattr(
+        "bigas.tickets.releases._publish_github_release",
+        lambda *a, **k: {"tag_name": "v0.6.0", "html_url": "https://github.example/v0.6.0"},
+    )
+    monkeypatch.setattr("bigas.chat.activity.post_to_agent_thread", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "bigas.resources.product.release_branches.lock_released_feature_branch",
+        lambda **kwargs: {"locked": True},
+    )
+    create_release("VFA", name="0.6.0")
+    create_release("VFA", name="0.7.0")
+    lock_release_for_new_prs("VFA", "0.6.0", lock_github=False)
+
+    looked = lookup_board_release_defaults("VFA")
+    assert looked["needs_mark_released"] == ["0.6.0"]
+
+    result = mark_release_released("VFA", "0.6.0")
+    assert result["already_released"] is False
+    assert result["release"]["released"] is True
+    assert result["github_release"]["tag_name"] == "v0.6.0"
+
+    after = lookup_board_release_defaults("VFA")
+    assert after["needs_mark_released"] == []
+

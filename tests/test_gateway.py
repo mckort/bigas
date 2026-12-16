@@ -150,6 +150,8 @@ _OPERATE_DIRECT = frozenset(
         "trigger_deployment",
         "fix_failed_deployment",
         "create_release_notes",
+        "ship_project_release",
+        "mark_project_release_released",
         "cherry_pick_hotfix",
         "prepare_deploy",
         "confirm_deploy",
@@ -333,6 +335,10 @@ def test_safety_tags_classify_irreversible_tools():
     assert not tiers.requires_safety_approval("create_ticket")
     assert "create_github_pr" not in IRREVERSIBLE_TOOLS
     assert not tiers.requires_safety_approval("create_github_pr")
+    assert "ship_project_release" in IRREVERSIBLE_TOOLS
+    assert "mark_project_release_released" in IRREVERSIBLE_TOOLS
+    assert tiers.tool_tier("ship_project_release") == tiers.ACT
+    assert tiers.tool_tier("mark_project_release_released") == tiers.ACT
 
 
 def test_create_github_pr_is_a_propose_action():
@@ -887,6 +893,8 @@ def test_initialize_returns_working_agreement_for_outside_agents():
     assert "ready to merge" in result["instructions"].lower()
     assert "SHARED" in result["instructions"]
     assert "project_key" in result["instructions"]
+    assert "mark_project_release_released" in result["instructions"]
+    assert "needs_mark_released" in result["instructions"]
 
     owner_resp = _rpc(
         client,
