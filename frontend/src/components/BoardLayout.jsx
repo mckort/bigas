@@ -417,7 +417,7 @@ function claimBadgeLabel(ticket) {
       rel = mins < 1 ? 'just now' : `${mins}m ago`
     }
   }
-  return `Claimed by ${holder}${rel ? ` · ${rel}` : ''}`
+  return `Implementer: ${holder}${rel ? ` · ${rel}` : ''}`
 }
 
 function ClaimBadge({ ticket }) {
@@ -1297,7 +1297,7 @@ function TicketModal({ ticket, columns, board, initialStatus, initialParentKey, 
             </div>
           )}
           <label className="block text-sm">
-            <span className="text-muted text-xs">Assignee</span>
+            <span className="text-muted text-xs">Owner</span>
             <select
               value={form.assignee}
               onChange={(e) => setForm({ ...form, assignee: e.target.value })}
@@ -2343,7 +2343,7 @@ export default function BoardLayout({ user, onLogout, onDiscussTicket, onSwitchV
               value={assigneeFilter}
               onChange={(e) => setAssigneeFilter(e.target.value)}
               className="flex-1 min-w-0 text-sm lg:flex-none lg:max-w-[150px] input-field min-h-[44px]"
-              aria-label="Filter by assignee"
+              aria-label="Filter by owner"
             >
               {ASSIGNEE_FILTER_OPTIONS.map((option) => (
                 <option key={option.value || 'all'} value={option.value}>

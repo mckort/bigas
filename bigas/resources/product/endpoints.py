@@ -805,16 +805,16 @@ def _optional_label_list(data, field):
     return None, f"{field} must be a list"
 
 
-def _ensure_outside_agent_claim_response(issue_key: str):
-    """Auto-claim for Outside Agents before card writes; 409 on conflict."""
+def _ensure_outside_agent_write_response(issue_key: str):
+    """Gate Outside Agent writes: 409 if another Implementer holds the claim; set Owner if empty."""
     from bigas.tickets.claims import (
         TicketClaimConflict,
         TicketClaimError,
-        ensure_outside_agent_card_claim,
+        ensure_outside_agent_card_write,
     )
 
     try:
-        ensure_outside_agent_card_claim(issue_key)
+        ensure_outside_agent_card_write(issue_key)
     except TicketClaimConflict as exc:
         return (
             jsonify(
@@ -834,6 +834,10 @@ def _ensure_outside_agent_claim_response(issue_key: str):
     return None
 
 
+# Back-compat name used by older tests / callers.
+_ensure_outside_agent_claim_response = _ensure_outside_agent_write_response
+
+
 def _update_ticket_error_response(exc: UpdateTicketError):
     """Map ``UpdateTicketError`` the same way ``update_ticket`` always has."""
     msg = str(exc)
@@ -849,70 +853,56 @@ def _update_ticket_error_response(exc: UpdateTicketError):
     return jsonify({"ok": False, "error": sanitize_error_message(msg)}), status
 
 
-def _outside_agent_claim_baseline(issue_key: str):
-    """Claim and assignee before auto-claim, so a rejected update can undo a new lease."""
+def _outside_agent_owner_baseline(issue_key: str):
+    """Owner before write gate, so a rejected update can undo a just-set Owner."""
     from bigas.tickets.claims import (
-        claim_is_active,
         current_gateway_agent,
         is_outside_gateway_agent,
+        ticket_owner_is_empty,
     )
     from bigas.tickets.store import get_ticket_store
 
     agent = current_gateway_agent()
     if not is_outside_gateway_agent(agent):
         return None
-    claimer_id = str(agent.get("id") or "").strip().lower()
+    agent_id = str(agent.get("id") or "").strip().lower()
     key = (issue_key or "").strip().upper()
     ticket = get_ticket_store().get_ticket_by_key(key) if key else None
     raw_assignee = ticket.get("assignee") if isinstance(ticket, dict) else None
     assignee = dict(raw_assignee) if isinstance(raw_assignee, dict) else raw_assignee
-    held = bool(
-        ticket
-        and claimer_id
-        and claim_is_active(ticket)
-        and str(ticket.get("claimed_by") or "").strip().lower() == claimer_id
-    )
     return {
         "key": key,
-        "claimer_id": claimer_id,
-        "held": held,
+        "agent_id": agent_id,
+        "owner_was_empty": ticket_owner_is_empty(ticket),
         "assignee": assignee,
     }
 
 
-def _rollback_rejected_update_claim(baseline) -> None:
-    """Release a lease this request just took when ``update_ticket`` is rejected.
-
-    A refresh of a lease the agent already held is left in place. Assignee is
-    restored when this call's new claim is what changed it.
-    """
-    if not baseline or baseline.get("held"):
+def _rollback_rejected_update_owner(baseline) -> None:
+    """Clear Owner this request just set when ``update_ticket`` is rejected."""
+    if not baseline or not baseline.get("owner_was_empty"):
         return
     key = str(baseline.get("key") or "")
-    claimer_id = str(baseline.get("claimer_id") or "")
-    if not key or not claimer_id:
+    agent_id = str(baseline.get("agent_id") or "")
+    if not key or not agent_id:
         return
-    from bigas.tickets.claims import TicketClaimService, claim_is_active
     from bigas.tickets.store import get_ticket_store
 
     try:
         store = get_ticket_store()
         ticket = store.get_ticket_by_key(key)
-        if not ticket or not claim_is_active(ticket):
+        if not ticket:
             return
-        if str(ticket.get("claimed_by") or "").strip().lower() != claimer_id:
-            return
-        TicketClaimService().release(key, caller_id=claimer_id)
-        current = store.get_ticket_by_key(key)
-        if not current:
+        current = ticket.get("assignee") if isinstance(ticket.get("assignee"), dict) else {}
+        if str(current.get("id") or "").strip().lower() != agent_id:
             return
         previous = baseline.get("assignee")
         store.update_ticket(
-            current["ticket_id"],
+            ticket["ticket_id"],
             assignee=previous if previous is not None else "",
         )
     except Exception:
-        logger.warning("Could not roll back auto-claim on %s", key, exc_info=True)
+        logger.warning("Could not roll back Owner touch on %s", key, exc_info=True)
 
 
 @product_bp.route('/create_ticket', methods=['POST'])
@@ -957,7 +947,10 @@ def create_ticket():
     from bigas.tickets.actors import parse_assignee_input, request_creation_reporter
     from bigas.tickets.claims import outside_agent_assignee_if_needed
 
-    if "assignee" in data:
+    # Owner is stored as assignee; accept ``owner`` as the preferred MCP alias.
+    if "owner" in data:
+        assignee = parse_assignee_input(data.get("owner"))
+    elif "assignee" in data:
         assignee = parse_assignee_input(data.get("assignee"))
     else:
         assignee = outside_agent_assignee_if_needed(None)
@@ -1001,7 +994,7 @@ def create_ticket():
 @require_bigas_access_key
 def update_ticket():
     """
-    Update an existing ticket's board column, description, assignee, Up next flag, and/or labels.
+    Update an existing ticket's board column, description, owner (assignee), Up next flag, and/or labels.
 
     Request JSON:
       {
@@ -1014,7 +1007,7 @@ def update_ticket():
         "remove_labels": ["wontfix"]
       }
 
-    At least one of status, description, assignee, up_next, labels, add_labels,
+    At least one of status, description, owner, assignee, up_next, labels, add_labels,
     or remove_labels is required. ``labels`` replaces the full list.
     ``add_labels`` and ``remove_labels`` change it. Non-list label values
     are rejected. The response includes the current status and description
@@ -1033,8 +1026,13 @@ def update_ticket():
     description = data.get("description") if "description" in data else None
     from bigas.tickets.actors import parse_assignee_input
 
-    assignee_set = "assignee" in data
-    assignee = parse_assignee_input(data.get("assignee")) if assignee_set else None
+    assignee_set = "assignee" in data or "owner" in data
+    if "owner" in data:
+        assignee = parse_assignee_input(data.get("owner"))
+    elif "assignee" in data:
+        assignee = parse_assignee_input(data.get("assignee"))
+    else:
+        assignee = None
     up_next_set = "up_next" in data
     up_next = request_flag(data, "up_next", False) if up_next_set else None
     labels_set = any(k in data for k in ("labels", "add_labels", "remove_labels"))
@@ -1058,10 +1056,10 @@ def update_ticket():
     except UpdateTicketError as e:
         return _update_ticket_error_response(e)
 
-    claim_baseline = _outside_agent_claim_baseline(issue_key)
-    claim_error = _ensure_outside_agent_claim_response(issue_key)
-    if claim_error is not None:
-        return claim_error
+    owner_baseline = _outside_agent_owner_baseline(issue_key)
+    write_error = _ensure_outside_agent_write_response(issue_key)
+    if write_error is not None:
+        return write_error
 
     try:
         result = UpdateTicketService().update(
@@ -1080,10 +1078,10 @@ def update_ticket():
         )
         return jsonify(result)
     except UpdateTicketError as e:
-        _rollback_rejected_update_claim(claim_baseline)
+        _rollback_rejected_update_owner(owner_baseline)
         return _update_ticket_error_response(e)
     except Exception as e:
-        _rollback_rejected_update_claim(claim_baseline)
+        _rollback_rejected_update_owner(owner_baseline)
         logger.error("Error in update_ticket", exc_info=True)
         return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 500
 
@@ -1105,9 +1103,9 @@ def comment_ticket():
         return jsonify({"ok": False, "error": "issue_key is required"}), 400
     if not comment:
         return jsonify({"ok": False, "error": "comment is required"}), 400
-    claim_error = _ensure_outside_agent_claim_response(issue_key)
-    if claim_error is not None:
-        return claim_error
+    write_error = _ensure_outside_agent_write_response(issue_key)
+    if write_error is not None:
+        return write_error
     from bigas.tickets.actors import actor_display, request_creation_reporter
 
     reporter = request_creation_reporter(data.get("author"))
@@ -2076,11 +2074,18 @@ def get_manifest():
                                 "such as Final Review → Final approval (manual)."
                             ),
                         },
+                        "owner": {
+                            "type": "string",
+                            "description": (
+                                "Optional card Owner (who drives the pipeline). Agent id such as grok "
+                                "or a human name. Preferred over assignee. Omit to default to the "
+                                "Outside Agent caller, or leave unassigned for owner credentials."
+                            ),
+                        },
                         "assignee": {
                             "type": "string",
                             "description": (
-                                "Optional assignee id or display name (human or agent id such as grok or cursor). "
-                                "Omit for unassigned."
+                                "Alias for owner (stored as assignee). Prefer the owner field."
                             ),
                         },
                     },
@@ -2092,13 +2097,16 @@ def get_manifest():
                 "description": (
                     "Update an existing internal-board (or Jira) ticket. "
                     "Move it to a column (Final Review / Final approval (manual) and aliases), "
-                    "replace the description text (markdown), set up_next, and/or change labels. "
-                    "Pass at least one of status, description, assignee, up_next, "
+                    "replace the description text (markdown), set Owner (owner/assignee), "
+                    "set up_next, and/or change labels. "
+                    "Pass at least one of status, description, owner, assignee, up_next, "
                     "labels, add_labels, or remove_labels. "
+                    "As Owner you may comment/move without claim_ticket; 409 if another "
+                    "Implementer holds the claim. "
                     "Returns the ticket's current status and description, "
                     "including fields this call left unchanged. "
                     "Outside agents at Description/Design approval: resolve open questions you can "
-                    "answer (edit description + comment), escalate only true owner decisions, then "
+                    "answer (edit description + comment), escalate only true board-owner decisions, then "
                     "advance the card — do not leave solvable questions waiting for a human."
                 ),
                 "path": "/mcp/tools/update_ticket",
@@ -2124,11 +2132,18 @@ def get_manifest():
                                 "Replaces the full body; omit to leave description unchanged."
                             ),
                         },
+                        "owner": {
+                            "type": "string",
+                            "description": (
+                                "Optional card Owner (who drives the pipeline). "
+                                "Pass an empty string to clear. Preferred over assignee."
+                            ),
+                        },
                         "assignee": {
                             "type": "string",
                             "description": (
-                                "Optional assignee (agent id such as grok, or a human name). "
-                                "Pass an empty string to unassign."
+                                "Alias for owner. Prefer the owner field. "
+                                "Pass an empty string to clear."
                             ),
                         },
                         "up_next": {
@@ -2183,12 +2198,11 @@ def get_manifest():
             {
                 "name": "claim_ticket",
                 "description": (
-                    "Atomically claim a board card before working on it. "
-                    "Sets claimed_by, claim_expires_at, and assignee to your agent id. "
+                    "Atomically claim a board card as Implementer for exclusive research/plan/implement work. "
+                    "Sets claimed_by and claim_expires_at; does not change Owner (assignee). "
                     "Fails with 409 if another agent holds an active claim. "
-                    "Call release_ticket when you finish or heartbeat_ticket to extend the lease. "
-                    "Outside agents: claim first, then progress the card through the pipeline "
-                    "(resolve open questions or escalate owner-only decisions) until ready to merge."
+                    "Call release_ticket when that step finishes, or heartbeat_ticket on long runs. "
+                    "Owner pipeline work (comments, approval moves) does not need a claim."
                 ),
                 "path": "/mcp/tools/claim_ticket",
                 "method": "POST",

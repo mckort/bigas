@@ -196,15 +196,21 @@ Raw tool audit rows expire after **7 days**. Compact receipts live in `gateway_a
 
 API: `GET /api/agent-runs` (filters: `agent`, `card_id`, `outcome`), `GET /api/agent-runs/<run_id>`, `GET /api/tickets/by-key/<key>/agent-runs`.
 
-## Atomic task checkout and claims
+## Card roles: Reporter, Owner, Implementer
 
-Before changing a card, outside agents should call **`claim_ticket`** (Propose tier). Bigas sets `claimed_by`, `claimed_at`, and `claim_expires_at` in one Firestore transaction (or in-memory lock in tests), sets **assignee** to the claiming agent, and returns **409** if another agent still holds an active lease. Call **`heartbeat_ticket`** on long runs and **`release_ticket`** when you finish. Use **`search_tickets`** with `unclaimed_only: true` to find free work.
+| Role | Field | Meaning |
+|---|---|---|
+| **Reporter** | `reporter` | Who created the card |
+| **Owner** | `assignee` (API also returns `owner`) | Who drives the pipeline — comments, answers open questions, moves columns. No claim lease. |
+| **Implementer** | `claimed_by` (API also returns `implementer`) | Who holds the exclusive work lease during research / plan / implement |
 
-**Auto-claim on write:** If an Outside Agent skips `claim_ticket` and calls **`update_ticket`** or **`comment_ticket`**, Bigas auto-claims the card when it is free (sets assignee and the lease). Refreshing a lease this agent already holds extends the lease and leaves the current assignee in place, so a handoff is not overwritten by a later comment or update. A rejected `update_ticket` (unknown column, disallowed transition, incomplete payload, or a failed write) does not leave a new claim behind. If another agent already holds an active claim (including an active Bigas implement run), the write is refused with **409**. A missing card from that auto-claim is **404**. Owner credentials are unchanged. On **`create_ticket`**, an Outside Agent that omits `assignee` is assigned as the card assignee (no claim lease on a brand-new card).
+Before exclusive AI work, outside agents should call **`claim_ticket`** (Propose tier). Bigas sets `claimed_by`, `claimed_at`, and `claim_expires_at` in one Firestore transaction (or in-memory lock in tests) and **does not change Owner**. It returns **409** if another agent still holds an active lease. Call **`heartbeat_ticket`** on long runs and **`release_ticket`** when that step finishes. Use **`search_tickets`** with `unclaimed_only: true` to find cards with no active Implementer.
 
-When Up next pauses at Description/Design approval on open questions, that is not “wait forever for a human”: the agent should answer what it can (comment + clear/resolve the questions), escalate only product/spend/irreversible owner decisions via Needs you / `_intent`, then advance so the card continues toward Implement and a ready-to-merge PR.
+**Writes without claim:** If an Outside Agent calls **`update_ticket`** or **`comment_ticket`**, Bigas does not take a claim. When Owner is empty, it sets Owner to that agent. If another Implementer already holds an active claim, the write is refused with **409**. A missing card is **404**. Owner credentials are unchanged. On **`create_ticket`**, an Outside Agent that omits `owner` / `assignee` is set as Owner (no claim lease).
 
-Internal AI column triggers (Research, Design, Implement) claim as `bigas-internal-worker` without changing the card's assignee. When an Outside Agent already holds the lock (typical after auto-claim on `comment_ticket` / `update_ticket` before moving into an AI column), the worker **overtakes** that lease so Cursor still starts. An owner lease still blocks that takeover. When `bigas-internal-worker` already holds the lease, the same worker refreshes it (`claim_refresh`) instead of conflicting. A different agent still conflicts while an owner or the worker holds an active lease. The board shows a lock badge; the ticket detail modal includes **Force release** for the board owner.
+When Up next pauses at Description/Design approval on open questions, that is not “wait forever for a human”: the Owner agent should answer what it can (comment + clear/resolve the questions, no claim), escalate only product/spend/irreversible board-owner decisions via Needs you / `_intent`, then advance so the card continues toward Implement and a ready-to-merge PR.
+
+Internal AI column triggers (Research, Design, Implement) claim as `bigas-internal-worker` without changing Owner. Leftover Outside Agent leases are **overtaken** so Cursor still starts. Board-owner credential leases still block that takeover. When `bigas-internal-worker` already holds the lease, the same worker refreshes it (`claim_refresh`) instead of conflicting. The board shows an Implementer badge; the ticket detail modal includes **Force release** for the board owner.
 
 Default lease: **2 hours** (`BIGAS_TICKET_CLAIM_TTL_SECONDS`, default 7200). Expired claims can be taken over; the event is stored on the card's `claim_audit` trail.
 
