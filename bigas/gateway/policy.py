@@ -29,11 +29,20 @@ _OPERATE_DIRECT_TOOLS = frozenset(
         "trigger_deployment",
         "fix_failed_deployment",
         "create_release_notes",
+        "ship_project_release",
+        "mark_project_release_released",
         "cherry_pick_hotfix",
     }
 )
 _DEPLOY_SITES_DIRECT = frozenset({"trigger_deployment", "fix_failed_deployment"})
-_RELEASES_DIRECT = frozenset({"create_release_notes", "cherry_pick_hotfix"})
+_RELEASES_DIRECT = frozenset(
+    {
+        "create_release_notes",
+        "ship_project_release",
+        "mark_project_release_released",
+        "cherry_pick_hotfix",
+    }
+)
 
 ALLOW = "allow"
 DENY = "deny"

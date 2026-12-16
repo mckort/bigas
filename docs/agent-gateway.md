@@ -52,7 +52,7 @@ Levels are cumulative. Per-project mode can raise a single product to Operate wh
 
 Every tool has a tier: **Look**, **Propose**, **Act** or **Never** (`bigas/gateway/tiers.py`). A new tool that is not classified counts as **Act**, so it waits for you until someone gives it a tier. **Never** tools (cleanup jobs, OAuth code exchange, webhooks) are off for every outside agent.
 
-Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). Most never run directly: when the project's level allows that tier and the service is on Write, the call waits for your approval with policy code `approval_required_safety_tier`. **Exception:** on a project where the agent has **Operate** and the matching service is **Write**, `trigger_deployment`, `fix_failed_deployment`, `create_release_notes`, and `cherry_pick_hotfix` run immediately (no `apr_*` approval) via `policy.operate_act_runs_direct`. `prepare_deploy`, `get_deploy_risk_report`, `confirm_deploy`, and `cancel_deploy` run the same way when Deploy / sites is Write (`policy.operate_release_deploy_runs_direct`). Live `publish_external_channel` / Discord side-posts / email recipient tools follow the outbound matrix instead of a blanket irreversible hold. The policy uses each call's resolved project (not only the agent's global level), so an agent at global Propose with `MYL=operate` can deploy MYL directly. A Look or Propose project still cannot trigger deploys; Deploy left on Read cannot run `trigger_deployment`. Each approval request counts toward **10 approval requests per day**, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag and whether deploy runs directly. Owner credentials still run everything directly.
+Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). Most never run directly: when the project's level allows that tier and the service is on Write, the call waits for your approval with policy code `approval_required_safety_tier`. **Exception:** on a project where the agent has **Operate** and the matching service is **Write**, `trigger_deployment`, `fix_failed_deployment`, `create_release_notes`, `ship_project_release`, `mark_project_release_released`, and `cherry_pick_hotfix` run immediately (no `apr_*` approval) via `policy.operate_act_runs_direct`. `prepare_deploy`, `get_deploy_risk_report`, `confirm_deploy`, and `cancel_deploy` run the same way when Deploy / sites is Write (`policy.operate_release_deploy_runs_direct`). Live `publish_external_channel` / Discord side-posts / email recipient tools follow the outbound matrix instead of a blanket irreversible hold. The policy uses each call's resolved project (not only the agent's global level), so an agent at global Propose with `MYL=operate` can deploy MYL directly. A Look or Propose project still cannot trigger deploys; Deploy left on Read cannot run `trigger_deployment`. Each approval request counts toward **10 approval requests per day**, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag and whether deploy runs directly. Owner credentials still run everything directly.
 
 Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit tier in `TOOL_TIERS` (no prefix fallback for catalog tools). Unlisted manifest-only tools still default to **Act**.
 
@@ -60,7 +60,9 @@ Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit 
 |---|---|---|
 | `fix_failed_deployment` | Propose | Retries a failed deploy (**direct** on Operate + Deploy Write) |
 | `cherry_pick_hotfix` | Act | Production hotfix path (**direct** on Operate + Releases Write) |
-| `create_release_notes` | Act | Can publish a GitHub release (**direct** on Operate + Releases Write) |
+| `create_release_notes` | Act | Can publish a GitHub release (**direct** on Operate + Releases Write). Prefer `mark_project_release_released` to close a cut without notes |
+| `ship_project_release` | Act | Create `vX.Y.Z` + deploy that tag when the cut is not on prod yet (**direct** on Operate + Releases Write) |
+| `mark_project_release_released` | Act | Close board + GitHub when prod already has the cut (**direct** on Operate + Releases Write) |
 | `trigger_deployment` | Act | Production or staging deploy (**direct** on Operate + Deploy Write) |
 | `prepare_deploy` | Act | Versioned prepare: release PR staging-x.y.z → main, review, merge, risk-check (Operate + Deploy Write; not visible to Look/Propose; runs directly) |
 | `get_deploy_risk_report` | Look | Risk report for the current prepared deploy after `prepare_deploy` (Operate + Deploy Write only) |
@@ -69,6 +71,15 @@ Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit 
 | `update_cloudflare_crawler_policy` | Act | Cloudflare AI crawler / managed robots.txt for a portfolio site (always Needs you) |
 
 `publish_external_channel` is Act but **not** in `IRREVERSIBLE_TOOLS`; the outbound matrix gates it (Off / Needs you / Auto). A channel that is not a connected outbound target is denied (`outbound_channel_unsupported`) instead of falling through to a generic Act hold.
+
+### Versioned ship (board + GitHub)
+
+Deploy of `main` alone does **not** close a board cut. Outside agents own the close step:
+
+1. After a green post-check (`get_deployment_status` + `check_website_health`), call `lookup_board_releases`.
+2. If `needs_mark_released` lists a version (pr-locked, not released), call `mark_project_release_released` with that `project_key` + `fix_version`. Confirm GitHub `vX.Y.Z` in the reply.
+3. When the cut is **not** on prod yet: `ship_project_release` → poll deploy + health → if still in `needs_mark_released`, `mark_project_release_released`.
+4. `create_release_notes` is for notes/comms; do not use it as a substitute for the checklist above unless you intentionally want note generation with both flags true.
 
 | Financial (safety hold) | Tier | Notes |
 |---|---|---|
@@ -156,7 +167,7 @@ On **Outside agents** → open an agent, set **What it does** (`role`) and **Exp
 - `tools/list` shows only the tools its level and services allow, plus three gateway tools: `gateway_whoami`, `get_approval_status`, `list_my_approvals`. `trigger_deployment` is listed when Deploy / sites is on Write and at least one allowed project is **Operate**. Other safety-tagged tools from a higher tier are included only when `allow_tools` names them.
 - A refused call says why in one sentence (for example: "create_ticket is a Propose tool and grok-growth has Look access. The owner can raise it to Propose in the cockpit.").
 - Agent tokens work only on `POST /mcp`, in the `Authorization` header. They are refused on `/mcp/tools/*`, the cockpit API and in the URL.
-- MCP `initialize` returns **`instructions`**: a short working agreement (also repeated in `gateway_whoami` tips). Outside agents should **claim** a card, **answer open questions** they can decide (or escalate only true owner decisions), and **progress** Research → Design → Implement (Cursor) → review/autofix until ready to merge. Final approval stays manual. Prefer `run_up_next` to start a queue. Use portfolio board keys only (never invent `SHARED` / `SHARED_VM`). Pass `project_key`, an issue key, or `repo` on project-scoped tools. Deploy helpers need their required fields (`repo`+`run_id`, `url`); do not call GitHub webhook endpoints as tools.
+- MCP `initialize` returns **`instructions`**: a short working agreement (also repeated in `gateway_whoami` tips). Outside agents should **claim** a card, **answer open questions** they can decide (or escalate only true owner decisions), and **progress** Research → Design → Implement (Cursor) → review/autofix until ready to merge. Final approval stays manual. Prefer `run_up_next` to start a queue. Use portfolio board keys only (never invent `SHARED` / `SHARED_VM`). Pass `project_key`, an issue key, or `repo` on project-scoped tools. Deploy helpers need their required fields (`repo`+`run_id`, `url`); do not call GitHub webhook endpoints as tools. After a green versioned deploy, call `lookup_board_releases` and close any `needs_mark_released` cuts with `mark_project_release_released` (or `ship_project_release` when the cut is not on prod yet).
 
 ## Your own clients
 

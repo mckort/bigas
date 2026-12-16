@@ -11,6 +11,8 @@ blueprints:
 - bigas.resources.product.endpoints:product_bp
 tools:
 - create_release_notes
+- ship_project_release
+- mark_project_release_released
 - cherry_pick_hotfix
 - weekly_okr_pulse
 - weekly_okr_plan

@@ -13,6 +13,7 @@ os.environ.setdefault("CHAT_STORAGE_MODE", "memory")
 os.environ.setdefault("CHAT_AUTH_MODE", "dev")
 os.environ.setdefault("CHAT_DEV_TOKEN", "test-dev-token")
 
+from bigas.portfolio import portfolio_key_phrase
 from bigas.resources.product.create_jira_issue.service import (
     ALLOWED_ISSUE_TYPES,
     CreateJiraIssueError,
@@ -291,6 +292,19 @@ def test_manifest_includes_create_ticket():
     assert releases["parameters"]["required"] == ["project_key"]
     assert "pr_base" in releases["description"]
     assert "forbidden_pr_bases" in releases["description"]
+    assert "needs_mark_released" in releases["description"]
+    ship = tools["ship_project_release"]
+    mark = tools["mark_project_release_released"]
+    notes = tools["create_release_notes"]
+    project_key_desc = f"Portfolio project key ({portfolio_key_phrase()})."
+    assert ship["path"] == "/mcp/tools/ship_project_release"
+    assert set(ship["parameters"]["required"]) == {"project_key", "fix_version"}
+    assert "needs_mark_released" in ship["description"]
+    assert ship["parameters"]["properties"]["project_key"]["description"] == project_key_desc
+    assert mark["path"] == "/mcp/tools/mark_project_release_released"
+    assert set(mark["parameters"]["required"]) == {"project_key", "fix_version"}
+    assert mark["parameters"]["properties"]["project_key"]["description"] == project_key_desc
+    assert "mark_project_release_released" in notes["description"]
 
 
 @pytest.fixture

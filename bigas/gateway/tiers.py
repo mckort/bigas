@@ -119,7 +119,9 @@ TOOL_TIERS: Dict[str, str] = {
     "cherry_pick_hotfix": ACT,
     "create_release_notes": ACT,  # can create a GitHub release and mark a version released
     "list_board_recipients": ACT,  # personal data (email addresses)
+    "mark_project_release_released": ACT,  # GitHub release + board close
     "publish_external_channel": ACT,  # posts to Dev.to / X when keys exist
+    "ship_project_release": ACT,  # GitHub release + versioned deploy
     "trigger_deployment": ACT,
     "prepare_deploy": ACT,
     "confirm_deploy": ACT,
@@ -148,6 +150,8 @@ IRREVERSIBLE_TOOLS: FrozenSet[str] = frozenset(
         "cherry_pick_hotfix",
         "create_release_notes",
         "fix_failed_deployment",
+        "mark_project_release_released",
+        "ship_project_release",
         # publish_external_channel: outbound matrix (Off / Needs you / Auto), not blanket hold
         "trigger_deployment",
         "prepare_deploy",

@@ -105,7 +105,9 @@ Requires `GOOGLE_ADS_DEVELOPER_TOKEN` plus ADC (Cloud Run SA or local ADC). Gran
 | `POST update_ticket` | Update an existing ticket: board column (`status`), description (`description`), `owner` / `assignee` (pass `""` to clear Owner), Up next (`up_next`), and labels (`labels`, `add_labels`, `remove_labels`). At least one of those fields with `issue_key`. Outside Agents may drive without claiming; 409 if another Implementer holds the claim. The response includes current `status`, `description`, `labels`, `reporter`, `owner`/`assignee`, `claimed_by`, `claim_expires_at`, and `implementer` only while the lease is active (and `title` / `summary`). |
 | `POST jira_status_automation` | Jira Automation webhook: AI handlers when issues move into AI columns — see [walkthrough](../walkthroughs/jira-card-to-merged-pr.md) |
 | `POST jira_status_automation_job` | Poll a background `jira_status_automation` job by `job_id` |
-| `POST create_release_notes` | Board/Jira Fix Version → release notes + blog draft + social copy; optional semver GitHub Release and mark released (board carry-forward) |
+| `POST create_release_notes` | Board/Jira Fix Version → release notes + blog draft + social copy; optional semver GitHub Release and mark released (board carry-forward). Prefer `mark_project_release_released` to close a cut without notes |
+| `POST ship_project_release` | Create GitHub `vX.Y.Z` if missing and deploy that tag (cut not on prod yet). Board close still needs green post-check + `mark_project_release_released` when `needs_mark_released` is set |
+| `POST mark_project_release_released` | Close board cut when prod already has it: GitHub release if missing + mark released + carry-forward |
 | `POST cherry_pick_hotfix` | Cherry-pick a merged staging PR to `main` and open a hotfix PR (`@bigas hotfix ISSUE-KEY`) |
 | `POST progress_updates` | Issues moved to Done in last N days → team progress update → Discord and Product Manager chat |
 | `POST generate_weekly_x_post` | Last N days of internal-board Done + git (+ Jira if configured) → one X draft per mapped account → Discord and Product Manager chat Approve/Skip per account |

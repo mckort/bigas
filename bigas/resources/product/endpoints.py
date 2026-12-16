@@ -263,6 +263,101 @@ def cherry_pick_hotfix():
         return jsonify({"error": sanitize_error_message(str(e))}), 500
 
 
+def _optional_release_target_ref(data: dict):
+    """Return (stripped ref or None, error response). A non-string value is a 400."""
+    raw = data.get("target_ref")
+    if raw is None:
+        return None, None
+    if not isinstance(raw, str):
+        return None, (jsonify({"error": "target_ref must be a string"}), 400)
+    return raw.strip() or None, None
+
+
+@product_bp.route("/ship_project_release", methods=["POST"])
+@require_bigas_access_key
+def ship_project_release():
+    """
+    Create GitHub Release vX.Y.Z (if missing) and deploy that tag.
+
+    Board close happens after a green versioned deploy — call
+    mark_project_release_released if lookup_board_releases still lists the cut
+    under needs_mark_released.
+
+    Request JSON:
+      { "project_key": "ACME", "fix_version": "0.12.0", "target_ref": "main", "deploy": true }
+    """
+    data = request.json or {}
+    is_valid, error_msg = validate_request_data(
+        data, required_fields=["project_key", "fix_version"]
+    )
+    if not is_valid:
+        return jsonify({"error": error_msg}), 400
+
+    from bigas.tickets.releases import ReleaseError, ship_release
+
+    project_key = str(data.get("project_key") or "").strip().upper()
+    fix_version = str(data.get("fix_version") or "").strip()
+    target_ref, ref_error = _optional_release_target_ref(data)
+    if ref_error:
+        return ref_error
+    deploy = request_flag(data, "deploy", default=True)
+    try:
+        result = ship_release(
+            project_key,
+            fix_version,
+            target_ref=target_ref,
+            deploy=deploy,
+        )
+        return jsonify({"ok": True, **result})
+    except ReleaseError as e:
+        return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 400
+    except Exception as e:
+        logger.error("Error in ship_project_release", exc_info=True)
+        return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 500
+
+
+@product_bp.route("/mark_project_release_released", methods=["POST"])
+@require_bigas_access_key
+def mark_project_release_released():
+    """
+    Close a board cut when prod already has it: create GitHub Release vX.Y.Z if
+    missing, mark the board release released, carry forward open tickets.
+
+    Use after a green deploy of main (or after ship_project_release post-check)
+    when lookup_board_releases.needs_mark_released still lists the version.
+    Deploy of main alone does not close a board cut.
+
+    Request JSON:
+      { "project_key": "ACME", "fix_version": "0.12.0", "target_ref": "main" }
+    """
+    data = request.json or {}
+    is_valid, error_msg = validate_request_data(
+        data, required_fields=["project_key", "fix_version"]
+    )
+    if not is_valid:
+        return jsonify({"error": error_msg}), 400
+
+    from bigas.tickets.releases import ReleaseError, mark_release_released
+
+    project_key = str(data.get("project_key") or "").strip().upper()
+    fix_version = str(data.get("fix_version") or "").strip()
+    target_ref, ref_error = _optional_release_target_ref(data)
+    if ref_error:
+        return ref_error
+    try:
+        result = mark_release_released(
+            project_key,
+            fix_version,
+            target_ref=target_ref,
+        )
+        return jsonify({"ok": True, **result})
+    except ReleaseError as e:
+        return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 400
+    except Exception as e:
+        logger.error("Error in mark_project_release_released", exc_info=True)
+        return jsonify({"ok": False, "error": sanitize_error_message(str(e))}), 500
+
+
 @product_bp.route('/progress_updates', methods=['POST'])
 def progress_updates():
     """
@@ -1597,7 +1692,7 @@ def get_manifest():
             },
             {
                 "name": "create_release_notes",
-                "description": "Query the internal board (or Jira) by Fix Version and generate multi-channel release notes. Includes Done and Final approval. Optionally create a semver GitHub Release (vX.Y.Z) and mark the Fix Version released.",
+                "description": "Query the internal board (or Jira) by Fix Version and generate multi-channel release notes. Includes Done and Final approval. Optionally create a semver GitHub Release (vX.Y.Z) and mark the Fix Version released. To close a cut after deploy without drafting notes, use mark_project_release_released instead.",
                 "path": "/mcp/tools/create_release_notes",
                 "method": "POST",
                 "parameters": {
@@ -1632,6 +1727,59 @@ def get_manifest():
                     },
                     "required": ["fix_version"]
                 }
+            },
+            {
+                "name": "ship_project_release",
+                "description": "Ship a board cut that is not yet on prod: create GitHub Release vX.Y.Z if missing and deploy that tag. After green post-check, if lookup_board_releases.needs_mark_released still lists the version, call mark_project_release_released. Deploy of main alone does not close a board cut.",
+                "path": "/mcp/tools/ship_project_release",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_key": {
+                            "type": "string",
+                            "description": f"Portfolio project key ({keys}).",
+                        },
+                        "fix_version": {
+                            "type": "string",
+                            "description": "Board release name / semver, e.g. 0.12.0",
+                        },
+                        "target_ref": {
+                            "type": "string",
+                            "description": "Optional git ref/SHA for the GitHub release tag (default: repo default branch HEAD)",
+                        },
+                        "deploy": {
+                            "type": "boolean",
+                            "description": "When true (default), dispatch deploy on the release tag after creating the GitHub release",
+                            "default": True,
+                        },
+                    },
+                    "required": ["project_key", "fix_version"],
+                },
+            },
+            {
+                "name": "mark_project_release_released",
+                "description": "Close a board cut when prod already has it (or after ship_project_release post-check): create GitHub Release vX.Y.Z if missing, mark the board release released, carry forward open tickets. Required after a green versioned deploy when lookup_board_releases.needs_mark_released is non-empty. Deploy of main alone does not close a board cut.",
+                "path": "/mcp/tools/mark_project_release_released",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_key": {
+                            "type": "string",
+                            "description": f"Portfolio project key ({keys}).",
+                        },
+                        "fix_version": {
+                            "type": "string",
+                            "description": "Board release name / semver, e.g. 0.12.0",
+                        },
+                        "target_ref": {
+                            "type": "string",
+                            "description": "Optional git ref/SHA for the GitHub release tag (default: repo default branch HEAD)",
+                        },
+                    },
+                    "required": ["project_key", "fix_version"],
+                },
             },
             {
                 "name": "cherry_pick_hotfix",

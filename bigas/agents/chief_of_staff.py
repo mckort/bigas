@@ -274,6 +274,8 @@ MUST_DELEGATE_TOOLS = {
     "weekly_cto_ai_report": "cfo",
     "fetch_ai_usage": "cfo",
     "create_release_notes": "product",
+    "ship_project_release": "product",
+    "mark_project_release_released": "product",
     "cherry_pick_hotfix": "product",
     "progress_updates": "product",
     "generate_weekly_x_post": "product",

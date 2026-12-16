@@ -67,7 +67,9 @@ Some products (e.g. VC Field Assistant) accumulate features on **versioned stagi
 | Board **Releases** (or Jira Fix Version) | Ticket version selects the staging branch (`staging-0.2.3`). Default unreleased version, or `BIGAS_PROJECT_ACTIVE_FIX_VERSION` as fallback |
 | `hotfix` Jira/board label | Routes that issue's PR straight to `main`, skipping staging |
 | `@bigas hotfix VFA-123` / `POST cherry_pick_hotfix` | Cherry-picks a merged staging PR onto `main` and opens a hotfix PR |
-| `create_release_notes` + `create_github_release: true` + `mark_released: true` | Semver GitHub Release plus mark the version released (board carry-forward + Jira when configured) |
+| `ship_project_release` | Create GitHub `vX.Y.Z` if missing and deploy that tag (cut not on prod yet) |
+| `mark_project_release_released` | Close board + GitHub when prod already has the cut (after green post-check when `needs_mark_released` is set) |
+| `create_release_notes` + `create_github_release: true` + `mark_released: true` | Notes/comms pack plus optional semver GitHub Release and mark released — prefer `mark_project_release_released` to close a cut without drafting notes |
 
 Copy [`.github/workflows/cherry_pick.yml`](../../.github/workflows/cherry_pick.yml) and [`.github/workflows/rebase_release.yml`](../../.github/workflows/rebase_release.yml) into product repos that use staging. Bigas dispatches those workflows via `workflow_dispatch`. The oldest open cut still copies unversioned `staging` when that branch is ahead of `main` (one-time migration); newer versions always start from `main`.
 
