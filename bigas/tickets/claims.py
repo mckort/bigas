@@ -646,7 +646,10 @@ def try_automation_claim(
 
     Outside Agents auto-claim on comment/update before they move a card into an
     AI column. That lease must not block Research/Design/Implement — overtake
-    non-privileged holders. Owner and the worker itself still conflict.
+    non-privileged holders. An owner lease still conflicts. When this same
+    worker already holds the lease, the call refreshes it (``claim_refresh``)
+    instead of conflicting. A different ``agent_id`` still conflicts while a
+    privileged holder (owner or this worker) holds an active lease.
     """
     try:
         TicketClaimService().claim(
