@@ -16,7 +16,8 @@ Short, clear posts a developer or investor understands on first read — and tha
 4. **Stay true.** Only claim what the product supports today. Do not oversell.
 5. **≤280 characters** including hashtags, URL, and newlines.
 6. **No ticket keys, SHAs, PR numbers, or personal names.**
-7. **Voice:** direct, concrete, no hype adjectives, no emoji, light hashtag use (usually 0–2).
+7. **No em-dashes (—) or en-dashes (–).** Prefer a comma, period, colon, or a short new sentence.
+8. **Voice:** direct, concrete, no hype adjectives, no emoji, light hashtag use (usually 0–2).
 
 ---
 
@@ -61,7 +62,7 @@ vcfieldassistant.com #InvestmentCommittee #VentureCapital
 ```
 Living analysis in VC Field Assistant now includes Positioning by default.
 
-Category, differentiation, and why the company wins—next to thesis, market, and competition.
+Category, differentiation, and why the company wins, next to thesis, market, and competition.
 
 vcfieldassistant.com #Positioning #VC
 ```

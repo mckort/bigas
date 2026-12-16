@@ -619,6 +619,7 @@ Rules:
 - Structure with ### Title (or ### Thread for X), then the body. If multiple channels need different formats, use ### Dev.to, ### Hacker News, ### X subsections.
 - Include a short suggested HN title line when hn is a channel.
 - Keep X posts within typical length; longer essays for Dev.to.
+- For X (and other short social copy): do not use em-dashes (—) or en-dashes (–). Prefer a comma, period, colon, or a short new sentence.
 """
     user = f"""Draft the external publish deliverable for this ticket.
 

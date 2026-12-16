@@ -16,12 +16,12 @@ Editorial rewrite rules: [x-tips-rewrite-prompt.md](./x-tips-rewrite-prompt.md).
 | tip-01 | AI Agents & Workflows | 212 | #AIagents #BuildInPublic |
 | tip-02 | AI Agents & Workflows | 222 | #SoftwareEngineering #OpenSource |
 | tip-03 | AI Agents & Workflows | 225 | #AI #MCP |
-| tip-04 | AI Agents & Workflows | 249 | #Productivity #Developers |
+| tip-04 | AI Agents & Workflows | 250 | #Productivity #Developers |
 | tip-05 | MCP | 187 | #MCP #AIagents |
 | tip-06 | MCP | 192 | #Testing #DevOps |
-| tip-07 | MCP | 213 | #AppSec #AI |
-| tip-08 | Bigas & solo founder HQ | 188 | #Startup #OKR |
-| tip-09 | Bigas & solo founder HQ | 195 | #FinOps #AI |
+| tip-07 | MCP | 214 | #AppSec #AI |
+| tip-08 | Bigas & solo founder HQ | 189 | #Startup #OKR |
+| tip-09 | Bigas & solo founder HQ | 197 | #FinOps #AI |
 | tip-10 | Bigas & solo founder HQ | 201 | #OpenSource #SoloFounder |
 
 ## Full text
@@ -61,7 +61,7 @@ Same tools. Better judgment when the ask changes. #AI #MCP
 ```
 Chatbots hand you a checklist. Agents should leave a PR.
 
-In Bigas, a board card becomes research, a plan, then code with review and autofix—through merge if you allow it.
+In Bigas, a board card becomes research, a plan, then code with review and autofix, through merge if you allow it.
 
 Don't ask for advice. Ask for a reviewable change. #Productivity #Developers
 ```
@@ -91,7 +91,7 @@ Same prompts. Safer iteration. #Testing #DevOps
 ```
 Don't give an agent the keys to everything.
 
-In Bigas, outside agents get Look, Propose, or Operate—plus per-project and per-service caps. Deploy still needs your approval.
+In Bigas, outside agents get Look, Propose, or Operate, plus per-project and per-service caps. Deploy still needs your approval.
 
 Least privilege for AI too. #AppSec #AI
 ```
@@ -99,7 +99,7 @@ Least privilege for AI too. #AppSec #AI
 ### tip-08
 
 ```
-Agents ship fast—including the wrong work.
+Agents ship fast, including the wrong work.
 
 Bigas ties board cards to quarterly OKRs. If a task doesn't move a Key Result, don't run the agent on it.
 
@@ -111,7 +111,7 @@ Direction before speed. #Startup #OKR
 ```
 Runaway agents hit the credit card first.
 
-Bigas tracks AI and cloud spend in the cockpit—by project and agent—with budgets and alerts beside delivery.
+Bigas tracks AI and cloud spend in the cockpit, by project and agent, with budgets and alerts beside delivery.
 
 Cost is part of the ship loop. #FinOps #AI
 ```
