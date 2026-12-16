@@ -10,6 +10,7 @@ import {
   removeGatewayAgent,
   updateGatewayAgent,
 } from '../lib/api'
+import { boostLimitsPayload, permanentLimitsPayload } from '../lib/agentLimitDraft'
 
 // Outside agents (Grok and other MCP clients) and their approval requests.
 // Renders nothing when the gateway is off, so installs without it see no change.
@@ -924,26 +925,14 @@ function AgentLimits({ limits, busy, onSave, onBoost }) {
   const save = () => {
     const values = parseDraft()
     if (!values) return
-    const payload = {}
-    for (const row of limits) {
-      if (values[row.key] === undefined) continue
-      // Only send overrides that differ from the level default; omit = use default.
-      if (values[row.key] !== row.default) payload[row.key] = values[row.key]
-    }
     setError('')
-    onSave(payload)
+    onSave(permanentLimitsPayload(limits, values))
   }
 
   const boost = () => {
     const values = parseDraft()
     if (!values) return
-    const payload = {}
-    for (const row of limits) {
-      if (values[row.key] === undefined) continue
-      const permanent = row.permanent_max ?? row.default
-      // Raise only keys that differ from the saved permanent baseline (not the temp max).
-      if (values[row.key] !== permanent) payload[row.key] = values[row.key]
-    }
+    const payload = boostLimitsPayload(limits, values)
     if (!Object.keys(payload).length) {
       setError('Change a max above the saved permanent value to raise it for 24 hours.')
       return
