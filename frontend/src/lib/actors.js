@@ -34,8 +34,8 @@ export function ticketMatchesAssigneeFilter(ticket, filter) {
 }
 
 export const ASSIGNEE_FILTER_OPTIONS = [
-  { value: '', label: 'All assignees' },
-  { value: 'unassigned', label: 'Unassigned' },
+  { value: '', label: 'All owners' },
+  { value: 'unassigned', label: 'No owner' },
   { value: 'marcus', label: 'Marcus' },
   { value: 'cursor', label: 'Cursor' },
   { value: 'claude', label: 'Claude' },
@@ -44,7 +44,7 @@ export const ASSIGNEE_FILTER_OPTIONS = [
 ]
 
 export const ASSIGNEE_PICKER_OPTIONS = [
-  { value: '', label: 'Unassigned', actor: null },
+  { value: '', label: 'No owner', actor: null },
   { value: 'marcus', label: 'Marcus', actor: { type: 'human', id: 'marcus', display_name: 'Marcus' } },
   { value: 'cursor', label: 'Cursor', actor: { type: 'agent', id: 'cursor', display_name: 'Cursor' } },
   { value: 'claude', label: 'Claude', actor: { type: 'agent', id: 'claude', display_name: 'Claude' } },

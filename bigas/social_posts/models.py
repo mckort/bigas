@@ -88,7 +88,8 @@ def normalize_post(raw: Any, *, default_project: str = "") -> Optional[Dict[str,
         or raw_updated
         or created_at
     )
-    return {
+    created_by = str(raw.get("created_by") or "").strip() or None
+    row = {
         "post_id": post_id,
         "project_key": project_key,
         "channel": channel,
@@ -111,3 +112,6 @@ def normalize_post(raw: Any, *, default_project: str = "") -> Optional[Dict[str,
         "updated_at": updated_at,
         "status_changed_at": status_changed_at,
     }
+    if created_by:
+        row["created_by"] = created_by
+    return row

@@ -23,7 +23,7 @@ os.environ.setdefault("CHAT_DEV_TOKEN", "test-dev-token")
 from app import create_app
 from bigas.gateway import mcp_analytics
 from bigas.gateway import service as gw
-from bigas.gateway.store import reset_gateway_store_for_tests
+from bigas.gateway.store import get_gateway_store, reset_gateway_store_for_tests
 from bigas.oauth.store import reset_oauth_store_for_tests
 from bigas.tickets import store as ticket_store_module
 from bigas.tickets.attachments import reset_attachment_blob_store_for_tests, set_image_describer
@@ -271,31 +271,43 @@ def test_invalid_agent_token_rejected(app):
     assert resp.status_code == 401
 
 
-def test_operate_project_irreversible_deploy_held_for_approval(app):
-    """A deploy waits for approval when the project is Operate and Deploy is on Write."""
+def test_operate_project_trigger_deployment_runs_without_approval(app, monkeypatch):
+    """Operate + Deploy Write runs trigger_deployment directly (BIG-352)."""
     _seed_goal_linked_task()
+
+    def _fake_trigger(**kwargs):
+        return {"summary": "deploy dispatched", "project_key": kwargs.get("project_key")}
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.endpoints.trigger_deployment",
+        _fake_trigger,
+    )
     _, token = gw.connect_agent(AGENT_NAME, "operate", projects={"BIG": "operate"})
     agent = ExternalMcpClient(app.test_client(), token)
+    list_resp = agent.post("tools/list")
+    tool_names = {t["name"] for t in (list_resp.get_json() or {}).get("result", {}).get("tools", [])}
+    assert "trigger_deployment" in tool_names
+
     result = agent.call_tool("trigger_deployment", {"project_key": "BIG"})
     assert result.get("isError") is False
     structured = result.get("structuredContent") or {}
-    assert structured.get("status") == "pending_approval"
-    assert structured.get("approval_id")
+    assert structured.get("status") != "pending_approval"
+    assert not structured.get("approval_id")
 
     agent_id = gw.get_agent(AGENT_NAME)["id"]
-    held_rows = [
+    allowed_rows = [
         r
         for r in gw.recent_activity(agent_id, limit=20)
-        if r.get("tool") == "trigger_deployment" and r.get("decision") == "held"
+        if r.get("tool") == "trigger_deployment" and r.get("decision") == "allowed"
     ]
-    assert held_rows
-    assert held_rows[0].get("code") == "approval_required_safety_tier"
+    assert allowed_rows
+    assert not get_gateway_store().list_approvals(agent_id=agent_id, status="pending", limit=5)
 
     assert_no_credential_leaks(agent.trace, ignore_substrings=(token, OWNER_KEY))
 
 
 def test_propose_irreversible_autofix_held_with_safety_code(app):
-    """Irreversible Propose tools still wait for safety approval at every level."""
+    """autofix_pr without pipeline context waits for scoped autofix approval."""
     _seed_goal_linked_task()
     _, token = gw.connect_agent(AGENT_NAME, "propose", projects={"BIG": "propose"})
     agent = ExternalMcpClient(app.test_client(), token)
@@ -312,4 +324,4 @@ def test_propose_irreversible_autofix_held_with_safety_code(app):
         r for r in gw.recent_activity(agent_id, limit=20) if r.get("tool") == "autofix_pr" and r.get("decision") == "held"
     ]
     assert held_rows
-    assert held_rows[0].get("code") == "approval_required_safety_tier"
+    assert held_rows[0].get("code") == "approval_required_autofix"

@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from bigas.providers.notifications.x import XProvider, clamp_tweet
+from bigas.providers.notifications.x import TWEET_MAX_CHARS, XProvider, clamp_tweet
 from bigas.social_posts.accounts import account_for_project
 from bigas.social_posts.catalog import load_catalog
 from bigas.social_posts.images import (
@@ -55,6 +56,32 @@ def _parse_iso(value: str) -> Optional[datetime]:
         return datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         return None
+
+
+def require_scheduled_at(value: Any, *, empty_message: str) -> str:
+    """Return a trimmed ISO-8601 timestamp or raise SocialPostsError."""
+    when = str(value or "").strip()
+    if not when:
+        raise SocialPostsError(empty_message)
+    if _parse_iso(when) is None:
+        raise SocialPostsError("scheduled_at must be an ISO-8601 timestamp")
+    return when
+
+
+def _outside_agent_may_edit_channel(store: Any, post_id: str, existing: Dict[str, Any]) -> bool:
+    """True only for channel ``x``.
+
+    ``normalize_post`` rewrites unknown channels to ``x`` on Firestore reads, so a
+    check of the normalized row would let an outside agent edit a non-X document.
+    Prefer the channel stored on the document when the store can report it.
+    """
+    channel = str(existing.get("channel") or "").strip().lower()
+    reader = getattr(store, "stored_channel", None)
+    if callable(reader):
+        stored = reader(post_id)
+        if isinstance(stored, str) and stored.strip():
+            channel = stored.strip().lower()
+    return channel == "x"
 
 
 class SocialPostsService:
@@ -134,6 +161,50 @@ class SocialPostsService:
             raise SocialPostsError("Post not found")
         return row
 
+    def create_post(
+        self,
+        *,
+        project_key: str,
+        text: str,
+        scheduled_at: str,
+        channel: str = "x",
+        status: str = "scheduled",
+        created_by: Optional[str] = None,
+        account: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body = str(text or "").strip()
+        if not body:
+            raise SocialPostsError("text is required")
+        if len(body) > TWEET_MAX_CHARS:
+            raise SocialPostsError(f"text must be at most {TWEET_MAX_CHARS} characters for X")
+        when = require_scheduled_at(scheduled_at, empty_message="scheduled_at is required")
+        pk = str(project_key or "").strip().upper()
+        if not pk:
+            raise SocialPostsError("project_key is required")
+        st = str(status or "scheduled").strip().lower()
+        if st not in {"scheduled", "paused"}:
+            raise SocialPostsError("status must be scheduled or paused")
+        acct = (account or account_for_project(pk) or "").strip().lstrip("@").lower()
+        stamp = int(datetime.now(timezone.utc).timestamp())
+        row = normalize_post(
+            {
+                "post_id": new_post_id(f"agent-{stamp}-{uuid.uuid4().hex}", "adhoc", pk),
+                "project_key": pk,
+                "channel": channel or "x",
+                "account": acct,
+                "text": body,
+                "status": st,
+                "scheduled_at": when,
+                "series": "",
+                "created_by": created_by,
+            },
+            default_project=pk,
+        )
+        if not row:
+            raise SocialPostsError("Could not create post")
+        self._store.put_post(row)
+        return row
+
     def update_post(self, post_id: str, fields: Dict[str, Any]) -> Dict[str, Any]:
         allowed = {
             k: v
@@ -156,6 +227,50 @@ class SocialPostsService:
         if not row:
             raise SocialPostsError("Post not found")
         return row
+
+    def update_post_for_outside_agent(self, post_id: str, fields: Dict[str, Any]) -> Dict[str, Any]:
+        from bigas.social_posts.gateway_auth import (
+            OUTSIDE_AGENT_EDITABLE_STATUSES,
+            OUTSIDE_AGENT_SETTABLE_STATUSES,
+            validate_outside_status,
+            validate_text_length,
+        )
+
+        existing = self.get_post(post_id)
+        if not _outside_agent_may_edit_channel(self._store, post_id, existing):
+            raise SocialPostsError("Outside agents may only edit x posts")
+        status_now = str(existing.get("status") or "").strip().lower()
+        if status_now not in OUTSIDE_AGENT_EDITABLE_STATUSES:
+            raise SocialPostsError(
+                f"Cannot edit post in status '{status_now}'; only scheduled or paused posts are editable"
+            )
+        allowed_fields: Dict[str, Any] = {}
+        if "text" in fields:
+            body = str(fields.get("text") or "").strip()
+            err = validate_text_length(body)
+            if err:
+                raise SocialPostsError(err)
+            allowed_fields["text"] = body
+        if "scheduled_at" in fields:
+            allowed_fields["scheduled_at"] = require_scheduled_at(
+                fields.get("scheduled_at"),
+                empty_message="scheduled_at must be a non-empty ISO timestamp",
+            )
+        if "status" in fields:
+            err = validate_outside_status(str(fields.get("status") or ""), required=True)
+            if err:
+                raise SocialPostsError(err)
+            st = str(fields["status"]).strip().lower()
+            if st not in OUTSIDE_AGENT_SETTABLE_STATUSES:
+                raise SocialPostsError(
+                    "Outside agents may only set status to scheduled, paused, or cancelled"
+                )
+            allowed_fields["status"] = st
+        if not allowed_fields:
+            raise SocialPostsError(
+                "Provide at least one of: text, status, scheduled_at"
+            )
+        return self.update_post(post_id, allowed_fields)
 
     def add_image(
         self,

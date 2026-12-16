@@ -17,9 +17,9 @@ def mcp_server_instructions() -> str:
     return (
         "Bigas outside-agent working agreement (board cards):\n"
         "\n"
-        "1. Before changing a card: prefer claim_ticket. update_ticket and comment_ticket auto-claim when the card is free; they return 409 if another agent holds the claim. Use heartbeat_ticket on long runs; release_ticket when done. Prefer search_tickets with unclaimed_only=true for free work.\n"
-        "2. Open questions at Description/Design approval: answer what you can decide from the brief, research, plan, comments, and tools — post a comment and clear or resolve those questions so Up next can advance. Escalate only true owner decisions (product scope, spend, irreversible deploy/release) via Needs you / _intent — do not leave solvable questions waiting for a human.\n"
-        "3. Progress the pipeline end-to-end: Research → Design → Implement (In Progress (AI) / Cursor cloud opens the PR — do not implement those yourself in chat) → review/autofix until ready to merge. Do not stop after research or a single comment. Final approval stays manual for the owner.\n"
+        "1. Card roles: Reporter created the card; Owner (assignee) drives the pipeline (comments, moves) without a claim; Implementer is claimed_by during research/plan/implement only. Call claim_ticket before exclusive AI work; release_ticket when that step finishes. update_ticket/comment_ticket set Owner if empty and return 409 if another Implementer holds the claim. Prefer search_tickets with unclaimed_only=true for free work.\n"
+        "2. Open questions at Description/Design approval: as Owner, answer what you can decide from the brief, research, plan, comments, and tools — post a comment and clear or resolve those questions so Up next can advance (no claim needed). Escalate only true board-owner decisions (product scope, spend, irreversible deploy/release) via Needs you / _intent — do not leave solvable questions waiting for a human.\n"
+        "3. Progress the pipeline end-to-end: Research → Design → Implement (In Progress (AI) / Cursor cloud opens the PR — do not implement those yourself in chat) → review/autofix until ready to merge. Do not stop after research or a single comment. Final approval stays manual for the board owner.\n"
         "4. Prefer run_up_next to start a project's Up next queue instead of walking columns by hand.\n"
         "5. Call gateway_whoami first if unsure what you may do. Add _intent (one sentence) on calls that need owner approval.\n"
         f"6. Board/JQL project keys are portfolio keys only ({keys}). Never invent SHARED or SHARED_VM as a board project. Pass project_key, an issue key, or repo on project-scoped tools (including search_tickets).\n"
@@ -35,10 +35,10 @@ def working_agreement_tips(*, intent_arg: str = "_intent") -> List[str]:
 
     keys = portfolio_key_phrase()
     return [
-        "Board cards: prefer claim_ticket before changes (update/comment auto-claim when free; 409 if another holder); heartbeat on long runs; release when done.",
+        "Card roles: Owner drives comments/moves without a claim; claim_ticket only for research/plan/implement (Implementer); release when that step finishes; 409 if another Implementer holds the claim.",
         (
-            "Open questions at Description/Design approval: answer what you can "
-            f"(comment + resolve); escalate only true owner decisions via {intent_arg} / Needs you."
+            "Open questions at Description/Design approval: as Owner, answer what you can "
+            f"(comment + resolve, no claim); escalate only board-owner decisions via {intent_arg} / Needs you."
         ),
         (
             "Progress Research → Design → Implement (Cursor) → review/autofix until ready to merge; "

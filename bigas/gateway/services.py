@@ -5,6 +5,7 @@ Service modes are off | read | write. Project modes reuse look | propose | opera
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
@@ -198,8 +199,15 @@ CATALOG: Dict[str, ServiceDefinition] = {
         "x_twitter",
         "X (Twitter)",
         "global",
-        _s(),
-        _s("generate_weekly_x_post", "draft_external_publish", "publish_external_channel"),
+        _s("list_social_posts"),
+        _s(
+            "generate_weekly_x_post",
+            "draft_external_publish",
+            "publish_external_channel",
+            "create_social_post",
+            "schedule_social_post",
+            "update_social_post",
+        ),
     ),
     "devto": ServiceDefinition(
         "devto",
@@ -259,14 +267,17 @@ CATALOG: Dict[str, ServiceDefinition] = {
         "Cursor implement",
         "project",
         _s(),
-        _s(),
-        write_available=False,
-        notes="Uses monthly Cursor cap settings; In Progress (AI) runs.",
+        _s("run_up_next", "update_ticket"),
+        write_available=True,
+        notes="Moves cards into In Progress (AI) / Cursor cloud. Uses monthly Cursor cap.",
     ),
 }
 
 _TOOL_TO_SERVICE: Dict[str, str] = {}
 for _sid, _defn in CATALOG.items():
+    if _sid == "cursor_implement":
+        # run_up_next / update_ticket stay on board_tickets for policy routing
+        continue
     for _t in _defn.read_tools | _defn.write_tools:
         _TOOL_TO_SERVICE[_t] = _sid
 
@@ -394,13 +405,12 @@ def preset_services_for_level(level: str) -> Dict[str, str]:
         set_read("discord")  # side-effect flag still needs Write for posting
         if level == "operate":
             out["discord"] = SERVICE_WRITE
-            set_write("releases_hotfixes")
+            set_write("releases_hotfixes", "cursor_implement")
 
     if level == "look":
         out["discord"] = SERVICE_OFF
 
     out["accounted"] = SERVICE_OFF
-    out["cursor_implement"] = SERVICE_OFF
     return out
 
 
@@ -579,3 +589,63 @@ def strictest_project_level(modes: Iterable[str]) -> str:
         best_rank = rank
         best = m
     return best
+
+
+IMPLEMENT_COLUMN = "In Progress (AI)"
+
+
+def update_ticket_targets_implement(arguments: Optional[Dict[str, Any]]) -> bool:
+    """True when update_ticket would move a card into the Cursor implement column."""
+    args = arguments or {}
+    if "status" not in args:
+        return False
+    keys, _ = extract_project_keys("update_ticket", args)
+    project_key = keys[0] if keys else None
+    from bigas.tickets.constants import resolve_column_status
+
+    resolved = resolve_column_status(str(args.get("status") or ""), project_key=project_key)
+    return resolved == IMPLEMENT_COLUMN
+
+
+def _cursor_implement_environment_ok() -> bool:
+    from bigas.modules.active import get_active_modules
+
+    if "development" not in get_active_modules():
+        return False
+    if not (os.environ.get("CURSOR_API_KEY") or "").strip():
+        return False
+    from bigas.gateway import budget as gateway_budget
+
+    return gateway_budget.check_cursor_implement_launch() is None
+
+
+def effective_cursor_implement_mode(agent: Dict[str, Any]) -> str:
+    """Resolved Cursor implement mode for gateway_whoami and policy (cap / module aware)."""
+    configured = service_mode(agent, "cursor_implement")
+    if configured != SERVICE_WRITE:
+        return configured
+    if not _cursor_implement_environment_ok():
+        return SERVICE_OFF
+    return SERVICE_WRITE
+
+
+def ensure_outside_agent_may_enter_implement(*, issue_key: str) -> None:
+    """Raise ValueError when an outside agent may not move a card into In Progress (AI)."""
+    from bigas.tickets.claims import current_gateway_agent, is_outside_gateway_agent
+
+    agent = current_gateway_agent()
+    if not is_outside_gateway_agent(agent):
+        return
+    if effective_cursor_implement_mode(agent) != SERVICE_WRITE:
+        raise ValueError(
+            "Cursor implement is off for this outside agent. The owner must grant "
+            "Cursor implement on Write at Operate, enable the development module, "
+            "set CURSOR_API_KEY, and stay within the monthly Cursor run cap."
+        )
+    from bigas.portfolio import project_key_from_issue_key
+
+    pk = project_key_from_issue_key(issue_key)
+    if pk and not repo_map().get(pk):
+        raise ValueError(
+            f"Portfolio project '{pk}' repository not configured in bigas.portfolio.yaml"
+        )

@@ -106,6 +106,8 @@ _TOOL_STEP: Dict[str, str] = {
     "check_crawler_access": "production_deploy",
     "seed_social_posts": "marketing_x",
     "list_social_posts": "marketing_x",
+    "create_social_post": "marketing_x",
+    "schedule_social_post": "marketing_x",
     "update_social_post": "marketing_x",
     "draft_external_publish": "marketing_x",
     "publish_external_channel": "marketing_x",

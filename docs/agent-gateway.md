@@ -46,22 +46,21 @@ Pick one level per agent. Start low; you can change the level later without a ne
 |---|---|---|---|
 | **Look** | Read reports, analytics, tickets, deploy status | nothing | 300 calls/hour and 10 approval requests/day |
 | **Propose** | Look, plus create tickets, PRs, drafts, PR reviews | nothing (all reviewable or reversible) | + 20 proposals/day (defaults; editable per agent) |
-| **Operate** | Propose, plus ask to deploy, release, cherry-pick | each of those, one by one | same defaults; editable per agent |
+| **Operate** | Propose, plus deploy (when Deploy / sites is Write), release, cherry-pick | release and cherry-pick (and other Act tools); not `trigger_deployment` when Deploy / sites is Write on an Operate project | same defaults; editable per agent |
 
 Every tool has a tier: **Look**, **Propose**, **Act** or **Never** (`bigas/gateway/tiers.py`). A new tool that is not classified counts as **Act**, so it waits for you until someone gives it a tier. **Never** tools (cleanup jobs, OAuth code exchange, webhooks) are off for every outside agent.
 
-Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). Those never run directly. When the project's level allows that tier and the service is on Write, the call waits for your approval with policy code `approval_required_safety_tier`; Operate cannot skip that wait. A Look or Propose project cannot ask to deploy, and Deploy or Releases left on Read cannot be approved into a deploy or hotfix. Each approval request counts toward **10 approval requests per day** at every level, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag. Owner credentials still run everything directly.
+Some tools are also tagged **irreversible** or **financial** in the same file (`IRREVERSIBLE_TOOLS`, `FINANCIAL_TOOLS`). Most never run directly: when the project's level allows that tier and the service is on Write, the call waits for your approval with policy code `approval_required_safety_tier`. **Exception:** on a project where the agent has **Operate** and **Deploy / sites** is **Write**, `trigger_deployment` runs immediately (no `apr_*` approval). The policy uses each call's resolved project (not only the agent's global level), so an agent at global Propose with `MYL=operate` can deploy MYL directly. A Look or Propose project still cannot trigger deploys; Deploy left on Read cannot run `trigger_deployment`. Each approval request counts toward **10 approval requests per day**, plus the hourly call cap. `gateway_whoami` lists which visible tools carry each tag and whether deploy runs directly. Owner credentials still run everything directly.
 
 Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit tier in `TOOL_TIERS` (no prefix fallback for catalog tools). Unlisted manifest-only tools still default to **Act**.
 
 | Irreversible (safety hold) | Tier | Notes |
 |---|---|---|
-| `autofix_pr` | Propose | May merge after CI; not autonomous |
 | `fix_failed_deployment` | Propose | Retries a failed deploy |
 | `cherry_pick_hotfix` | Act | Production hotfix path |
 | `create_release_notes` | Act | Can publish a GitHub release |
 | `publish_external_channel` | Act | Posts to Dev.to / X when keys exist |
-| `trigger_deployment` | Act | Production or staging deploy |
+| `trigger_deployment` | Act | Production or staging deploy (runs directly on Operate + Deploy Write) |
 | `update_cloudflare_crawler_policy` | Act | Cloudflare AI crawler / managed robots.txt for a portfolio site |
 
 | Financial (safety hold) | Tier | Notes |
@@ -70,7 +69,9 @@ Every tool in the gateway catalog (`bigas/gateway/services.py`) has an explicit 
 
 Propose tools such as `create_github_pr` and `create_ticket` are **not** irreversible: they create reviewable GitHub or board state.
 
-Opening a pull request (`create_github_pr`) is not in that set. It stays a Propose action: Propose agents open it directly, and it counts toward proposals per day. `tools/list` follows the level, so a safety-tagged tool from a higher tier stays hidden unless that agent's `allow_tools` names it.
+`autofix_pr` is **scoped auto** (`pipeline_prs`): at Propose on a portfolio project with GitHub on Write, it runs directly when the pull request was opened by the Bigas pipeline (board card in **In Progress (AI)** or later, or GitHub label `bigas-pipeline`), targets a base branch listed in `autofix_auto_bases` for that repo (portfolio YAML; default `develop` and `staging-*`), autofix loop/cooldown guards have not tripped, and `force` is not set. Any other case waits for owner approval (`approval_required_autofix`). `force=true` always needs approval.
+
+Opening a pull request (`create_github_pr`) is not in that set. It stays a Propose action: Propose agents open it directly, and it counts toward proposals per day. `tools/list` follows the level and service matrix; `trigger_deployment` appears when the agent has at least one **Operate** project and **Deploy / sites** on Write (including a per-project Operate override). Other safety-tagged tools from a higher tier stay hidden unless that agent's `allow_tools` names them.
 
 ## Per-project and per-service access
 
@@ -79,7 +80,7 @@ Look, Propose and Operate are still **presets**, but the gateway enforces a matr
 | Axis | Modes | What it controls |
 |---|---|---|
 | **Projects** | Off · Look · Propose · Operate | Tickets, GitHub, deploys, GA4, and other project-scoped tools for that portfolio key (`bigas/gateway/services.py` extracts `project_key`, issue keys, repos, and sites from each call). |
-| **Services** | Off · Read · Write | GA4, ads platforms, board, GitHub, deploy, Cloudflare edge, Discord side-effects, X drafts, and the rest of the catalog in `bigas/gateway/services.py`. Write still routes irreversible and financial tools through **Needs you**. |
+| **Services** | Off · Read · Write | GA4, ads platforms, board, GitHub, deploy, Cloudflare edge, Discord side-effects, X drafts, **Cursor implement**, and the rest of the catalog in `bigas/gateway/services.py`. Write routes most irreversible and financial tools through **Needs you**, except `trigger_deployment` on Operate projects as above. |
 
 ### Cloudflare managed robots.txt (portfolio sites)
 
@@ -100,6 +101,21 @@ Per project, add `cloudflare.zone_id` in `bigas.portfolio.yaml` (or `BIGAS_CLOUD
 - **`gateway_whoami`** returns `allowed_projects`, `services`, and `tools_summary` so the agent can see its effective surface.
 - **`post_to_discord: true`** on analytics tools requires **Discord** on Write; otherwise the call is denied (not silently stripped).
 - **Accounted** stays Off with copy that the gateway does not proxy books yet.
+- **Cursor implement** — at **Operate** preset, outside agents get **Write** when the **development** module is active, `CURSOR_API_KEY` is set, and the optional monthly Cursor run cap (`monthly_cursor_runs_limit`) is not exceeded. `gateway_whoami` reports the **effective** mode (Write may show as Off when any prerequisite is missing). Moving a card into **In Progress (AI)** via `update_ticket` (or `run_up_next` auto-advance) requires Cursor implement on Write; the mapped GitHub repo for that portfolio key must exist in `bigas.portfolio.yaml`.
+
+### X queued posts (`/social-posts`)
+
+Outside agents with **X (Twitter)** on **Write** and **Propose** or **Operate** on a project can queue and edit scheduled X posts without the owner access key:
+
+| Tool | Tier | Notes |
+|---|---|---|
+| `list_social_posts` | Look | Lists `x` posts for `allowed_projects` only (optional `project_key`; `limit` 1–200, default 50). |
+| `create_social_post` / `schedule_social_post` | Propose | New row in `scheduled` or `paused`; does not publish live. |
+| `update_social_post` | Propose | Edit `text` / `scheduled_at` or set `scheduled`, `paused`, `cancelled` on `x` rows already scheduled or paused. |
+
+`scheduled_at` on create, and on outside-agent updates, must be an ISO-8601 timestamp. Outside agents cannot override `account` (the project handle is used) or list, queue, or edit a `channel` other than `x`.
+
+`seed_social_posts` and `post_scheduled_social` stay owner-only (catalog seed and cron publish). `publish_external_channel` remains **Act** / irreversible.
 
 ## Approvals
 
@@ -116,7 +132,7 @@ On **Outside agents** → open an agent, set **What it does** (`role`) and **Exp
 
 ## What the agent sees
 
-- `tools/list` shows only the tools its level allows, plus three gateway tools: `gateway_whoami`, `get_approval_status`, `list_my_approvals`. A safety-tagged tool from a higher tier is included only when `allow_tools` names it.
+- `tools/list` shows only the tools its level and services allow, plus three gateway tools: `gateway_whoami`, `get_approval_status`, `list_my_approvals`. `trigger_deployment` is listed when Deploy / sites is on Write and at least one allowed project is **Operate**. Other safety-tagged tools from a higher tier are included only when `allow_tools` names them.
 - A refused call says why in one sentence (for example: "create_ticket is a Propose tool and grok-growth has Look access. The owner can raise it to Propose in the cockpit.").
 - Agent tokens work only on `POST /mcp`, in the `Authorization` header. They are refused on `/mcp/tools/*`, the cockpit API and in the URL.
 - MCP `initialize` returns **`instructions`**: a short working agreement (also repeated in `gateway_whoami` tips). Outside agents should **claim** a card, **answer open questions** they can decide (or escalate only true owner decisions), and **progress** Research → Design → Implement (Cursor) → review/autofix until ready to merge. Final approval stays manual. Prefer `run_up_next` to start a queue. Use portfolio board keys only (never invent `SHARED` / `SHARED_VM`). Pass `project_key`, an issue key, or `repo` on project-scoped tools. Deploy helpers need their required fields (`repo`+`run_id`, `url`); do not call GitHub webhook endpoints as tools.
@@ -207,15 +223,21 @@ Raw tool audit rows expire after **7 days**. Compact receipts live in `gateway_a
 
 API: `GET /api/agent-runs` (filters: `agent`, `card_id`, `outcome`), `GET /api/agent-runs/<run_id>`, `GET /api/tickets/by-key/<key>/agent-runs`.
 
-## Atomic task checkout and claims
+## Card roles: Reporter, Owner, Implementer
 
-Before changing a card, outside agents should call **`claim_ticket`** (Propose tier). Bigas sets `claimed_by`, `claimed_at`, and `claim_expires_at` in one Firestore transaction (or in-memory lock in tests), sets **assignee** to the claiming agent, and returns **409** if another agent still holds an active lease. Call **`heartbeat_ticket`** on long runs and **`release_ticket`** when you finish. Use **`search_tickets`** with `unclaimed_only: true` to find free work.
+| Role | Field | Meaning |
+|---|---|---|
+| **Reporter** | `reporter` | Who created the card |
+| **Owner** | `assignee` (API also returns `owner`) | Who drives the pipeline — comments, answers open questions, moves columns. No claim lease. |
+| **Implementer** | `claimed_by` (API also returns `implementer`) | Who holds the exclusive work lease during research / plan / implement |
 
-**Auto-claim on write:** If an Outside Agent skips `claim_ticket` and calls **`update_ticket`** or **`comment_ticket`**, Bigas auto-claims the card when it is free (sets assignee and the lease). Refreshing a lease this agent already holds extends the lease and leaves the current assignee in place, so a handoff is not overwritten by a later comment or update. A rejected `update_ticket` (unknown column, disallowed transition, incomplete payload, or a failed write) does not leave a new claim behind. If another agent already holds an active claim (including an active Bigas implement run), the write is refused with **409**. A missing card from that auto-claim is **404**. Owner credentials are unchanged. On **`create_ticket`**, an Outside Agent that omits `assignee` is assigned as the card assignee (no claim lease on a brand-new card).
+Before exclusive AI work, outside agents should call **`claim_ticket`** (Propose tier). Bigas sets `claimed_by`, `claimed_at`, and `claim_expires_at` in one Firestore transaction (or in-memory lock in tests) and **does not change Owner**. It returns **409** if another agent still holds an active lease. Call **`heartbeat_ticket`** on long runs and **`release_ticket`** when that step finishes. Use **`search_tickets`** with `unclaimed_only: true` to find cards with no active Implementer.
 
-When Up next pauses at Description/Design approval on open questions, that is not “wait forever for a human”: the agent should answer what it can (comment + clear/resolve the questions), escalate only product/spend/irreversible owner decisions via Needs you / `_intent`, then advance so the card continues toward Implement and a ready-to-merge PR.
+**Writes without claim:** If an Outside Agent calls **`update_ticket`** or **`comment_ticket`**, Bigas does not take a claim. When Owner is empty, it sets Owner to that agent. If another Implementer already holds an active claim, the write is refused with **409**. A missing card is **404**. Owner credentials are unchanged. On **`create_ticket`**, an Outside Agent that omits `owner` / `assignee` is set as Owner (no claim lease).
 
-Internal AI column triggers (Research, Design, Implement) claim as `bigas-internal-worker` without changing the card's assignee. When an Outside Agent already holds the lock (typical after auto-claim on `comment_ticket` / `update_ticket` before moving into an AI column), the worker **overtakes** that lease so Cursor still starts. An owner lease still blocks that takeover. When `bigas-internal-worker` already holds the lease, the same worker refreshes it (`claim_refresh`) instead of conflicting. A different agent still conflicts while an owner or the worker holds an active lease. The board shows a lock badge; the ticket detail modal includes **Force release** for the board owner.
+When Up next pauses at Description/Design approval on open questions, that is not “wait forever for a human”: the Owner agent should answer what it can (comment + clear/resolve the questions, no claim), escalate only product/spend/irreversible board-owner decisions via Needs you / `_intent`, then advance so the card continues toward Implement and a ready-to-merge PR.
+
+Internal AI column triggers (Research, Design, Implement) claim as `bigas-internal-worker` without changing Owner. Leftover Outside Agent leases are **overtaken** so Cursor still starts. Board-owner credential leases still block that takeover. When `bigas-internal-worker` already holds the lease, the same worker refreshes it (`claim_refresh`) instead of conflicting. The board shows an Implementer badge; the ticket detail modal includes **Force release** for the board owner.
 
 Default lease: **2 hours** (`BIGAS_TICKET_CLAIM_TTL_SECONDS`, default 7200). Expired claims can be taken over; the event is stored on the card's `claim_audit` trail.
 

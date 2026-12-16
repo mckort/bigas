@@ -22,6 +22,8 @@ from bigas.gateway.tiers import (
     tool_tier,
 )
 
+_TRIGGER_DEPLOYMENT = "trigger_deployment"
+
 ALLOW = "allow"
 DENY = "deny"
 HOLD = "hold"
@@ -46,7 +48,10 @@ LEVELS: Dict[str, Dict[str, Any]] = {
     },
     "operate": {
         "label": "Operate",
-        "summary": "Propose, plus can ask to deploy, release or send. Each of those waits for your approval.",
+        "summary": (
+            "Propose, plus deploy, release, or send on Operate projects with matching services on Write. "
+            "trigger_deployment runs directly when Deploy / sites is on Write; other Act tools wait for approval."
+        ),
         "run": {LOOK, PROPOSE},
         "hold": {ACT},
         "limits": {"calls_per_hour": 300, "proposals_per_day": 20, "approval_requests_per_day": 10},
@@ -136,6 +141,27 @@ def _any_project_allows_visible(agent: Dict[str, Any], tool: str, tier: str, all
     return False
 
 
+def trigger_deployment_runs_direct(
+    agent: Dict[str, Any], tool: str, arguments: Optional[Dict[str, Any]] = None
+) -> bool:
+    """True when Operate + deploy_sites Write may run trigger_deployment without approval."""
+    if (tool or "").strip() != _TRIGGER_DEPLOYMENT:
+        return False
+    if is_financial(tool):
+        return False
+    if gw_services.service_mode(agent, "deploy_sites") != gw_services.SERVICE_WRITE:
+        return False
+    projects = agent.get("projects")
+    if not isinstance(projects, dict) or not projects:
+        return False
+    if arguments is not None:
+        keys, _ = gw_services.extract_project_keys(tool, arguments)
+        if not keys:
+            return False
+        return all(gw_services.project_mode(agent, pk) == "operate" for pk in keys)
+    return any((m or "").lower() == "operate" for m in projects.values())
+
+
 def effective_level_key(agent: Dict[str, Any], tool: str, arguments: Optional[Dict[str, Any]]) -> str:
     """Level used for tier gating: per-project when scoped, else agent preset level."""
     defn = gw_services.service_for_tool(tool)
@@ -166,8 +192,15 @@ def tool_visible(agent: Dict[str, Any], tool: str) -> bool:
         return False
     allow = list(agent.get("allow_tools") or [])
     safety_named = requires_safety_approval(tool) and allow and _matches(tool, allow)
-    if not _service_allows_tool(agent, tool) and not safety_named:
+    deploy_direct = trigger_deployment_runs_direct(agent, tool, None)
+    if not _service_allows_tool(agent, tool) and not safety_named and not deploy_direct:
         return False
+    if deploy_direct:
+        if _matches(tool, agent.get("deny_tools") or []):
+            return False
+        if allow and not _matches(tool, allow):
+            return False
+        return True
     level_key = agent.get("level") or ""
     defn = gw_services.service_for_tool(tool)
     if defn and defn.scope == "project":
@@ -241,6 +274,27 @@ def decide(
                 "discord_off",
             )
 
+    if tool == "update_ticket" and gw_services.update_ticket_targets_implement(arguments):
+        if gw_services.effective_cursor_implement_mode(agent) != gw_services.SERVICE_WRITE:
+            return Decision(
+                DENY,
+                tier,
+                f"Moving cards into {gw_services.IMPLEMENT_COLUMN} needs Cursor implement on Write "
+                f"for {name} (Operate level, development module, CURSOR_API_KEY, and monthly cap).",
+                "cursor_implement_off",
+            )
+        keys, _ = gw_services.extract_project_keys(tool, arguments)
+        from bigas.portfolio import repo_map
+
+        for pk in keys:
+            if pk and not repo_map().get(pk):
+                return Decision(
+                    DENY,
+                    tier,
+                    f"Portfolio project '{pk}' repository not configured in bigas.portfolio.yaml.",
+                    "portfolio_repo_missing",
+                )
+
     # Empty {} is a real call (MCP sends it). None means "no call arguments"
     # (explain / visibility) and does not invent a project.
     if defn.scope == "project" and arguments is not None:
@@ -294,6 +348,21 @@ def decide(
             f"{tool} needs {defn.label} on Write for {name}.",
             "service_read_only",
         )
+
+    if trigger_deployment_runs_direct(agent, tool, arguments):
+        limits = level_limits(agent)
+        used = used or {}
+        counters = _configured_counters(limits, ("calls_per_hour",))
+        for key in counters:
+            cap = limits.get(key)
+            if cap is not None and used.get(key, 0) >= cap:
+                return Decision(
+                    DENY,
+                    tier,
+                    f"{name} has used all {cap} {LIMIT_LABELS[key]}. The limit resets automatically.",
+                    "limit_reached",
+                )
+        return Decision(ALLOW, tier, counters=counters)
 
     if requires_safety_approval(tool):
         limits = level_limits(agent)

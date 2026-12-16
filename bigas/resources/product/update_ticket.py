@@ -33,7 +33,11 @@ def _format_jira_error(exc: JiraError, *, issue_key: str) -> str:
 
 
 def _result_from_ticket(updated: Dict[str, Any], *, key: str) -> Dict[str, Any]:
+    from bigas.tickets.claims import claim_is_active
+
     title = updated.get("title") or updated.get("summary") or key
+    owner = updated.get("assignee")
+    claimed_by = str(updated.get("claimed_by") or "").strip() or None
     return {
         "ok": True,
         "key": updated.get("key") or key,
@@ -44,7 +48,11 @@ def _result_from_ticket(updated: Dict[str, Any], *, key: str) -> Dict[str, Any]:
         "description": updated.get("description") or "",
         "labels": updated.get("labels") or [],
         "reporter": updated.get("reporter"),
-        "assignee": updated.get("assignee"),
+        "assignee": owner,
+        "owner": owner,
+        "implementer": claimed_by if claim_is_active(updated) else None,
+        "claimed_by": claimed_by,
+        "claim_expires_at": str(updated.get("claim_expires_at") or "").strip() or None,
         "up_next": bool(updated.get("up_next")),
         "source": "internal_board",
     }

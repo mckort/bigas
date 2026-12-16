@@ -757,6 +757,440 @@ def test_list_and_update_social_posts_mcp(monkeypatch):
         store_mod._store = previous
 
 
+def test_create_post_rejects_long_text(service):
+    with pytest.raises(SocialPostsError, match="280"):
+        service.create_post(
+            project_key="MYL",
+            text="x" * (TWEET_MAX_CHARS + 1),
+            scheduled_at="2030-01-01T12:00:00+00:00",
+        )
+
+
+@pytest.mark.parametrize("scheduled_at", ["tomorrow", "not-a-date", "2026-13-40"])
+def test_create_post_rejects_non_iso_scheduled_at(service, scheduled_at):
+    with pytest.raises(SocialPostsError, match="ISO-8601"):
+        service.create_post(
+            project_key="BIG",
+            text="Will not queue.",
+            scheduled_at=scheduled_at,
+        )
+
+
+def test_create_post_accepts_zulu_scheduled_at(service):
+    row = service.create_post(
+        project_key="BIG",
+        text="Zulu timestamp is fine.",
+        scheduled_at="2030-01-01T12:00:00Z",
+    )
+    assert row["scheduled_at"] == "2030-01-01T12:00:00Z"
+
+
+def test_create_post_ids_unique_within_same_second(service, monkeypatch):
+    fixed = datetime(2030, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed
+
+    monkeypatch.setattr("bigas.social_posts.service.datetime", FrozenDateTime)
+    first = service.create_post(
+        project_key="BIG",
+        text="First post in the same second.",
+        scheduled_at="2030-01-02T12:00:00+00:00",
+    )
+    second = service.create_post(
+        project_key="BIG",
+        text="Second post in the same second.",
+        scheduled_at="2030-01-02T12:00:00+00:00",
+    )
+    assert first["post_id"] != second["post_id"]
+    assert service.get_post(first["post_id"])["text"].startswith("First")
+    assert service.get_post(second["post_id"])["text"].startswith("Second")
+
+
+def test_update_post_for_outside_agent_rejects_non_iso_scheduled_at(service):
+    row = service.create_post(
+        project_key="BIG",
+        text="Editable queue row.",
+        scheduled_at="2030-01-01T12:00:00+00:00",
+    )
+    with pytest.raises(SocialPostsError, match="ISO-8601"):
+        service.update_post_for_outside_agent(row["post_id"], {"scheduled_at": "tomorrow"})
+    with pytest.raises(SocialPostsError, match="non-empty ISO"):
+        service.update_post_for_outside_agent(row["post_id"], {"scheduled_at": "  "})
+    updated = service.update_post_for_outside_agent(
+        row["post_id"], {"scheduled_at": "2031-02-03T04:05:06+00:00"}
+    )
+    assert updated["scheduled_at"] == "2031-02-03T04:05:06+00:00"
+
+
+def test_update_post_for_outside_agent_strips_text(service):
+    row = service.create_post(
+        project_key="BIG",
+        text="Editable queue row.",
+        scheduled_at="2030-01-01T12:00:00+00:00",
+    )
+    updated = service.update_post_for_outside_agent(
+        row["post_id"],
+        {"text": "  Trimmed copy  "},
+    )
+    assert updated["text"] == "Trimmed copy"
+    assert updated["char_count"] == len("Trimmed copy")
+
+
+def test_update_post_for_outside_agent_rejects_non_x_channel(service):
+    row = service.create_post(
+        project_key="MYL",
+        text="Queued on X, then retargeted.",
+        scheduled_at="2030-01-01T12:00:00+00:00",
+    )
+    service._store._posts[row["post_id"]]["channel"] = "linkedin"
+    with pytest.raises(SocialPostsError, match="only edit x"):
+        service.update_post_for_outside_agent(row["post_id"], {"text": "Hijacked copy"})
+    with pytest.raises(SocialPostsError, match="only edit x"):
+        service.update_post_for_outside_agent(row["post_id"], {"status": "cancelled"})
+    kept = service.get_post(row["post_id"])
+    assert kept["channel"] == "linkedin"
+    assert kept["text"].startswith("Queued on X")
+    assert kept["status"] == "scheduled"
+
+
+def test_update_post_for_outside_agent_uses_stored_channel(service, monkeypatch):
+    """Firestore get_post rewrites unknown channels to x; the raw field still blocks edits."""
+    row = service.create_post(
+        project_key="MYL",
+        text="Looks like X after normalize.",
+        scheduled_at="2030-01-01T12:00:00+00:00",
+    )
+    monkeypatch.setattr(service._store, "stored_channel", lambda post_id: "linkedin")
+    with pytest.raises(SocialPostsError, match="only edit x"):
+        service.update_post_for_outside_agent(row["post_id"], {"status": "cancelled"})
+    assert service.get_post(row["post_id"])["status"] == "scheduled"
+
+
+def test_update_post_for_outside_agent_blocks_posted(service):
+    service.create_post(
+        project_key="MYL",
+        text="Hello MYL",
+        scheduled_at="2030-01-01T12:00:00+00:00",
+    )
+    post_id = service.list_posts(project_key="MYL")[0]["post_id"]
+    service.update_post(post_id, {"status": "posted"})
+    with pytest.raises(SocialPostsError, match="editable"):
+        service.update_post_for_outside_agent(post_id, {"text": "Nope"})
+
+
+_OUTSIDE_SOCIAL_AGENT = {
+    "id": "grok-growth",
+    "name": "Grok Growth",
+    "kind": "agent",
+    "level": "propose",
+    "projects": {"MYL": "propose", "VFA": "off"},
+}
+
+
+def _post_bound_agent(client, path, payload, agent, *, headers=None):
+    from bigas.tickets.claims import bound_gateway_agent
+
+    hdrs = dict(headers or {})
+    hdrs.setdefault("X-Bigas-Access-Key", "owner-key")
+    with bound_gateway_agent(agent):
+        return client.post(path, json=payload, headers=hdrs)
+
+
+def test_outside_agent_social_post_mcp(monkeypatch):
+    client, store_mod, previous = _social_client(monkeypatch, mode="restricted")
+    headers = {"X-Bigas-Access-Key": "owner-key"}
+    try:
+        seed_denied = _post_bound_agent(
+            client,
+            "/mcp/tools/seed_social_posts",
+            {"series": "myl-product-updates"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert seed_denied.status_code == 403
+
+        client.post(
+            "/mcp/tools/seed_social_posts",
+            json={"series": "myl-product-updates"},
+            headers=headers,
+        )
+
+        created = _post_bound_agent(
+            client,
+            "/mcp/tools/create_social_post",
+            {
+                "project_key": "MYL",
+                "text": "Queued by grok-growth for MYL.",
+                "scheduled_at": "2031-06-01T14:00:00+00:00",
+            },
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert created.status_code == 200
+        row = created.get_json()["post"]
+        assert row["project_key"] == "MYL"
+        assert row["status"] == "scheduled"
+        assert row.get("created_by") == "agent:grok-growth"
+
+        monkeypatch.setattr(
+            "bigas.social_posts.service.account_for_project",
+            lambda project_key: "projecthandle",
+        )
+        overridden = _post_bound_agent(
+            client,
+            "/mcp/tools/schedule_social_post",
+            {
+                "project_key": "MYL",
+                "text": "Alias ignores a foreign handle.",
+                "scheduled_at": "2031-06-02T14:00:00+00:00",
+                "account": "@SomeoneElse",
+            },
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert overridden.status_code == 200
+        assert overridden.get_json()["post"]["account"] == "projecthandle"
+
+        bad_channel = _post_bound_agent(
+            client,
+            "/mcp/tools/create_social_post",
+            {
+                "project_key": "MYL",
+                "text": "Wrong channel.",
+                "scheduled_at": "2031-06-03T14:00:00+00:00",
+                "channel": "linkedin",
+            },
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert bad_channel.status_code == 400
+        assert bad_channel.get_json()["error"] == "channel must be x"
+
+        bad_when = _post_bound_agent(
+            client,
+            "/mcp/tools/create_social_post",
+            {
+                "project_key": "MYL",
+                "text": "Not a timestamp.",
+                "scheduled_at": "tomorrow",
+            },
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert bad_when.status_code == 400
+        assert "ISO-8601" in bad_when.get_json()["error"]
+
+        denied_vfa = _post_bound_agent(
+            client,
+            "/mcp/tools/create_social_post",
+            {
+                "project_key": "VFA",
+                "text": "Should not land.",
+                "scheduled_at": "2031-06-01T14:00:00+00:00",
+            },
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert denied_vfa.status_code == 403
+
+        listed = _post_bound_agent(
+            client,
+            "/mcp/tools/list_social_posts",
+            {"status": "scheduled"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert listed.status_code == 200
+        posts = listed.get_json()["posts"]
+        assert posts
+        assert all(p["project_key"] == "MYL" for p in posts)
+
+        post_id = row["post_id"]
+        paused = _post_bound_agent(
+            client,
+            "/mcp/tools/update_social_post",
+            {"post_id": post_id, "status": "paused"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert paused.status_code == 200
+        assert paused.get_json()["post"]["status"] == "paused"
+
+        bad_status = _post_bound_agent(
+            client,
+            "/mcp/tools/update_social_post",
+            {"post_id": post_id, "status": "posted"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert bad_status.status_code == 400
+        assert "cancelled" in bad_status.get_json()["error"]
+
+        bad_update_when = _post_bound_agent(
+            client,
+            "/mcp/tools/update_social_post",
+            {"post_id": post_id, "scheduled_at": "not-a-date"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert bad_update_when.status_code == 400
+        assert "ISO-8601" in bad_update_when.get_json()["error"]
+
+        store_mod._store._posts["li-myl"] = {
+            "post_id": "li-myl",
+            "project_key": "MYL",
+            "channel": "linkedin",
+            "text": "LinkedIn queue row",
+            "status": "scheduled",
+            "scheduled_at": "2031-07-01T14:00:00+00:00",
+            "account": "someone",
+        }
+        store_mod._store._posts["vfa-foreign"] = {
+            "post_id": "vfa-foreign",
+            "project_key": "VFA",
+            "channel": "x",
+            "text": "Another project's X post",
+            "status": "scheduled",
+            "scheduled_at": "2031-07-01T14:00:00+00:00",
+            "account": "vfa",
+        }
+
+        scoped = _post_bound_agent(
+            client,
+            "/mcp/tools/list_social_posts",
+            {"project_key": "MYL"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert scoped.status_code == 200
+        scoped_ids = [p["post_id"] for p in scoped.get_json()["posts"]]
+        assert "li-myl" not in scoped_ids
+        assert all(p["channel"] == "x" for p in scoped.get_json()["posts"])
+
+        other_channel = _post_bound_agent(
+            client,
+            "/mcp/tools/list_social_posts",
+            {"project_key": "MYL", "channel": "linkedin"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert other_channel.status_code == 400
+        assert other_channel.get_json()["error"] == "channel must be x"
+
+        limited = _post_bound_agent(
+            client,
+            "/mcp/tools/list_social_posts",
+            {"project_key": "MYL", "limit": 1},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert limited.status_code == 200
+        assert limited.get_json()["count"] == 1
+
+        blocked_edit = _post_bound_agent(
+            client,
+            "/mcp/tools/update_social_post",
+            {"post_id": "li-myl", "text": "Should not land", "status": "cancelled"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert blocked_edit.status_code == 400
+        assert "only edit x" in blocked_edit.get_json()["error"]
+        assert store_mod._store.get_post("li-myl")["text"] == "LinkedIn queue row"
+        assert store_mod._store.get_post("li-myl")["status"] == "scheduled"
+
+        hidden = _post_bound_agent(
+            client,
+            "/mcp/tools/update_social_post",
+            {"post_id": "vfa-foreign", "status": "cancelled"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert hidden.status_code == 404
+        assert hidden.get_json()["error"] == "Post not found"
+        assert store_mod._store.get_post("vfa-foreign")["status"] == "scheduled"
+
+        missing_post = _post_bound_agent(
+            client,
+            "/mcp/tools/update_social_post",
+            {"post_id": "does-not-exist", "text": "Hello"},
+            _OUTSIDE_SOCIAL_AGENT,
+            headers=headers,
+        )
+        assert missing_post.status_code == 404
+        assert missing_post.get_json()["error"] == "Post not found"
+
+        owner_listed = client.post(
+            "/mcp/tools/list_social_posts",
+            json={"project_key": "MYL"},
+            headers=headers,
+        )
+        assert owner_listed.status_code == 200
+        assert "li-myl" in [p["post_id"] for p in owner_listed.get_json()["posts"]]
+    finally:
+        store_mod._store = previous
+
+
+def test_create_social_post_strips_text_before_length_check(monkeypatch):
+    client, store_mod, previous = _social_client(monkeypatch, mode="restricted")
+    try:
+        padded = " " + ("x" * TWEET_MAX_CHARS) + " "
+        created = client.post(
+            "/mcp/tools/create_social_post",
+            json={
+                "project_key": "BIG",
+                "text": padded,
+                "scheduled_at": "2031-06-01T14:00:00+00:00",
+            },
+            headers={"X-Bigas-Access-Key": "owner-key"},
+        )
+        assert created.status_code == 200
+        post = created.get_json()["post"]
+        assert post["text"] == "x" * TWEET_MAX_CHARS
+        assert post["char_count"] == TWEET_MAX_CHARS
+
+        too_long = client.post(
+            "/mcp/tools/create_social_post",
+            json={
+                "project_key": "BIG",
+                "text": " " + ("y" * (TWEET_MAX_CHARS + 1)),
+                "scheduled_at": "2031-06-01T15:00:00+00:00",
+            },
+            headers={"X-Bigas-Access-Key": "owner-key"},
+        )
+        assert too_long.status_code == 400
+        assert "280" in too_long.get_json()["error"]
+    finally:
+        store_mod._store = previous
+
+
+def test_owner_create_social_post_can_override_account(monkeypatch):
+    monkeypatch.setattr(
+        "bigas.social_posts.service.account_for_project",
+        lambda project_key: "projecthandle",
+    )
+    client, store_mod, previous = _social_client(monkeypatch, mode="restricted")
+    try:
+        created = client.post(
+            "/mcp/tools/create_social_post",
+            json={
+                "project_key": "BIG",
+                "text": "Owner sets the handle.",
+                "scheduled_at": "2031-06-01T14:00:00+00:00",
+                "account": "@OwnerHandle",
+                "channel": "x",
+            },
+            headers={"X-Bigas-Access-Key": "owner-key"},
+        )
+        assert created.status_code == 200
+        assert created.get_json()["post"]["account"] == "ownerhandle"
+    finally:
+        store_mod._store = previous
+
+
 def test_claim_post_single_winner(store):
     store.put_post(
         {

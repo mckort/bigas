@@ -21,6 +21,11 @@ projects:
   - key: ACME
     repo: acme/shop
     branch: main
+    # Optional: base branches where outside agents may run autofix_pr without approval
+    # when the PR is pipeline-opened (default: develop, staging-*).
+    # autofix_auto_bases:
+    #   - develop
+    #   - staging-*
     name: Acme Shop
     path: shop
     aliases:
