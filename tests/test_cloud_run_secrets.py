@@ -571,6 +571,8 @@ def test_dockerignore_excludes_portfolio_and_env():
     assert "!bigas.portfolio.example.yaml" in text
     assert ".env*" in text
     assert "!env.example" in text
+    assert "!data/social_post_catalogs/" in text
+    assert "!data/social_post_catalogs/**" in text
 
 
 def test_doctor_warns_empty_portfolio_on_cloud_run(monkeypatch):

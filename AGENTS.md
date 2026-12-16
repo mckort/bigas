@@ -45,6 +45,24 @@ python -m bigas setup status --json
 
 CI (`.github/workflows/ci.yml`): pytest, `pip-audit`, frontend build, `npm audit`, `python scripts/gen_env.py --check`.
 
+## Add an X account for auto-posting
+
+When the owner asks to let Bigas post as another X handle (weekly drafts or `/social-posts`):
+
+1. Run the PIN flow — do not invent tokens:
+   ```bash
+   export X_API_KEY="$(gcloud secrets versions access latest --secret=X_API_KEY --project=bigas-503008)"
+   export X_API_SECRET="$(gcloud secrets versions access latest --secret=X_API_SECRET --project=bigas-503008)"
+   .venv/bin/python scripts/x_oauth_pin.py <handle>
+   ```
+   Owner must approve while logged in as that handle. Script: [`scripts/x_oauth_pin.py`](scripts/x_oauth_pin.py). Detail: [docs/marketing/x-tips.md](docs/marketing/x-tips.md#add-an-x-account-for-auto-posting).
+2. Store `X_ACCESS_TOKEN_<SUFFIX>` / `X_ACCESS_SECRET_<SUFFIX>` in Secret Manager (values do not need to live in `.env`; other handles are GSM-only too). Never paste tokens into chat.
+3. Append the handle to the `X_ACCOUNTS` secret value; add those two names to `SECRET_MANAGER_SECRET_NAMES` (local `.env.bigas-503008` + Cloud Run env).
+4. Set `X_ACCOUNT_PROJECT_MAP` to include `handle:PROJECT_KEY` (e.g. `greenpromowear:GPWW`).
+5. Redeploy / update Cloud Run env so `SECRET_MANAGER_SECRET_NAMES` picks up the new secrets (only when the owner asks). Optional: `ENV_FILE=.env.bigas-503008 python scripts/sync_env_to_secret_manager.py` if values were temporarily in `.env`.
+
+Catalog seed JSON lives under `data/social_post_catalogs/` and must be copied into the Docker image (see `Dockerfile` / `.dockerignore`).
+
 ## Conventions
 
 - PR titles: `BIG-123: Imperative summary` when tied to a board key.

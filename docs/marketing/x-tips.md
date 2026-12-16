@@ -147,6 +147,24 @@ Runtime queue rows add `scheduled_at`, `status`, and X post ids after publish.
 
 Load any series from `/social-posts`, or `POST /api/social-posts/seed` / MCP `seed_social_posts` with that `series` id. Publishing needs the handle in `X_ACCOUNTS` (and credentials); map with `X_ACCOUNT_PROJECT_MAP` when aliases are ambiguous.
 
+## Add an X account for auto-posting
+
+Use this whenever Bigas should post as a new handle (weekly X drafts or scheduled `/social-posts`).
+
+1. **OAuth PIN script** (repo root, with the shared app keys):
+   ```bash
+   export X_API_KEY="$(gcloud secrets versions access latest --secret=X_API_KEY --project=bigas-503008)"
+   export X_API_SECRET="$(gcloud secrets versions access latest --secret=X_API_SECRET --project=bigas-503008)"
+   .venv/bin/python scripts/x_oauth_pin.py <handle>
+   ```
+   Approve in the browser while signed in as that handle. The script prints `X_ACCESS_TOKEN_<SUFFIX>` and `X_ACCESS_SECRET_<SUFFIX>`.
+2. Store those two values in Secret Manager (they do not need to stay in `.env`; other handles are GSM-only). Never paste tokens into chat. If you use `sync_env_to_secret_manager.py`, put them in `.env.bigas-503008` only long enough to sync.
+3. Append `<handle>` to the `X_ACCOUNTS` secret; add the two secret names to `SECRET_MANAGER_SECRET_NAMES` (`.env.bigas-503008` + Cloud Run).
+4. Set `X_ACCOUNT_PROJECT_MAP` (plain env) to include `handle:PROJECT_KEY`, e.g. `greenpromowear:GPWW`.
+5. Update Cloud Run / redeploy so the new secret names load (only when the owner explicitly asks).
+
+Agents: prefer this script over inventing tokens or guessing Secret Manager names. Same checklist lives in root `AGENTS.md`.
+
 ## Ops
 
 - **Seed:** `POST /api/social-posts/seed` with body `{ "series": "ai-team-tips" }` (idempotent), or MCP `seed_social_posts`. Same for `vfa-product-updates`, `myl-product-updates`, `pof-product-updates`.
