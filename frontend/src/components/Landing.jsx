@@ -46,12 +46,12 @@ const OUTSIDE_AGENT_LEVELS = [
   {
     id: 'propose',
     title: 'Propose',
-    body: 'Look, plus creates tickets, PRs and drafts you can review. Never deploys, sends or publishes.',
+    body: 'Look, plus create and move cards, open PRs, and launch Cursor implement through merge. Drafts only — never deploys or live-publishes.',
   },
   {
     id: 'operate',
     title: 'Operate',
-    body: 'Propose, plus can ask to deploy, release or send. Each of those waits for your approval.',
+    body: 'Propose, plus deploy, release and hotfix directly on Operate projects. Live publish is Off by default; you pick Needs you or Auto per channel (email never Auto).',
   },
 ]
 
@@ -185,7 +185,7 @@ const FAQ = [
   },
   {
     q: 'What are outside agents?',
-    a: 'Grok, Claude Code, Cursor, or any other MCP client you connect with a limited token. Policies (Look, Propose, Operate), plus per-project and per-service caps, rate limits and tool allowlists are set in the cockpit and enforced on every MCP call. The cockpit Agents page shows AI readiness cards per project, MCP traffic, latency, and missing-tool attempts. Your own Cursor and Claude keep full access; pause or remove an outside agent without touching them.',
+    a: 'Grok, Claude Code, Cursor, or any other MCP client you connect with a limited token. Policies (Look, Propose, Operate), per-project caps, External communication (Off / Needs you / Auto per channel), rate limits and tool allowlists are set in the cockpit and enforced on every MCP call. The cockpit Agents page shows AI readiness cards per project, MCP traffic, latency, and missing-tool attempts. Your own Cursor and Claude keep full access; pause or remove an outside agent without touching them.',
   },
   {
     q: 'What is Up next?',
@@ -586,15 +586,16 @@ export default function Landing({ onSignIn }) {
                       Per project and per service
                     </p>
                     <p className="mt-2 text-sm text-muted leading-relaxed">
-                      Cap each portfolio project below the agent level (Operate on one product, Off on
-                      another) and set services to Off, Read or Write — for example GA4 Read with ads Off,
-                      or Deploy Write only where you want deploy asks. A call that names several projects
-                      is limited to the strictest of them.
+                      Cap each portfolio project below the agent level (Operate on one product, Propose on
+                      another). Cursor implement follows Propose or Operate on that project — not a separate
+                      toggle. For Operate projects, set External communication per channel (X, Discord,
+                      Dev.to, email) to Off, Needs you, or Auto.
                     </p>
                   </div>
                   <p className="mt-4 text-sm text-muted leading-relaxed">
                     Raise daily proposal caps, pause one agent or all of them, and revoke a leaked token —
-                    without touching your own sessions. Operate asks land in Needs you until you approve.
+                    without touching your own sessions. Deploys run when you grant Operate; live publish and
+                    email stay on the matrix you set.
                   </p>
                 </div>
               </div>

@@ -9,8 +9,9 @@ A tool that is not listed here and matches no read-only prefix is treated as
 ``act``, so a new tool is held for approval until someone classifies it.
 
 Separately, ``IRREVERSIBLE_TOOLS`` and ``FINANCIAL_TOOLS`` mark safety-tagged actions.
-Most always wait for the owner's approval at every access level; ``policy.trigger_deployment_runs_direct``
-lets ``trigger_deployment`` run directly on Operate projects with ``deploy_sites`` on Write.
+Most always wait for the owner's approval at every access level; ``policy.operate_act_runs_direct``
+lets deploy/release/hotfix tools run directly on Operate projects with the matching service on Write.
+Live publish is gated by the per-project outbound matrix (Off / Needs you / Auto).
 """
 from __future__ import annotations
 
@@ -143,7 +144,7 @@ IRREVERSIBLE_TOOLS: FrozenSet[str] = frozenset(
         "cherry_pick_hotfix",
         "create_release_notes",
         "fix_failed_deployment",
-        "publish_external_channel",
+        # publish_external_channel: outbound matrix (Off / Needs you / Auto), not blanket hold
         "trigger_deployment",
         "update_cloudflare_crawler_policy",
     }

@@ -79,6 +79,7 @@ def overview():
             "catalog": {
                 "projects": gw_services.portfolio_keys_for_ui(),
                 "services": gw_services.catalog_for_api(),
+                "outbound_channels": gw_services.outbound_catalog_for_api(),
             },
         }
     )
@@ -94,8 +95,10 @@ def gateway_catalog():
         {
             "projects": gw_services.portfolio_keys_for_ui(),
             "services": gw_services.catalog_for_api(),
+            "outbound_channels": gw_services.outbound_catalog_for_api(),
             "project_modes": list(gw_services.PROJECT_MODES),
             "service_modes": list(gw_services.SERVICE_MODES),
+            "outbound_modes": list(gw_services.OUTBOUND_MODES),
         }
     )
 
@@ -170,6 +173,8 @@ def change_agent(agent_id: str):
             kwargs["projects"] = body.get("projects")
         if "services" in body:
             kwargs["services"] = body.get("services")
+        if "outbound" in body:
+            kwargs["outbound"] = body.get("outbound")
         if body.get("apply_level_preset"):
             kwargs["apply_level_preset"] = True
         if body.get("confirm_projects"):

@@ -176,19 +176,30 @@ const SERVICE_MODE_OPTS = [
   { value: 'write', label: 'Write' },
 ]
 
-function AgentPolicyEditor({ catalog, projects, services, level, busy, onSave }) {
+const OUTBOUND_MODE_OPTS = [
+  { value: 'off', label: 'Off' },
+  { value: 'approve', label: 'Needs you' },
+  { value: 'auto', label: 'Auto' },
+]
+
+function AgentPolicyEditor({ catalog, projects, services, outbound, level, busy, onSave }) {
   const keys = catalog?.projects || []
-  const serviceRows = catalog?.services || []
+  const serviceRows = (catalog?.services || []).filter((row) => row.id !== 'cursor_implement')
+  const channelRows = catalog?.outbound_channels || []
   const [draftProjects, setDraftProjects] = useState(() => ({ ...(projects || {}) }))
   const [draftServices, setDraftServices] = useState(() => ({ ...(services || {}) }))
+  const [draftOutbound, setDraftOutbound] = useState(() => ({ ...(outbound || {}) }))
   const [showServices, setShowServices] = useState(false)
   const [dirty, setDirty] = useState(false)
 
   useEffect(() => {
     setDraftProjects({ ...(projects || {}) })
     setDraftServices({ ...(services || {}) })
+    setDraftOutbound({ ...(outbound || {}) })
     setDirty(false)
-  }, [projects, services])
+  }, [projects, services, outbound])
+
+  const operateKeys = keys.filter((key) => (draftProjects[key] || 'off') === 'operate')
 
   const setProject = (key, mode) => {
     setDraftProjects((prev) => {
@@ -197,11 +208,35 @@ function AgentPolicyEditor({ catalog, projects, services, level, busy, onSave })
       else next[key] = mode
       return next
     })
+    if (mode !== 'operate') {
+      setDraftOutbound((prev) => {
+        if (!prev[key]) return prev
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+    }
     setDirty(true)
   }
 
   const setService = (id, mode) => {
     setDraftServices((prev) => ({ ...prev, [id]: mode }))
+    setDirty(true)
+  }
+
+  const setOutboundChannel = (projectKey, channelId, mode, neverAuto, connected) => {
+    let nextMode = mode
+    if (!connected || (neverAuto && mode === 'auto')) nextMode = neverAuto && mode === 'auto' ? 'approve' : 'off'
+    if (!connected) nextMode = 'off'
+    setDraftOutbound((prev) => {
+      const row = { ...(prev[projectKey] || {}) }
+      if (nextMode === 'off') delete row[channelId]
+      else row[channelId] = nextMode
+      const next = { ...prev }
+      if (Object.keys(row).length === 0) delete next[projectKey]
+      else next[projectKey] = row
+      return next
+    })
     setDirty(true)
   }
 
@@ -211,8 +246,14 @@ function AgentPolicyEditor({ catalog, projects, services, level, busy, onSave })
   }, [onSave, level])
 
   const save = useCallback(
-    () => onSave({ projects: draftProjects, services: draftServices, confirm_projects: true }),
-    [onSave, draftProjects, draftServices],
+    () =>
+      onSave({
+        projects: draftProjects,
+        services: draftServices,
+        outbound: draftOutbound,
+        confirm_projects: true,
+      }),
+    [onSave, draftProjects, draftServices, draftOutbound],
   )
 
   return (
@@ -224,7 +265,10 @@ function AgentPolicyEditor({ catalog, projects, services, level, busy, onSave })
             Apply {level} preset to services
           </button>
         </div>
-        <p className="text-xs text-muted mb-2">Leave a project on Off to block tickets, GitHub, deploys, and GA for that key.</p>
+        <p className="text-xs text-muted mb-2">
+          Leave a project on Off to block tickets, GitHub, deploys, and GA for that key. Propose may
+          launch Cursor implement; Operate adds deploys and live publish.
+        </p>
         <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
           {keys.map((key) => (
             <li key={key} className="flex items-center justify-between gap-2 text-sm border border-border rounded-lg px-2 py-1.5">
@@ -239,6 +283,54 @@ function AgentPolicyEditor({ catalog, projects, services, level, busy, onSave })
           ))}
         </ul>
       </div>
+
+      {operateKeys.length > 0 ? (
+        <div>
+          <h4 className="text-sm font-medium mb-1">External communication</h4>
+          <p className="text-xs text-muted mb-2">
+            Default Off. For each Operate project, choose Off, Needs you, or Auto per channel. Email
+            is never Auto.
+          </p>
+          <ul className="space-y-3">
+            {operateKeys.map((projectKey) => (
+              <li key={projectKey} className="border border-border rounded-lg px-2.5 py-2">
+                <p className="text-xs font-semibold mb-2">
+                  <code>{projectKey}</code>
+                </p>
+                <ul className="space-y-1.5">
+                  {channelRows.map((row) => {
+                    const opts = OUTBOUND_MODE_OPTS.filter((o) => {
+                      if (!row.connected && o.value !== 'off') return false
+                      if (row.never_auto && o.value === 'auto') return false
+                      if (Array.isArray(row.modes) && !row.modes.includes(o.value)) return false
+                      return true
+                    })
+                    return (
+                      <li key={row.id} className="flex items-center justify-between gap-2 text-sm">
+                        <div className="min-w-0">
+                          <span className="font-medium">{row.label}</span>
+                          {!row.connected ? (
+                            <span className="block text-[11px] text-muted">Not connected yet</span>
+                          ) : null}
+                        </div>
+                        <PolicyModePicker
+                          ariaLabel={`${projectKey} ${row.label}`}
+                          value={(draftOutbound[projectKey] || {})[row.id] || 'off'}
+                          options={opts}
+                          onChange={(mode) =>
+                            setOutboundChannel(projectKey, row.id, mode, row.never_auto, row.connected)
+                          }
+                        />
+                      </li>
+                    )
+                  })}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       <div>
         <button
           type="button"
@@ -473,6 +565,7 @@ function ConnectForm({ levels, catalog, onDone, showToast }) {
           catalog={catalog}
           projects={Object.fromEntries(selectedProjects.map((k) => [k, level]))}
           services={{}}
+          outbound={{}}
           level={level}
           busy={busy}
           onSave={(payload) => {
@@ -938,9 +1031,13 @@ function AgentManager({ agentId, levels, catalog, onChanged, onRemoved, showToas
       />
 
       <AgentPolicyEditor
-        catalog={catalog}
+        catalog={{
+          ...(catalog || {}),
+          outbound_channels: agent.outbound_channels || catalog?.outbound_channels || [],
+        }}
         projects={agent.projects}
         services={agent.services}
+        outbound={agent.outbound}
         level={agent.level}
         busy={busy}
         onSave={(payload) => change(payload, `Access updated for ${agent.name}`)}

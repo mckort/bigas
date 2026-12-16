@@ -38,6 +38,24 @@ class ServiceDefinition:
     write_tools: FrozenSet[str]
     write_available: bool = True
     notes: str = ""
+    # When False, cockpit hides the row; mode is derived from access level / env.
+    tunable: bool = True
+
+
+# Live external communication (Operate projects). Default off.
+OUTBOUND_OFF = "off"
+OUTBOUND_APPROVE = "approve"
+OUTBOUND_AUTO = "auto"
+OUTBOUND_MODES = (OUTBOUND_OFF, OUTBOUND_APPROVE, OUTBOUND_AUTO)
+OUTBOUND_CHANNELS: Tuple[str, ...] = ("x", "discord", "devto", "email", "instagram")
+OUTBOUND_NEVER_AUTO: FrozenSet[str] = frozenset({"email"})
+OUTBOUND_CHANNEL_META: Dict[str, Dict[str, Any]] = {
+    "x": {"label": "X (Twitter)", "connected": True},
+    "discord": {"label": "Discord", "connected": True},
+    "devto": {"label": "Dev.to", "connected": True},
+    "email": {"label": "Email", "connected": True, "never_auto": True},
+    "instagram": {"label": "Instagram", "connected": False},
+}
 
 
 def _s(*names: str) -> FrozenSet[str]:
@@ -269,7 +287,8 @@ CATALOG: Dict[str, ServiceDefinition] = {
         _s(),
         _s("run_up_next", "update_ticket"),
         write_available=True,
-        notes="Moves cards into In Progress (AI) / Cursor cloud. Uses monthly Cursor cap.",
+        notes="Derived from Propose/Operate on the project (not owner-tunable). Uses monthly Cursor cap.",
+        tunable=False,
     ),
 }
 
@@ -308,6 +327,8 @@ def catalog_for_api() -> List[Dict[str, Any]]:
     out = []
     for sid in sorted(CATALOG):
         d = CATALOG[sid]
+        if not d.tunable:
+            continue
         tools = sorted(d.read_tools | d.write_tools)
         out.append(
             {
@@ -321,9 +342,30 @@ def catalog_for_api() -> List[Dict[str, Any]]:
                 "tools": tools,
                 "read_tools": sorted(d.read_tools),
                 "write_tools": sorted(d.write_tools),
+                "tunable": True,
             }
         )
     return out
+
+
+def outbound_catalog_for_api() -> List[Dict[str, Any]]:
+    """Channel rows for the External communication cockpit matrix."""
+    rows = []
+    for channel in OUTBOUND_CHANNELS:
+        meta = OUTBOUND_CHANNEL_META.get(channel) or {}
+        modes = list(OUTBOUND_MODES)
+        if channel in OUTBOUND_NEVER_AUTO or meta.get("never_auto"):
+            modes = [m for m in modes if m != OUTBOUND_AUTO]
+        rows.append(
+            {
+                "id": channel,
+                "label": meta.get("label") or channel,
+                "connected": bool(meta.get("connected", True)),
+                "never_auto": channel in OUTBOUND_NEVER_AUTO or bool(meta.get("never_auto")),
+                "modes": modes,
+            }
+        )
+    return rows
 
 
 def portfolio_keys_for_ui() -> List[str]:
@@ -405,11 +447,13 @@ def preset_services_for_level(level: str) -> Dict[str, str]:
         set_read("discord")  # side-effect flag still needs Write for posting
         if level == "operate":
             out["discord"] = SERVICE_WRITE
-            set_write("releases_hotfixes", "cursor_implement")
+            set_write("releases_hotfixes")
 
     if level == "look":
         out["discord"] = SERVICE_OFF
 
+    # Cursor implement is level-derived (Propose+), not a stored service toggle.
+    out["cursor_implement"] = SERVICE_OFF
     out["accounted"] = SERVICE_OFF
     return out
 
@@ -454,6 +498,57 @@ def normalize_project_map(raw: Any) -> Dict[str, str]:
             continue
         out[pk] = mode_s
     return out
+
+
+def normalize_outbound_map(raw: Any) -> Dict[str, Dict[str, str]]:
+    """Per-project outbound channel modes. Missing → off. Email never stores auto."""
+    if not raw or not isinstance(raw, dict):
+        return {}
+    out: Dict[str, Dict[str, str]] = {}
+    for key, channels in raw.items():
+        pk = normalize_project_key(key)
+        if not pk or not isinstance(channels, dict):
+            continue
+        row: Dict[str, str] = {}
+        for channel, mode in channels.items():
+            ch = str(channel or "").strip().lower()
+            mode_s = str(mode or "").strip().lower()
+            if ch not in OUTBOUND_CHANNELS or mode_s not in OUTBOUND_MODES:
+                continue
+            if ch in OUTBOUND_NEVER_AUTO and mode_s == OUTBOUND_AUTO:
+                mode_s = OUTBOUND_APPROVE
+            meta = OUTBOUND_CHANNEL_META.get(ch) or {}
+            if not meta.get("connected", True) and mode_s != OUTBOUND_OFF:
+                mode_s = OUTBOUND_OFF
+            if mode_s == OUTBOUND_OFF:
+                continue
+            row[ch] = mode_s
+        if row:
+            out[pk] = row
+    return out
+
+
+def outbound_mode(agent: Dict[str, Any], project_key: str, channel: str) -> str:
+    """Effective outbound mode for one project + channel (default off)."""
+    ch = (channel or "").strip().lower()
+    pk = normalize_project_key(project_key)
+    if not pk or ch not in OUTBOUND_CHANNELS:
+        return OUTBOUND_OFF
+    outbound = agent.get("outbound")
+    if not isinstance(outbound, dict):
+        return OUTBOUND_OFF
+    row = outbound.get(pk)
+    if not isinstance(row, dict):
+        return OUTBOUND_OFF
+    mode = str(row.get(ch) or OUTBOUND_OFF).strip().lower()
+    if mode not in OUTBOUND_MODES:
+        return OUTBOUND_OFF
+    if ch in OUTBOUND_NEVER_AUTO and mode == OUTBOUND_AUTO:
+        return OUTBOUND_APPROVE
+    meta = OUTBOUND_CHANNEL_META.get(ch) or {}
+    if not meta.get("connected", True):
+        return OUTBOUND_OFF
+    return mode
 
 
 def service_mode(agent: Dict[str, Any], service_id: str) -> str:
@@ -568,6 +663,24 @@ def discord_post_requested(arguments: Optional[Dict[str, Any]]) -> bool:
     return False
 
 
+def resolve_outbound_channel(tool: str, arguments: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Channel id for live outbound tools, or None when the tool is not outbound-gated."""
+    tool = (tool or "").strip()
+    args = arguments or {}
+    if tool == "publish_external_channel":
+        ch = str(args.get("channel") or "").strip().lower()
+        if ch in ("twitter", "x_twitter"):
+            return "x"
+        if ch in OUTBOUND_CHANNELS:
+            return ch
+        return "x" if not ch else None
+    if tool in ("list_board_recipients",):
+        return "email"
+    if discord_post_requested(args):
+        return "discord"
+    return None
+
+
 def project_mode(agent: Dict[str, Any], project_key: str) -> str:
     projects = agent.get("projects")
     if not isinstance(projects, dict):
@@ -619,14 +732,35 @@ def _cursor_implement_environment_ok() -> bool:
     return gateway_budget.check_cursor_implement_launch() is None
 
 
-def effective_cursor_implement_mode(agent: Dict[str, Any]) -> str:
-    """Resolved Cursor implement mode for gateway_whoami and policy (cap / module aware)."""
-    configured = service_mode(agent, "cursor_implement")
-    if configured != SERVICE_WRITE:
-        return configured
+def project_allows_cursor_implement(agent: Dict[str, Any], project_key: Optional[str] = None) -> bool:
+    """True when the project (or any allowed project) is Propose or Operate."""
+    if project_key:
+        mode = project_mode(agent, project_key)
+        return mode in ("propose", "operate")
+    projects = agent.get("projects")
+    if not isinstance(projects, dict) or not projects:
+        return False
+    return any(
+        str(m or "").strip().lower() in ("propose", "operate") for m in projects.values()
+    )
+
+
+def agent_may_cursor_implement(
+    agent: Dict[str, Any], *, project_key: Optional[str] = None
+) -> bool:
+    """Propose/Operate on the project plus development module, API key, and monthly cap."""
     if not _cursor_implement_environment_ok():
-        return SERVICE_OFF
-    return SERVICE_WRITE
+        return False
+    return project_allows_cursor_implement(agent, project_key)
+
+
+def effective_cursor_implement_mode(
+    agent: Dict[str, Any], *, project_key: Optional[str] = None
+) -> str:
+    """Resolved Cursor implement mode for gateway_whoami and policy (level + env aware)."""
+    if agent_may_cursor_implement(agent, project_key=project_key):
+        return SERVICE_WRITE
+    return SERVICE_OFF
 
 
 def ensure_outside_agent_may_enter_implement(*, issue_key: str) -> None:
@@ -636,15 +770,14 @@ def ensure_outside_agent_may_enter_implement(*, issue_key: str) -> None:
     agent = current_gateway_agent()
     if not is_outside_gateway_agent(agent):
         return
-    if effective_cursor_implement_mode(agent) != SERVICE_WRITE:
-        raise ValueError(
-            "Cursor implement is off for this outside agent. The owner must grant "
-            "Cursor implement on Write at Operate, enable the development module, "
-            "set CURSOR_API_KEY, and stay within the monthly Cursor run cap."
-        )
     from bigas.portfolio import project_key_from_issue_key
 
     pk = project_key_from_issue_key(issue_key)
+    if not agent_may_cursor_implement(agent, project_key=pk or None):
+        raise ValueError(
+            "Cursor implement needs Propose or Operate on this project, the development "
+            "module, CURSOR_API_KEY, and room under the monthly Cursor run cap."
+        )
     if pk and not repo_map().get(pk):
         raise ValueError(
             f"Portfolio project '{pk}' repository not configured in bigas.portfolio.yaml"

@@ -23,6 +23,16 @@ from bigas.gateway.tiers import (
 )
 
 _TRIGGER_DEPLOYMENT = "trigger_deployment"
+_OPERATE_DIRECT_TOOLS = frozenset(
+    {
+        "trigger_deployment",
+        "fix_failed_deployment",
+        "create_release_notes",
+        "cherry_pick_hotfix",
+    }
+)
+_DEPLOY_SITES_DIRECT = frozenset({"trigger_deployment", "fix_failed_deployment"})
+_RELEASES_DIRECT = frozenset({"create_release_notes", "cherry_pick_hotfix"})
 
 ALLOW = "allow"
 DENY = "deny"
@@ -41,7 +51,10 @@ LEVELS: Dict[str, Dict[str, Any]] = {
     },
     "propose": {
         "label": "Propose",
-        "summary": "Look, plus creates tickets, PRs and drafts you can review. Never deploys, sends or publishes.",
+        "summary": (
+            "Look, plus create and move cards, open PRs, and launch Cursor implement through merge. "
+            "Drafts X/email/Dev.to. Never deploys or live-publishes."
+        ),
         "run": {LOOK, PROPOSE},
         "hold": set(),
         "limits": {"calls_per_hour": 300, "proposals_per_day": 20, "approval_requests_per_day": 10},
@@ -49,8 +62,8 @@ LEVELS: Dict[str, Dict[str, Any]] = {
     "operate": {
         "label": "Operate",
         "summary": (
-            "Propose, plus deploy, release, or send on Operate projects with matching services on Write. "
-            "trigger_deployment runs directly when Deploy / sites is on Write; other Act tools wait for approval."
+            "Propose, plus deploy, release, and hotfix directly on Operate projects. "
+            "Live publish follows the External communication matrix (email never Auto)."
         ),
         "run": {LOOK, PROPOSE},
         "hold": {ACT},
@@ -141,16 +154,21 @@ def _any_project_allows_visible(agent: Dict[str, Any], tool: str, tier: str, all
     return False
 
 
-def trigger_deployment_runs_direct(
+def operate_act_runs_direct(
     agent: Dict[str, Any], tool: str, arguments: Optional[Dict[str, Any]] = None
 ) -> bool:
-    """True when Operate + deploy_sites Write may run trigger_deployment without approval."""
-    if (tool or "").strip() != _TRIGGER_DEPLOYMENT:
+    """True when Operate + matching service Write may run a deploy-family tool without approval."""
+    tool = (tool or "").strip()
+    if tool not in _OPERATE_DIRECT_TOOLS:
         return False
     if is_financial(tool):
         return False
-    if gw_services.service_mode(agent, "deploy_sites") != gw_services.SERVICE_WRITE:
-        return False
+    if tool in _DEPLOY_SITES_DIRECT:
+        if gw_services.service_mode(agent, "deploy_sites") != gw_services.SERVICE_WRITE:
+            return False
+    if tool in _RELEASES_DIRECT:
+        if gw_services.service_mode(agent, "releases_hotfixes") != gw_services.SERVICE_WRITE:
+            return False
     projects = agent.get("projects")
     if not isinstance(projects, dict) or not projects:
         return False
@@ -160,6 +178,15 @@ def trigger_deployment_runs_direct(
             return False
         return all(gw_services.project_mode(agent, pk) == "operate" for pk in keys)
     return any((m or "").lower() == "operate" for m in projects.values())
+
+
+def trigger_deployment_runs_direct(
+    agent: Dict[str, Any], tool: str, arguments: Optional[Dict[str, Any]] = None
+) -> bool:
+    """Backward-compatible alias: Operate + deploy_sites Write for trigger_deployment."""
+    if (tool or "").strip() != _TRIGGER_DEPLOYMENT:
+        return False
+    return operate_act_runs_direct(agent, tool, arguments)
 
 
 def effective_level_key(agent: Dict[str, Any], tool: str, arguments: Optional[Dict[str, Any]]) -> str:
@@ -192,10 +219,10 @@ def tool_visible(agent: Dict[str, Any], tool: str) -> bool:
         return False
     allow = list(agent.get("allow_tools") or [])
     safety_named = requires_safety_approval(tool) and allow and _matches(tool, allow)
-    deploy_direct = trigger_deployment_runs_direct(agent, tool, None)
-    if not _service_allows_tool(agent, tool) and not safety_named and not deploy_direct:
+    operate_direct = operate_act_runs_direct(agent, tool, None)
+    if not _service_allows_tool(agent, tool) and not safety_named and not operate_direct:
         return False
-    if deploy_direct:
+    if operate_direct:
         if _matches(tool, agent.get("deny_tools") or []):
             return False
         if allow and not _matches(tool, allow):
@@ -214,6 +241,99 @@ def tool_visible(agent: Dict[str, Any], tool: str) -> bool:
     if allow and not _matches(tool, allow):
         return False
     return True
+
+
+def _decide_outbound(
+    agent: Dict[str, Any],
+    tool: str,
+    arguments: Optional[Dict[str, Any]],
+    *,
+    tier: str,
+    name: str,
+    used: Optional[Dict[str, int]],
+) -> Optional[Decision]:
+    """Gate live publish / Discord post / email recipient tools via the outbound matrix.
+
+    Returns None when the call is not outbound-gated.
+    """
+    channel = gw_services.resolve_outbound_channel(tool, arguments)
+    if not channel:
+        return None
+    # Discord side-effect only: skip when the agent did not ask to post.
+    if channel == "discord" and tool != "publish_external_channel":
+        if not gw_services.discord_post_requested(arguments):
+            return None
+
+    keys, _ = gw_services.extract_project_keys(tool, arguments or {})
+    if not keys:
+        return Decision(
+            DENY,
+            tier,
+            f"{tool} needs a project_key, issue key, or repo for external communication.",
+            "project_unknown",
+        )
+
+    label = (gw_services.OUTBOUND_CHANNEL_META.get(channel) or {}).get("label") or channel
+    for pk in keys:
+        if gw_services.project_mode(agent, pk) != "operate":
+            return Decision(
+                DENY,
+                tier,
+                f"Live {label} on project '{pk}' needs Operate. "
+                f"Draft without publishing, or ask the owner to raise the project.",
+                "outbound_level_too_low",
+            )
+        mode = gw_services.outbound_mode(agent, pk, channel)
+        if mode == gw_services.OUTBOUND_OFF:
+            return Decision(
+                DENY,
+                tier,
+                f"{label} is Off for {name} on project '{pk}'. "
+                "The owner can set Needs you or Auto under External communication.",
+                "outbound_off",
+            )
+        if mode == gw_services.OUTBOUND_APPROVE or channel in gw_services.OUTBOUND_NEVER_AUTO:
+            limits = level_limits(agent)
+            used = used or {}
+            counters = _configured_counters(limits, ("calls_per_hour", "approval_requests_per_day"))
+            for key in counters:
+                cap = limits.get(key)
+                if cap is not None and used.get(key, 0) >= cap:
+                    return Decision(
+                        DENY,
+                        tier,
+                        f"{name} has used all {cap} {LIMIT_LABELS[key]}. The limit resets automatically.",
+                        "limit_reached",
+                    )
+            email_note = (
+                " Email is never Auto."
+                if channel in gw_services.OUTBOUND_NEVER_AUTO
+                else ""
+            )
+            return Decision(
+                HOLD,
+                tier,
+                f"{label} for project '{pk}' needs the owner's approval "
+                f"(External communication is Needs you).{email_note} "
+                "It runs once they approve; check with get_approval_status.",
+                "outbound_approve",
+                counters,
+            )
+        # auto
+        limits = level_limits(agent)
+        used = used or {}
+        counters = _configured_counters(limits, ("calls_per_hour",))
+        for key in counters:
+            cap = limits.get(key)
+            if cap is not None and used.get(key, 0) >= cap:
+                return Decision(
+                    DENY,
+                    tier,
+                    f"{name} has used all {cap} {LIMIT_LABELS[key]}. The limit resets automatically.",
+                    "limit_reached",
+                )
+        return Decision(ALLOW, tier, counters=counters)
+    return None
 
 
 def decide(
@@ -264,34 +384,25 @@ def decide(
             "service_off",
         )
 
-    if gw_services.discord_post_requested(arguments):
-        discord_mode = gw_services.service_mode(agent, "discord")
-        if discord_mode != gw_services.SERVICE_WRITE:
-            return Decision(
-                DENY,
-                tier,
-                f"Discord posting is off for {name}; run the report without post_to_discord.",
-                "discord_off",
-            )
-
     if tool == "update_ticket" and gw_services.update_ticket_targets_implement(arguments):
-        if gw_services.effective_cursor_implement_mode(agent) != gw_services.SERVICE_WRITE:
+        keys, _ = gw_services.extract_project_keys(tool, arguments)
+        pk = keys[0] if keys else None
+        if not gw_services.agent_may_cursor_implement(agent, project_key=pk):
             return Decision(
                 DENY,
                 tier,
-                f"Moving cards into {gw_services.IMPLEMENT_COLUMN} needs Cursor implement on Write "
-                f"for {name} (Operate level, development module, CURSOR_API_KEY, and monthly cap).",
+                f"Moving cards into {gw_services.IMPLEMENT_COLUMN} needs Propose or Operate "
+                f"on the project for {name} (development module, CURSOR_API_KEY, and monthly cap).",
                 "cursor_implement_off",
             )
-        keys, _ = gw_services.extract_project_keys(tool, arguments)
         from bigas.portfolio import repo_map
 
-        for pk in keys:
-            if pk and not repo_map().get(pk):
+        for project in keys:
+            if project and not repo_map().get(project):
                 return Decision(
                     DENY,
                     tier,
-                    f"Portfolio project '{pk}' repository not configured in bigas.portfolio.yaml.",
+                    f"Portfolio project '{project}' repository not configured in bigas.portfolio.yaml.",
                     "portfolio_repo_missing",
                 )
 
@@ -349,7 +460,11 @@ def decide(
             "service_read_only",
         )
 
-    if trigger_deployment_runs_direct(agent, tool, arguments):
+    outbound = _decide_outbound(agent, tool, arguments, tier=tier, name=name, used=used)
+    if outbound is not None:
+        return outbound
+
+    if operate_act_runs_direct(agent, tool, arguments):
         limits = level_limits(agent)
         used = used or {}
         counters = _configured_counters(limits, ("calls_per_hour",))
