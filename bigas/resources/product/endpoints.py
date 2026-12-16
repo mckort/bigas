@@ -284,7 +284,7 @@ def ship_project_release():
     under needs_mark_released.
 
     Request JSON:
-      { "project_key": "MYL", "fix_version": "0.12.0", "target_ref": "main", "deploy": true }
+      { "project_key": "ACME", "fix_version": "0.12.0", "target_ref": "main", "deploy": true }
     """
     data = request.json or {}
     is_valid, error_msg = validate_request_data(
@@ -328,7 +328,7 @@ def mark_project_release_released():
     Deploy of main alone does not close a board cut.
 
     Request JSON:
-      { "project_key": "MYL", "fix_version": "0.12.0", "target_ref": "main" }
+      { "project_key": "ACME", "fix_version": "0.12.0", "target_ref": "main" }
     """
     data = request.json or {}
     is_valid, error_msg = validate_request_data(
