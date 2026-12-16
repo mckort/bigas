@@ -1049,7 +1049,7 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
     scoped_auto = {
         t: scoped_auto_kind(t)
         for t in visible
-        if scoped_auto_kind(t) and policy.tool_visible(agent, t)
+        if scoped_auto_kind(t)
     }
     limits = policy.level_limits(agent)
     used = _used(agent)

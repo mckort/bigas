@@ -268,3 +268,188 @@ def test_fix_failed_deployment_still_safety_gated():
     d = policy.decide(agent, "fix_failed_deployment", arguments={"project_key": "BIG"})
     assert d.outcome == policy.HOLD
     assert d.code == "approval_required_safety_tier"
+
+
+def test_autofix_rejects_repo_outside_portfolio():
+    agent = _agent("propose")
+    ok, reason = evaluate_autofix_pr_auto_run(
+        agent,
+        {"project_key": "BIG", "repo": "evil/not-in-portfolio", "pr_number": 9},
+    )
+    assert ok is False
+    assert "portfolio" in reason
+
+    decision = gw.check(
+        agent,
+        "autofix_pr",
+        arguments={"project_key": "BIG", "repo": "evil/not-in-portfolio", "pr_number": 9},
+    )
+    assert decision.outcome == policy.HOLD
+    assert decision.code == "approval_required_autofix"
+
+
+def test_autofix_rejects_project_key_that_does_not_match_pr_repo():
+    agent = _agent("propose")
+    ok, reason = evaluate_autofix_pr_auto_run(
+        agent,
+        {"project_key": "BIG", "pr_url": "https://github.com/mckort/roadpal/pull/9"},
+    )
+    assert ok is False
+    assert "does not match" in reason
+
+
+def test_autofix_denies_when_repo_project_is_off():
+    agent = _agent("propose", projects={"BIG": "propose", "WAYW": "off"})
+    ok, reason = evaluate_autofix_pr_auto_run(
+        agent,
+        {"project_key": "BIG", "repo": "mckort/roadpal", "pr_number": 9},
+    )
+    assert ok is False
+    assert "not authorized" in reason
+
+
+def test_autofix_denies_when_repo_project_is_look():
+    agent = _agent("propose", projects={"BIG": "propose", "WAYW": "look"})
+    ok, reason = evaluate_autofix_pr_auto_run(
+        agent,
+        {"project_key": "BIG", "repo": "mckort/roadpal", "pr_number": 9},
+    )
+    assert ok is False
+    assert "Propose" in reason
+
+
+def test_empty_autofix_auto_bases_disables_scoped_auto(monkeypatch):
+    from bigas.gateway.autofix_policy import base_branch_auto_allowed
+    from bigas.portfolio import autofix_auto_bases_for_repo, reload_portfolio_config
+
+    monkeypatch.setenv(
+        "BIGAS_PORTFOLIO_CONFIG",
+        "projects:\n"
+        "  - key: BIG\n"
+        "    repo: mckort/bigas\n"
+        "    branch: main\n"
+        "    autofix_auto_bases: []\n",
+    )
+    reload_portfolio_config()
+    assert autofix_auto_bases_for_repo("mckort/bigas") == []
+    assert base_branch_auto_allowed("mckort/bigas", "develop") is False
+
+    monkeypatch.setenv(
+        "BIGAS_PORTFOLIO_CONFIG",
+        "projects:\n"
+        "  - key: BIG\n"
+        "    repo: mckort/bigas\n"
+        "    branch: main\n"
+        "    autofix_auto_bases: [' ', '']\n",
+    )
+    reload_portfolio_config()
+    assert autofix_auto_bases_for_repo("mckort/bigas") == []
+
+    monkeypatch.setenv(
+        "BIGAS_PORTFOLIO_CONFIG",
+        "projects:\n"
+        "  - key: BIG\n"
+        "    repo: mckort/bigas\n"
+        "    branch: main\n",
+    )
+    reload_portfolio_config()
+    assert autofix_auto_bases_for_repo("mckort/bigas") == ["develop", "staging-*"]
+
+
+def test_base_branch_match_is_case_sensitive():
+    from bigas.gateway.autofix_policy import base_branch_auto_allowed
+
+    assert base_branch_auto_allowed("mckort/bigas", "develop") is True
+    assert base_branch_auto_allowed("mckort/bigas", "Develop") is False
+    assert base_branch_auto_allowed("mckort/bigas", "staging-qa") is True
+
+
+def test_find_pipeline_ticket_does_not_match_pr_number_prefix():
+    store = get_ticket_store()
+    board = store.create_board("u1", name="Big", project_key="BIG")
+    other = store.create_ticket(
+        board["board_id"],
+        title="Later PR",
+        status="In Progress (AI)",
+        description=(
+            "Notes https://github.com/mckort/bigas/pull/10 "
+            "and https://github.com/McKort/Bigas/pull/123"
+        ),
+        user_id="u1",
+    )
+    exact = store.create_ticket(
+        board["board_id"],
+        title="First PR",
+        status="In Progress (AI)",
+        description="Linked https://github.com/mckort/bigas/pull/1",
+        user_id="u1",
+    )
+    from bigas.gateway.autofix_policy import find_pipeline_ticket_for_pr
+
+    assert (
+        find_pipeline_ticket_for_pr(
+            "https://github.com/mckort/bigas/pull/1",
+            project_keys=["BIG"],
+        ).get("ticket_id")
+        == exact["ticket_id"]
+    )
+    found_ten = find_pipeline_ticket_for_pr(
+        "https://github.com/mckort/bigas/pull/10/",
+        project_keys=["BIG"],
+    )
+    assert found_ten and found_ten.get("ticket_id") == other["ticket_id"]
+    assert (
+        find_pipeline_ticket_for_pr(
+            "https://github.com/mckort/bigas/pull/12",
+            project_keys=["BIG"],
+        )
+        is None
+    )
+
+
+def test_cooldown_missing_timestamp_blocks(monkeypatch):
+    state = {"message": "BIG-351: [bigas-autofix] fix review", "committed_at": None}
+
+    class _GitHub:
+        def __init__(self, token):
+            self.token = token
+
+        def count_autofix_rounds(self, owner, name, pr_number):
+            return 0, 0
+
+        def get_pr_head_commit_meta(self, owner, name, pr_number):
+            return "abc", state["message"], state["committed_at"]
+
+    monkeypatch.setattr(
+        "bigas.resources.cto.pr_review.github_client.GitHubPRCommentClient",
+        _GitHub,
+    )
+    monkeypatch.setenv("BIGAS_CTO_AUTOFIX_COOLDOWN_SECONDS", "600")
+    from bigas.gateway.autofix_policy import autofix_loop_or_cooldown_blocks
+
+    assert autofix_loop_or_cooldown_blocks("mckort/bigas", 9, force=False) is True
+    state["committed_at"] = "not-a-timestamp"
+    assert autofix_loop_or_cooldown_blocks("mckort/bigas", 9, force=False) is True
+    state["message"] = "BIG-351: regular commit"
+    state["committed_at"] = None
+    assert autofix_loop_or_cooldown_blocks("mckort/bigas", 9, force=False) is False
+
+
+def test_ensure_pipeline_pr_label_warns_on_http_error(caplog, monkeypatch):
+    import logging
+
+    import requests
+
+    from bigas.github_refs import ensure_pipeline_pr_label
+
+    class _Resp:
+        status_code = 422
+
+        def raise_for_status(self):
+            raise requests.HTTPError("422 Client Error")
+
+    monkeypatch.setattr("requests.post", lambda *args, **kwargs: _Resp())
+    with caplog.at_level(logging.WARNING):
+        ensure_pipeline_pr_label(repo="mckort/bigas", pr_number=9, github_token="t")
+    assert "bigas-pipeline" in caplog.text
+    assert "mckort/bigas#9" in caplog.text

@@ -112,7 +112,7 @@ def ensure_pipeline_pr_label(
         import requests
 
         url = f"https://api.github.com/repos/{owner}/{name}/issues/{pr_number}/labels"
-        requests.post(
+        resp = requests.post(
             url,
             headers={
                 "Authorization": f"Bearer {token}",
@@ -122,6 +122,7 @@ def ensure_pipeline_pr_label(
             json=[PIPELINE_PR_LABEL],
             timeout=30,
         )
+        resp.raise_for_status()
     except Exception:
         logging.getLogger(__name__).warning(
             "Could not add %s label to %s#%s",

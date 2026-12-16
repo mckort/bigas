@@ -144,7 +144,11 @@ DEFAULT_AUTOFIX_AUTO_BASES: Tuple[str, ...] = ("develop", "staging-*")
 
 
 def autofix_auto_bases_for_repo(repo: str) -> List[str]:
-    """Whitelist of base branches that allow gateway auto-run for ``autofix_pr``."""
+    """Whitelist of base branches that allow gateway auto-run for ``autofix_pr``.
+
+    An explicit list on the matching portfolio row is returned as configured,
+    including an empty list (scoped auto-run disabled for that repo).
+    """
     wanted = (repo or "").strip().lower()
     if wanted:
         for row in _projects_raw():
@@ -152,9 +156,7 @@ def autofix_auto_bases_for_repo(repo: str) -> List[str]:
             if mapped.lower() == wanted:
                 bases = row.get("autofix_auto_bases")
                 if isinstance(bases, list):
-                    parsed = [str(b).strip() for b in bases if str(b).strip()]
-                    if parsed:
-                        return parsed
+                    return [str(b).strip() for b in bases if str(b).strip()]
                 break
     return list(DEFAULT_AUTOFIX_AUTO_BASES)
 

@@ -4,10 +4,10 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime, timezone
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from typing import Any, Dict, List, Optional, Tuple
 
-from bigas.github_refs import PIPELINE_PR_LABEL, is_owner_repo, resolve_repo_and_pr
+from bigas.github_refs import GITHUB_PR_RE, PIPELINE_PR_LABEL, is_owner_repo, resolve_repo_and_pr
 from bigas.gateway import services as gw_services
 from bigas.portfolio import autofix_auto_bases_for_repo, repo_map
 from bigas.tickets.constants import columns_for_board, resolve_column_status
@@ -60,6 +60,29 @@ def _status_at_or_after_implement(status: str, *, project_key: str) -> bool:
         return False
 
 
+def _pr_identity(url: str) -> Optional[Tuple[str, int]]:
+    match = GITHUB_PR_RE.search(_normalize_pr_url(url))
+    if not match:
+        return None
+    return f"{match.group(1)}/{match.group(2)}".lower(), int(match.group(3))
+
+
+def _description_links_pr(desc: str, wanted_url: str) -> bool:
+    """True when ``desc`` links this PR, not a longer number that shares its prefix."""
+    wanted_norm = _normalize_pr_url(wanted_url)
+    wanted_ref = _pr_identity(wanted_url)
+    if wanted_ref is None and not wanted_norm:
+        return False
+    for match in GITHUB_PR_RE.finditer(desc or ""):
+        found_ref = (f"{match.group(1)}/{match.group(2)}".lower(), int(match.group(3)))
+        found_url = _normalize_pr_url(match.group(0))
+        if wanted_ref is not None and found_ref == wanted_ref:
+            return True
+        if wanted_norm and found_url == wanted_norm:
+            return True
+    return False
+
+
 def find_pipeline_ticket_for_pr(
     pr_url: str,
     *,
@@ -81,8 +104,8 @@ def find_pipeline_ticket_for_pr(
             if review_url and review_url == wanted:
                 if _status_at_or_after_implement(ticket.get("status") or "", project_key=pk):
                     return ticket
-            desc = ticket.get("description") or ""
-            if wanted in desc and _status_at_or_after_implement(
+            desc = str(ticket.get("description") or "")
+            if _description_links_pr(desc, wanted) and _status_at_or_after_implement(
                 ticket.get("status") or "", project_key=pk
             ):
                 return ticket
@@ -94,7 +117,7 @@ def base_branch_auto_allowed(repo: str, base_ref: str) -> bool:
     if not ref:
         return False
     patterns = autofix_auto_bases_for_repo(repo)
-    return any(fnmatch(ref, pattern) for pattern in patterns)
+    return any(fnmatchcase(ref, pattern) for pattern in patterns)
 
 
 def _pr_label_names(pr: Dict[str, Any]) -> List[str]:
@@ -151,7 +174,8 @@ def autofix_loop_or_cooldown_blocks(repo: str, pr_number: int, *, force: bool) -
         cooldown = autofix_cooldown_seconds()
         if cooldown > 0 and latest_commit_is_autofix(head_message or ""):
             age = _age_seconds_since(committed_at)
-            if age is not None and age < cooldown:
+            # Missing or unparseable commit time cannot prove the cooldown elapsed.
+            if age is None or age < cooldown:
                 return True
     except Exception:
         logger.warning(
@@ -181,11 +205,16 @@ def evaluate_autofix_pr_auto_run(
     if not is_owner_repo(repo) or pr_number is None:
         return False, "repo and pr_number (or pr_url) are required"
 
-    project_keys, _hint = gw_services.extract_project_keys("autofix_pr", args)
-    if not project_keys:
-        project_keys = _repo_project_keys(repo)
-    if not project_keys:
+    explicit_keys, _hint = gw_services.extract_project_keys("autofix_pr", args)
+    repo_keys = _repo_project_keys(repo)
+    if not repo_keys:
         return False, "repository is not in the agent portfolio"
+    if explicit_keys:
+        repo_key_set = {(key or "").strip().upper() for key in repo_keys}
+        if not any((key or "").strip().upper() in repo_key_set for key in explicit_keys):
+            return False, "project_key does not match this repository"
+    # Authorize against the portfolio project that owns ``repo``, not a caller hint.
+    project_keys = repo_keys
 
     modes = [
         gw_services.project_mode(agent, pk)
