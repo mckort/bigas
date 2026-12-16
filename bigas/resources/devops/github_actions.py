@@ -731,9 +731,12 @@ class GitHubActionsClient:
         data = resp.json() if resp.text else {}
         text = (comment or "").strip()
         if text:
-            issues_url = f"https://api.github.com/repos/{owner}/{repo}/issues/{int(pr_number)}"
+            # Pull-request comments are created on the issue comments collection.
+            comments_url = (
+                f"https://api.github.com/repos/{owner}/{repo}/issues/{int(pr_number)}/comments"
+            )
             comment_resp = requests.post(
-                issues_url,
+                comments_url,
                 headers=self._headers,
                 json={"body": text},
                 timeout=30,
