@@ -102,6 +102,7 @@ function formatSignedOff(kr) {
 }
 
 function formatProgressPointAt(at) {
+  if (!at) return ''
   const when = new Date(at)
   if (Number.isNaN(when.getTime())) return String(at || '')
   return `${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
@@ -246,13 +247,13 @@ function KeyResultPanel({ objective, kr, user, onClose, onReload, onShowOnBoard 
                 {[...kr.progress_history].reverse().map((point, index) => (
                   <li
                     key={`${point.at || 'at'}-${point.value}-${index}`}
-                    className="flex items-baseline justify-between gap-3 text-sm"
+                    className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-sm min-w-0"
                   >
-                    <span className="text-muted text-[11px] font-mono shrink-0">
+                    <span className="text-muted text-[11px] font-mono min-w-0 break-words">
                       {formatProgressPointAt(point.at)}
                     </span>
-                    <span className="font-medium tabular-nums">{point.value}</span>
-                    <span className="text-[11px] text-muted shrink-0">
+                    <span className="font-medium tabular-nums min-w-0 break-all">{point.value}</span>
+                    <span className="text-[11px] text-muted min-w-0">
                       {point.source || '—'}
                     </span>
                   </li>
