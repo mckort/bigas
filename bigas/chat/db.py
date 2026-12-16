@@ -255,6 +255,30 @@ class MemoryChatStore:
             self._s.thread_put(thread_id, thread)
         return dict(thread)
 
+    def ensure_thread(
+        self,
+        thread_id: str,
+        *,
+        user_id: str = "gateway",
+        agent_id: str = "",
+    ) -> Dict[str, Any]:
+        """Return an existing thread or create one with a fixed ``thread_id``."""
+        existing = self.get_thread(thread_id)
+        if existing:
+            return existing
+        now = _utcnow_iso()
+        thread = {
+            "thread_id": thread_id,
+            "user_id": user_id,
+            "agent_id": agent_id or user_id,
+            "created_at": now,
+            "updated_at": now,
+            "message_count": 0,
+        }
+        with self._lock:
+            self._s.thread_put(thread_id, thread)
+        return dict(thread)
+
     def list_threads(self, user_id: str) -> List[Dict[str, Any]]:
         with self._lock:
             threads = [t for t in self._s.thread_values() if t.get("user_id") == user_id]
@@ -595,6 +619,29 @@ class FirestoreChatStore:
             "thread_id": thread_id,
             "user_id": user_id,
             "agent_id": agent_id,
+            "created_at": now,
+            "updated_at": now,
+            "message_count": 0,
+        }
+        self._threads.document(thread_id).set(thread)
+        return thread
+
+    def ensure_thread(
+        self,
+        thread_id: str,
+        *,
+        user_id: str = "gateway",
+        agent_id: str = "",
+    ) -> Dict[str, Any]:
+        """Return an existing thread or create one with a fixed ``thread_id``."""
+        existing = self.get_thread(thread_id)
+        if existing:
+            return existing
+        now = _utcnow_iso()
+        thread = {
+            "thread_id": thread_id,
+            "user_id": user_id,
+            "agent_id": agent_id or user_id,
             "created_at": now,
             "updated_at": now,
             "message_count": 0,

@@ -24,6 +24,10 @@ tools:
 - get_deployment_status
 - check_deployment_risk
 - check_website_health
+- prepare_deploy
+- get_deploy_risk_report
+- confirm_deploy
+- cancel_deploy
 - trigger_deployment
 - fix_failed_deployment
 - get_cloudflare_crawler_policy

@@ -2175,6 +2175,13 @@ def continue_after_main_ready(
                 "summary": "Cut tickets are not on main; deploy skipped.",
             }
 
+        release_pr_number = None
+        if thread_id:
+            prep_poll = pending_prepare_poll(thread_id, key)
+            if prep_poll:
+                raw_pr = prep_poll.get("pr_number")
+                if raw_pr:
+                    release_pr_number = int(raw_pr)
         pending = {
             "kind": "prepare",
             "project_key": key,
@@ -2182,6 +2189,7 @@ def continue_after_main_ready(
             "risk_level": risk_level,
             "repo": risk.get("repo"),
             "head_ref": risk.get("head_ref") or ship_ref,
+            "release_pr_number": release_pr_number,
             "risk": risk,
             "open_ticket_keys": [t.get("key") for t in open_tickets if t.get("key")],
             "missing_from_git": [t.get("key") for t in missing if t.get("key")],

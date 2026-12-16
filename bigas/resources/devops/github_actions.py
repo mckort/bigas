@@ -707,6 +707,41 @@ class GitHubActionsClient:
         resp.raise_for_status()
         return resp.json() or {}
 
+    def close_pull_request(
+        self,
+        owner: str,
+        repo: str,
+        pr_number: int,
+        *,
+        comment: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Close an open pull request. Optional comment on the PR thread."""
+        url = f"https://api.github.com/repos/{owner}/{repo}/pulls/{int(pr_number)}"
+        resp = requests.patch(
+            url,
+            headers=self._headers,
+            json={"state": "closed"},
+            timeout=30,
+        )
+        if resp.status_code in (401, 403):
+            raise GitHubActionsError(
+                f"GitHub auth failed ({resp.status_code}): {_github_error_detail(resp)}"
+            )
+        resp.raise_for_status()
+        data = resp.json() if resp.text else {}
+        text = (comment or "").strip()
+        if text:
+            issues_url = f"https://api.github.com/repos/{owner}/{repo}/issues/{int(pr_number)}"
+            comment_resp = requests.post(
+                issues_url,
+                headers=self._headers,
+                json={"body": text},
+                timeout=30,
+            )
+            if comment_resp.status_code not in (401, 403):
+                comment_resp.raise_for_status()
+        return data if isinstance(data, dict) else {}
+
     def get_file_text(self, owner: str, repo: str, path: str, ref: str) -> Optional[str]:
         """Text of ``path`` at ``ref``, or None when the file does not exist there."""
         import base64

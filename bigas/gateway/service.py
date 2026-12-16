@@ -1062,13 +1062,17 @@ def whoami(agent: Dict[str, Any], tool_names: List[str]) -> Dict[str, Any]:
 
     tips = working_agreement_tips(intent_arg=INTENT_ARG)
     if irreversible or financial:
-        if (
-            "trigger_deployment" in groups["runs"]
-            and policy.trigger_deployment_runs_direct(agent, "trigger_deployment", None)
+        direct_deploy = policy.trigger_deployment_runs_direct(agent, "trigger_deployment", None)
+        direct_release = policy.operate_release_deploy_runs_direct(
+            agent, "prepare_deploy", None
+        )
+        if ("trigger_deployment" in groups["runs"] and direct_deploy) or (
+            "prepare_deploy" in groups["runs"] and direct_release
         ):
             tips.append(
-                "trigger_deployment runs directly on Operate projects when Deploy / sites is on Write. "
-                "Other irreversible and financial tools still need owner approval."
+                "trigger_deployment and prepare_deploy / confirm_deploy run directly on Operate "
+                "projects when Deploy / sites is on Write. Other irreversible and financial tools "
+                "still need owner approval."
             )
         else:
             tips.append(
