@@ -13,7 +13,6 @@ from bigas.resources.devops.service import (
     check_website_health,
     create_github_pr,
     fetch_github_action_logs,
-    get_commit_diff,
     get_deployment_status,
     trigger_deployment,
 )
@@ -39,15 +38,31 @@ logger = logging.getLogger(__name__)
 
 
 def _gateway_outside_agent_id() -> str:
+    """Outside-agent id, or the owner id when the gateway credential is an owner token.
+
+    Policy allows owner credentials to call these tools. Rejecting them here
+    turned a permitted call into HTTP 400.
+    """
     from bigas.tickets.claims import current_gateway_agent, is_outside_gateway_agent
 
     agent = current_gateway_agent()
-    if not is_outside_gateway_agent(agent):
-        raise DevOpsError("prepare_deploy and related tools require an outside agent gateway token.")
-    aid = (agent.get("id") or "").strip()
+    kind = str(agent.get("kind") or "").strip().lower() if isinstance(agent, dict) else ""
+    if not is_outside_gateway_agent(agent) and kind != "owner":
+        raise DevOpsError(
+            "prepare_deploy and related tools require an outside agent or owner gateway token."
+        )
+    aid = (agent.get("id") or "").strip() if isinstance(agent, dict) else ""
     if not aid:
-        raise DevOpsError("Could not resolve outside agent identity.")
+        raise DevOpsError("Could not resolve gateway agent identity.")
     return aid
+
+
+def _required_project_key(data: Dict[str, Any]) -> str:
+    """Return a stripped project key, or empty when the JSON value is missing or not a string."""
+    raw = data.get("project_key") if isinstance(data, dict) else None
+    if isinstance(raw, str):
+        return raw.strip()
+    return ""
 
 # Hotfix PRs ship full file contents (e.g. README ~100KB+). Keep marketing's
 # 10KB default elsewhere; only this endpoint needs the larger ceiling.
@@ -126,7 +141,8 @@ def prepare_deploy_endpoint():
     """
     Versioned prepare deploy: merge staging-x.y.z onto main, then risk-check.
 
-    Outside agents only (Operate on project, Deploy / sites Write). Request JSON:
+    Outside agents (Operate on the project, Deploy / sites Write) or an owner gateway token.
+    Request JSON:
       {"project_key": "ACME", "version": "0.12.0"}  # version optional (default board release)
     """
     from bigas.resources.devops.gateway_release import (
@@ -135,8 +151,8 @@ def prepare_deploy_endpoint():
     )
 
     data = request.json or {}
-    project_key = data.get("project_key")
-    if not (project_key or "").strip():
+    project_key = _required_project_key(data)
+    if not project_key:
         return jsonify({"error": "project_key is required"}), 400
     try:
         result = gateway_prepare_deploy(
@@ -166,8 +182,8 @@ def get_deploy_risk_report_endpoint():
     )
 
     data = request.json or {}
-    project_key = data.get("project_key")
-    if not (project_key or "").strip():
+    project_key = _required_project_key(data)
+    if not project_key:
         return jsonify({"error": "project_key is required"}), 400
     pr_raw = data.get("release_pr_number")
     pr_number = None
@@ -204,8 +220,8 @@ def confirm_deploy_endpoint():
     )
 
     data = request.json or {}
-    project_key = data.get("project_key")
-    if not (project_key or "").strip():
+    project_key = _required_project_key(data)
+    if not project_key:
         return jsonify({"error": "project_key is required"}), 400
     pr_raw = data.get("release_pr_number")
     pr_number = None
@@ -242,8 +258,8 @@ def cancel_deploy_endpoint():
     )
 
     data = request.json or {}
-    project_key = data.get("project_key")
-    if not (project_key or "").strip():
+    project_key = _required_project_key(data)
+    if not project_key:
         return jsonify({"error": "project_key is required"}), 400
     pr_raw = data.get("release_pr_number")
     pr_number = None

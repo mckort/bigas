@@ -6,6 +6,7 @@ import pytest
 from bigas.gateway import policy
 from bigas.gateway import services as gw_services
 from bigas.resources.devops.gateway_release import (
+    GatewayReleaseError,
     gateway_cancel_deploy,
     gateway_confirm_deploy,
     gateway_get_deploy_risk_report,
@@ -154,3 +155,384 @@ def test_gateway_prepare_deploy_uses_prepare_pipeline(monkeypatch):
     out = gateway_prepare_deploy(agent_id="agent-1", project_key="VFA", version="0.2.0")
     assert out["status"] == "awaiting_confirm"
     assert calls and calls[0]["project_key"] == "VFA"
+
+
+def test_close_pull_request_posts_comment_on_comments_endpoint(monkeypatch):
+    import requests
+
+    from bigas.resources.devops.github_actions import GitHubActionsClient
+
+    calls = []
+
+    class _Resp:
+        def __init__(self, status_code=200, payload=None):
+            self.status_code = status_code
+            self.text = "{}"
+            self._payload = payload or {"state": "closed", "number": 12}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise requests.HTTPError(f"status {self.status_code}")
+
+        def json(self):
+            return self._payload
+
+    def _patch(url, headers=None, json=None, timeout=None):
+        calls.append(("patch", url, json))
+        return _Resp()
+
+    def _post(url, headers=None, json=None, timeout=None):
+        calls.append(("post", url, json))
+        return _Resp(status_code=201, payload={"id": 1})
+
+    monkeypatch.setattr("bigas.resources.devops.github_actions.requests.patch", _patch)
+    monkeypatch.setattr("bigas.resources.devops.github_actions.requests.post", _post)
+
+    GitHubActionsClient("tok").close_pull_request("acme", "web", 12, comment="stop")
+    assert calls[0] == (
+        "patch",
+        "https://api.github.com/repos/acme/web/pulls/12",
+        {"state": "closed"},
+    )
+    assert calls[1] == (
+        "post",
+        "https://api.github.com/repos/acme/web/issues/12/comments",
+        {"body": "stop"},
+    )
+
+
+def test_close_pull_request_comment_error_raises(monkeypatch):
+    import requests
+
+    from bigas.resources.devops.github_actions import GitHubActionsClient
+
+    class _Resp:
+        def __init__(self, status_code):
+            self.status_code = status_code
+            self.text = ""
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise requests.HTTPError(f"status {self.status_code}")
+
+        def json(self):
+            return {"state": "closed"}
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.github_actions.requests.patch",
+        lambda *args, **kwargs: _Resp(200),
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.github_actions.requests.post",
+        lambda *args, **kwargs: _Resp(404),
+    )
+    with pytest.raises(requests.HTTPError):
+        GitHubActionsClient("tok").close_pull_request("acme", "web", 12, comment="stop")
+
+
+def _refuse_restart(**kwargs):
+    raise AssertionError("prepare pipeline restarted")
+
+
+def test_gateway_prepare_deploy_finished_poll_returns_risk(monkeypatch):
+    monkeypatch.setattr("bigas.resources.devops.prepare.run_prepare_deploy", _refuse_restart)
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.pending_prepare_poll",
+        lambda thread_id, project_key=None: {
+            "pr_number": 9,
+            "pr_url": "https://example.test/pull/9",
+            "head_branch": "staging-0.2.0",
+            "base_branch": "main",
+        },
+    )
+
+    def _followup(thread_id, project_key=None):
+        from bigas.resources.devops import pipeline as pipe
+
+        pipe._set_pending(
+            thread_id,
+            {
+                "kind": "prepare",
+                "project_key": "VFA",
+                "version": "0.2.0",
+                "release_pr_number": 9,
+                "risk": {
+                    "risk_level": "low",
+                    "summary": "2 files changed.",
+                    "total_files_changed": 2,
+                },
+            },
+            project_key="VFA",
+        )
+        return {"status": "complete", "active": False, "summary": "ready to ship"}
+
+    monkeypatch.setattr("bigas.resources.devops.prepare.poll_prepare_followup", _followup)
+    out = gateway_prepare_deploy(agent_id="poll-done", project_key="VFA", version="0.2.0")
+    assert out["status"] == "awaiting_confirm"
+    assert out["summary"] == "ready to ship"
+    assert out["release_pr_number"] == 9
+    assert out["risk_level"] == "low"
+
+
+def test_gateway_prepare_deploy_failed_poll_does_not_restart(monkeypatch):
+    monkeypatch.setattr("bigas.resources.devops.prepare.run_prepare_deploy", _refuse_restart)
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.pending_prepare_poll",
+        lambda *args, **kwargs: {"pr_number": 9},
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.poll_prepare_followup",
+        lambda *args, **kwargs: {
+            "status": "complete",
+            "active": False,
+            "summary": "Autofix failed",
+        },
+    )
+    with pytest.raises(GatewayReleaseError, match="Autofix failed"):
+        gateway_prepare_deploy(agent_id="poll-fail", project_key="VFA", version="0.2.0")
+
+
+def test_gateway_prepare_deploy_failed_poll_without_summary(monkeypatch):
+    monkeypatch.setattr("bigas.resources.devops.prepare.run_prepare_deploy", _refuse_restart)
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.pending_prepare_poll",
+        lambda *args, **kwargs: {"pr_number": 9},
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.poll_prepare_followup",
+        lambda *args, **kwargs: {"status": "complete", "active": False},
+    )
+    with pytest.raises(GatewayReleaseError, match="stopped before a risk report"):
+        gateway_prepare_deploy(agent_id="poll-nosum", project_key="VFA", version="0.2.0")
+
+
+def test_cancel_deploy_closes_pr_number_without_default_version(monkeypatch):
+    closed = []
+
+    class _Client:
+        def get_pull_request(self, owner, repo, number):
+            return {"number": number, "state": "open"}
+
+        def close_pull_request(self, owner, repo, number, comment=None):
+            closed.append((owner, repo, number, comment))
+            return {"state": "closed"}
+
+    client = _Client()
+    monkeypatch.setattr("bigas.resources.devops.prepare._github_client", lambda: client)
+    monkeypatch.setattr("bigas.resources.devops.prepare._project_repo", lambda key: "acme/web")
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.pending_prepare_poll",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release.resolve_prepare_version",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("default version")),
+    )
+
+    out = gateway_cancel_deploy(
+        agent_id="cancel-by-number",
+        project_key="VFA",
+        release_pr_number=44,
+        reason="stop",
+    )
+    assert out["status"] == "cancelled"
+    assert out["release_pr_number"] == 44
+    assert closed == [("acme", "web", 44, "stop")]
+
+
+def test_cancel_deploy_finds_non_default_release_pr(monkeypatch):
+    closed = []
+
+    class _Client:
+        def close_pull_request(self, owner, repo, number, comment=None):
+            closed.append((owner, repo, number, comment))
+            return {"state": "closed"}
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare._github_client", lambda: _Client()
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.pending_prepare_poll",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release.list_releases",
+        lambda key: [{"name": "1.4.0", "is_default": False}],
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release.resolve_prepare_version",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            GatewayReleaseError("No default release version for VFA.")
+        ),
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release._open_release_prs",
+        lambda key, ver: (
+            [
+                {
+                    "number": 55,
+                    "base": {"repo": {"full_name": "acme/web"}, "ref": "main"},
+                    "head": {"ref": "staging-1.4.0"},
+                }
+            ]
+            if ver == "1.4.0"
+            else []
+        ),
+    )
+
+    out = gateway_cancel_deploy(agent_id="cancel-nondefault", project_key="VFA")
+    assert out["status"] == "cancelled"
+    assert out["release_pr_number"] == 55
+    assert closed[0][2] == 55
+
+
+def test_cancel_deploy_github_error_is_gateway_error(monkeypatch):
+    class _Client:
+        def close_pull_request(self, owner, repo, number, comment=None):
+            raise RuntimeError("github down")
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare._github_client", lambda: _Client()
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.pending_prepare_poll",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release.list_releases",
+        lambda key: [{"name": "1.4.0"}],
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release.resolve_prepare_version",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            GatewayReleaseError("No default release version for VFA.")
+        ),
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release._open_release_prs",
+        lambda key, ver: [{"number": 8, "base": {"repo": {"full_name": "acme/web"}}}],
+    )
+    with pytest.raises(GatewayReleaseError, match="Could not close release PR #8"):
+        gateway_cancel_deploy(agent_id="cancel-gh-err", project_key="VFA")
+
+
+def test_cancel_deploy_without_version_or_pr_still_errors(monkeypatch):
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.pending_prepare_poll",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release.list_releases", lambda key: []
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release.resolve_prepare_version",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            GatewayReleaseError("No default release version for VFA.")
+        ),
+    )
+    with pytest.raises(GatewayReleaseError, match="No default release version"):
+        gateway_cancel_deploy(agent_id="cancel-no-version", project_key="VFA")
+
+
+_RELEASE_PATHS = (
+    "/mcp/tools/prepare_deploy",
+    "/mcp/tools/get_deploy_risk_report",
+    "/mcp/tools/confirm_deploy",
+    "/mcp/tools/cancel_deploy",
+)
+
+
+@pytest.fixture
+def client():
+    from app import create_app
+
+    app = create_app()
+    app.config["TESTING"] = True
+    with app.test_client() as test_client:
+        yield test_client
+
+
+def test_release_endpoints_reject_non_string_project_key(client):
+    for path in _RELEASE_PATHS:
+        for payload in (
+            {"project_key": 12},
+            {"project_key": {"k": "VFA"}},
+            {},
+            {"project_key": "   "},
+        ):
+            resp = client.post(path, json=payload)
+            assert resp.status_code == 400, (path, payload, resp.get_data(as_text=True))
+            assert "project_key" in (resp.get_json() or {}).get("error", "")
+
+
+def test_release_endpoints_run_for_owner_and_outside_agent(client, monkeypatch):
+    from bigas.tickets.claims import bound_gateway_agent
+
+    seen = []
+
+    def _record(name):
+        def _call(**kwargs):
+            seen.append((name, kwargs.get("agent_id"), kwargs.get("project_key")))
+            return {"status": "ok", "tool": name}
+
+        return _call
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release.gateway_prepare_deploy",
+        _record("prepare_deploy"),
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release.gateway_get_deploy_risk_report",
+        _record("get_deploy_risk_report"),
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release.gateway_confirm_deploy",
+        _record("confirm_deploy"),
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release.gateway_cancel_deploy",
+        _record("cancel_deploy"),
+    )
+    routes = {
+        "/mcp/tools/prepare_deploy": "prepare_deploy",
+        "/mcp/tools/get_deploy_risk_report": "get_deploy_risk_report",
+        "/mcp/tools/confirm_deploy": "confirm_deploy",
+        "/mcp/tools/cancel_deploy": "cancel_deploy",
+    }
+    agents = (
+        {"id": "owner-key", "name": "You", "kind": "owner"},
+        {"id": "grok-growth", "name": "Grok", "kind": "agent"},
+    )
+    for agent in agents:
+        for path, name in routes.items():
+            with bound_gateway_agent(agent):
+                resp = client.post(path, json={"project_key": " VFA "})
+            assert resp.status_code == 200, (agent["kind"], path, resp.get_data(as_text=True))
+            assert resp.get_json()["tool"] == name
+    assert ("prepare_deploy", "owner-key", "VFA") in seen
+    assert ("cancel_deploy", "grok-growth", "VFA") in seen
+
+
+def test_prepare_deploy_endpoint_rejects_missing_agent(client, monkeypatch):
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release.gateway_prepare_deploy",
+        lambda **kwargs: {"status": "ok"},
+    )
+    resp = client.post("/mcp/tools/prepare_deploy", json={"project_key": "VFA"})
+    assert resp.status_code == 400
+    assert "gateway token" in resp.get_json()["error"]
+
+
+def test_prepare_deploy_endpoint_maps_gateway_error(client, monkeypatch):
+    from bigas.tickets.claims import bound_gateway_agent
+
+    def _boom(**kwargs):
+        raise GatewayReleaseError("prepare stopped")
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release.gateway_prepare_deploy", _boom
+    )
+    with bound_gateway_agent({"id": "grok-growth", "name": "Grok", "kind": "agent"}):
+        resp = client.post("/mcp/tools/prepare_deploy", json={"project_key": "VFA"})
+    assert resp.status_code == 400
+    assert resp.get_json()["error"] == "prepare stopped"

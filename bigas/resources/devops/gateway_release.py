@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from bigas.portfolio import normalize_project_key
 from bigas.resources.devops.pipeline import _format_risk_for_chat, _all_pendings
 from bigas.resources.devops.service import DevOpsError
-from bigas.tickets.releases import default_fix_version
+from bigas.tickets.releases import default_fix_version, list_releases
 from bigas.tickets.semver import SemverError, normalize_version_name
 
 logger = logging.getLogger(__name__)
@@ -158,6 +158,21 @@ def gateway_prepare_deploy(
                 "project_key": key,
                 "version": ver,
             }
+        # Follow-up finished or failed. Do not start the prepare pipeline again.
+        pending = _pending_for_project(thread_id, key)[0]
+        if pending:
+            risk = pending.get("risk") if isinstance(pending.get("risk"), dict) else {}
+            if not risk:
+                raise GatewayReleaseError("Prepare finished but risk report is missing.")
+            out = _risk_response(risk, pending)
+            out["status"] = "awaiting_confirm"
+            summary = str(step.get("summary") or "").strip()
+            out["summary"] = summary or out.get("diff_summary") or ""
+            return out
+        summary = str(step.get("summary") or "").strip()
+        raise GatewayReleaseError(
+            summary or "Prepare deploy stopped before a risk report was ready."
+        )
     user_message = f"prepare deploy {key} {ver}"
     result = run_prepare_deploy(
         thread_id=thread_id,
@@ -264,6 +279,49 @@ def gateway_confirm_deploy(
     return out
 
 
+def _close_pull_or_raise(owner: str, name: str, pr_number: int, note: str) -> None:
+    from bigas.resources.devops.prepare import _github_client
+
+    try:
+        _github_client().close_pull_request(owner, name, pr_number, comment=note)
+    except Exception as exc:
+        raise GatewayReleaseError(
+            f"Could not close release PR #{pr_number}: {exc}"
+        ) from exc
+
+
+def _open_release_prs_for_cancel(project_key: str) -> List[Dict[str, Any]]:
+    """Open release PRs across board versions, not only the default release."""
+    names: List[str] = []
+    seen_names = set()
+
+    def _add(raw: object) -> None:
+        name = str(raw or "").strip()
+        if name and name not in seen_names:
+            seen_names.add(name)
+            names.append(name)
+
+    for item in list_releases(project_key) or []:
+        if isinstance(item, dict):
+            _add(item.get("name"))
+    try:
+        _add(resolve_prepare_version(project_key))
+    except GatewayReleaseError:
+        if not names:
+            raise
+    found: List[Dict[str, Any]] = []
+    seen_nums = set()
+    for ver in names:
+        for pr in _open_release_prs(project_key, ver):
+            if not isinstance(pr, dict):
+                continue
+            num = int(pr.get("number") or 0)
+            if num and num not in seen_nums:
+                seen_nums.add(num)
+                found.append(pr)
+    return found
+
+
 def gateway_cancel_deploy(
     *,
     agent_id: str,
@@ -292,15 +350,8 @@ def gateway_cancel_deploy(
         repo = (poll.get("repo") or "").strip()
         pr_number = int(poll.get("pr_number"))
         if "/" in repo:
-            from bigas.resources.devops.prepare import _github_client
-
             owner, name = repo.split("/", 1)
-            try:
-                _github_client().close_pull_request(
-                    owner, name, pr_number, comment=note
-                )
-            except Exception as exc:
-                raise GatewayReleaseError(f"Could not close release PR #{pr_number}: {exc}") from exc
+            _close_pull_or_raise(owner, name, pr_number, note)
         clear_prepare_poll(thread_id, project_key=key)
         return {
             "status": "cancelled",
@@ -308,10 +359,29 @@ def gateway_cancel_deploy(
             "release_pr_number": pr_number,
             "summary": f"Release PR #{pr_number} closed; prepare deploy aborted.",
         }
-    ver = resolve_prepare_version(key)
-    prs = _open_release_prs(key, ver)
     if release_pr_number is not None:
-        prs = [p for p in prs if int(p.get("number") or 0) == int(release_pr_number)]
+        from bigas.resources.devops.prepare import _github_client, _project_repo
+
+        pr_number = int(release_pr_number)
+        repo = _project_repo(key)
+        owner, name = repo.split("/", 1)
+        try:
+            pr = _github_client().get_pull_request(owner, name, pr_number)
+        except Exception as exc:
+            raise GatewayReleaseError(
+                f"Could not close release PR #{pr_number}: {exc}"
+            ) from exc
+        if (pr.get("state") or "").lower() != "open":
+            raise GatewayReleaseError(f"Release PR #{pr_number} is not open.")
+        _close_pull_or_raise(owner, name, pr_number, note)
+        clear_prepare_poll(thread_id, project_key=key)
+        return {
+            "status": "cancelled",
+            "project_key": key,
+            "release_pr_number": pr_number,
+            "summary": f"Release PR #{pr_number} closed; prepare deploy aborted.",
+        }
+    prs = _open_release_prs_for_cancel(key)
     if len(prs) > 1:
         nums = ", ".join(f"#{int(p.get('number') or 0)}" for p in prs)
         raise GatewayReleaseError(
@@ -326,9 +396,7 @@ def gateway_cancel_deploy(
 
             repo = _project_repo(key)
         owner, name = repo.split("/", 1)
-        from bigas.resources.devops.prepare import _github_client
-
-        _github_client().close_pull_request(owner, name, pr_number, comment=note)
+        _close_pull_or_raise(owner, name, pr_number, note)
         clear_prepare_poll(thread_id, project_key=key)
         return {
             "status": "cancelled",
