@@ -131,6 +131,90 @@ def test_gemini_parses_thought_signature_on_function_call_parts():
     assert calls[1].thought_signature == "sig_second"
 
 
+def test_gemini_thought_signature_bytes_roundtrip():
+    import base64
+
+    raw = b"\x00\x01thought-sig\xff"
+    part = SimpleNamespace(
+        function_call=SimpleNamespace(name="get_goal", args={"id": "g1"}),
+        thought_signature=raw,
+    )
+    _, calls = tool_calls_from_gemini_parts([part])
+    assert len(calls) == 1
+    assert calls[0].name == "get_goal"
+    assert calls[0].thought_signature == base64.b64encode(raw).decode("ascii")
+
+    _, contents = gemini_contents_from_messages(
+        [
+            {"role": "user", "content": "evaluate goal"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": calls[0].id,
+                        "type": "function",
+                        "function": {
+                            "name": calls[0].name,
+                            "arguments": '{"id": "g1"}',
+                        },
+                        "thought_signature": calls[0].thought_signature,
+                    }
+                ],
+            },
+        ]
+    )
+    echoed = contents[1]["parts"][0]["thought_signature"]
+    assert isinstance(echoed, bytes)
+    assert echoed == raw
+    assert echoed != calls[0].thought_signature.encode("utf-8")
+
+
+def test_gemini_thought_signature_rejects_unexpected_types():
+    import base64
+    from unittest.mock import MagicMock
+
+    from bigas.llm.gemini_client import _normalize_thought_signature
+
+    assert _normalize_thought_signature(None) is None
+    assert _normalize_thought_signature(b"") is None
+    assert _normalize_thought_signature("  ") is None
+    assert _normalize_thought_signature({"oops": True}) is None
+    assert _normalize_thought_signature(MagicMock()) is None
+    assert _normalize_thought_signature(bytearray(b"ab")) == base64.b64encode(b"ab").decode("ascii")
+
+    _, calls = tool_calls_from_gemini_parts(
+        [
+            SimpleNamespace(
+                function_call=SimpleNamespace(name="get_goal", args={}),
+                thought_signature=MagicMock(),
+            ),
+            {
+                "function_call": {"name": "get_evidence", "args": {}},
+                "thought_signature": {"not": "a signature"},
+            },
+        ]
+    )
+    assert calls[0].thought_signature is None
+    assert calls[1].thought_signature is None
+
+    _, contents = gemini_contents_from_messages(
+        [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "function": {"name": "get_goal", "arguments": "{}"},
+                        "thought_signature": bytearray(b"ab"),
+                    }
+                ],
+            }
+        ]
+    )
+    assert contents[0]["parts"][0]["thought_signature"] == b"ab"
+
+
 def test_native_tool_loop_runs_then_answers():
     from bigas.agents.chief_of_staff import _run_native_tool_loop
 

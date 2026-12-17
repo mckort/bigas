@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import warnings
@@ -178,19 +179,34 @@ def _openai_tools_to_gemini_decls(tools: Optional[List[Dict[str, Any]]]) -> List
 
 
 def _normalize_thought_signature(value: Any) -> Optional[str]:
-    """Opaque Gemini thought signature as a non-empty string (base64 if bytes)."""
-    if value is None:
-        return None
-    if isinstance(value, bytes):
-        import base64
+    """Opaque Gemini thought signature as a non-empty string (base64 if bytes).
 
-        encoded = base64.b64encode(value).decode("ascii")
+    Only bytes, bytearray, and str are accepted. Other types (dicts, mocks)
+    would stringify into garbage and get echoed to the API.
+    """
+    if isinstance(value, (bytes, bytearray)):
+        encoded = base64.b64encode(bytes(value)).decode("ascii")
         return encoded or None
     if isinstance(value, str):
         text = value.strip()
         return text or None
-    text = str(value).strip()
-    return text or None
+    return None
+
+
+def _thought_signature_for_sdk(signature: str) -> Any:
+    """Bytes for an SDK Part, or the original string when it is not base64.
+
+    ``Part.thought_signature`` is ``bytes``. google-genai's pydantic model
+    UTF-8-encodes ``str`` in ``validate_python`` (base64 applies only to JSON),
+    which double-encodes a signature and Gemini 3+ rejects it. proto-plus
+    accepts raw bytes as-is. Strings that are not standard base64 stay strings.
+    """
+    padded = signature + "=" * (-len(signature) % 4)
+    try:
+        decoded = base64.b64decode(padded, validate=True)
+    except ValueError:
+        return signature
+    return decoded or signature
 
 
 def gemini_contents_from_messages(
@@ -232,7 +248,7 @@ def gemini_contents_from_messages(
                         else None
                     )
                     if signature:
-                        part["thought_signature"] = signature
+                        part["thought_signature"] = _thought_signature_for_sdk(signature)
                     parts.append(part)
             if parts:
                 contents.append({"role": "model", "parts": parts})
