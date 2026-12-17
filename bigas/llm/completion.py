@@ -13,6 +13,8 @@ class ToolCall:
     id: str
     name: str
     arguments: Dict[str, Any] = field(default_factory=dict)
+    # Gemini 3+ thought signature on the functionCall Part; must be echoed back.
+    thought_signature: Optional[str] = None
 
 
 @dataclass(frozen=True)

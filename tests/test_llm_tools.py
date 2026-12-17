@@ -65,6 +65,38 @@ def test_gemini_contents_roundtrip_tool_turns():
     assert contents[2]["parts"][0]["function_response"]["name"] == "search_jira"
 
 
+def test_gemini_contents_preserves_thought_signature():
+    _, contents = gemini_contents_from_messages(
+        [
+            {"role": "user", "content": "evaluate goal"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1_get_goal",
+                        "type": "function",
+                        "function": {
+                            "name": "get_goal",
+                            "arguments": "{}",
+                        },
+                        "thought_signature": "sig_abc",
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call_1_get_goal",
+                "name": "get_goal",
+                "content": '{"title":"Ship OKR"}',
+            },
+        ]
+    )
+    model_part = contents[1]["parts"][0]
+    assert model_part["function_call"]["name"] == "get_goal"
+    assert model_part["thought_signature"] == "sig_abc"
+
+
 def test_gemini_parses_function_call_parts():
     text, calls = tool_calls_from_gemini_parts(
         [
@@ -76,6 +108,27 @@ def test_gemini_parses_function_call_parts():
     assert len(calls) == 1
     assert calls[0].name == "search_jira"
     assert calls[0].arguments["jql"] == "type = Bug"
+    assert calls[0].thought_signature is None
+
+
+def test_gemini_parses_thought_signature_on_function_call_parts():
+    text, calls = tool_calls_from_gemini_parts(
+        [
+            {
+                "functionCall": {"name": "get_goal", "args": {}},
+                "thoughtSignature": "sig_from_api",
+            },
+            {
+                "function_call": {"name": "get_evidence", "args": {"limit": 3}},
+                "thought_signature": "sig_second",
+            },
+        ]
+    )
+    assert text == ""
+    assert calls[0].name == "get_goal"
+    assert calls[0].thought_signature == "sig_from_api"
+    assert calls[1].name == "get_evidence"
+    assert calls[1].thought_signature == "sig_second"
 
 
 def test_native_tool_loop_runs_then_answers():
