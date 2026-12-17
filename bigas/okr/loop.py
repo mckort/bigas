@@ -749,16 +749,17 @@ def _apply_oneshot(session: _Session, text: str) -> bool:
 def _assistant_message(completion: LLMCompletion) -> Dict[str, Any]:
     tool_calls = []
     for call in completion.tool_calls:
-        tool_calls.append(
-            {
-                "id": call.id,
-                "type": "function",
-                "function": {
-                    "name": call.name,
-                    "arguments": _tool_call_arguments_json(call.arguments),
-                },
-            }
-        )
+        entry: Dict[str, Any] = {
+            "id": call.id,
+            "type": "function",
+            "function": {
+                "name": call.name,
+                "arguments": _tool_call_arguments_json(call.arguments),
+            },
+        }
+        if call.thought_signature:
+            entry["thought_signature"] = call.thought_signature
+        tool_calls.append(entry)
     message: Dict[str, Any] = {"role": "assistant", "content": completion.text or ""}
     if tool_calls:
         message["tool_calls"] = tool_calls

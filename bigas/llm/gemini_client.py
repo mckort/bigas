@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import warnings
@@ -177,6 +178,37 @@ def _openai_tools_to_gemini_decls(tools: Optional[List[Dict[str, Any]]]) -> List
     return decls
 
 
+def _normalize_thought_signature(value: Any) -> Optional[str]:
+    """Opaque Gemini thought signature as a non-empty string (base64 if bytes).
+
+    Only bytes, bytearray, and str are accepted. Other types (dicts, mocks)
+    would stringify into garbage and get echoed to the API.
+    """
+    if isinstance(value, (bytes, bytearray)):
+        encoded = base64.b64encode(bytes(value)).decode("ascii")
+        return encoded or None
+    if isinstance(value, str):
+        text = value.strip()
+        return text or None
+    return None
+
+
+def _thought_signature_for_sdk(signature: str) -> Any:
+    """Bytes for an SDK Part, or the original string when it is not base64.
+
+    ``Part.thought_signature`` is ``bytes``. google-genai's pydantic model
+    UTF-8-encodes ``str`` in ``validate_python`` (base64 applies only to JSON),
+    which double-encodes a signature and Gemini 3+ rejects it. proto-plus
+    accepts raw bytes as-is. Strings that are not standard base64 stay strings.
+    """
+    padded = signature + "=" * (-len(signature) % 4)
+    try:
+        decoded = base64.b64decode(padded, validate=True)
+    except ValueError:
+        return signature
+    return decoded or signature
+
+
 def gemini_contents_from_messages(
     messages: List[Dict[str, Any]],
 ) -> Tuple[Optional[str], List[Dict[str, Any]]]:
@@ -207,7 +239,17 @@ def gemini_contents_from_messages(
                 if not isinstance(args, dict):
                     args = {}
                 if name:
-                    parts.append({"function_call": {"name": name, "args": args}})
+                    part: Dict[str, Any] = {"function_call": {"name": name, "args": args}}
+                    # Gemini 3+ requires the Part-level thought_signature on echoed
+                    # functionCall turns; omitting it returns HTTP 400.
+                    signature = _normalize_thought_signature(
+                        raw_call.get("thought_signature")
+                        if isinstance(raw_call, dict)
+                        else None
+                    )
+                    if signature:
+                        part["thought_signature"] = _thought_signature_for_sdk(signature)
+                    parts.append(part)
             if parts:
                 contents.append({"role": "model", "parts": parts})
             continue
@@ -252,8 +294,8 @@ def _send_payload(content: Dict[str, Any]) -> Any:
 def _part_function_call(part: Any) -> Optional[Any]:
     try:
         if isinstance(part, dict):
-            return part.get("function_call")
-        return getattr(part, "function_call", None)
+            return part.get("function_call") or part.get("functionCall")
+        return getattr(part, "function_call", None) or getattr(part, "functionCall", None)
     except Exception:
         return None
 
@@ -269,6 +311,22 @@ def _part_text(part: Any) -> Optional[str]:
     if isinstance(text, str) and text.strip():
         return text.strip()
     return None
+
+
+def _part_thought_signature(part: Any) -> Optional[str]:
+    """Read thought_signature from a Gemini Part (snake or camel case)."""
+    try:
+        if isinstance(part, dict):
+            raw = part.get("thought_signature")
+            if raw is None:
+                raw = part.get("thoughtSignature")
+        else:
+            raw = getattr(part, "thought_signature", None)
+            if raw is None:
+                raw = getattr(part, "thoughtSignature", None)
+    except Exception:
+        return None
+    return _normalize_thought_signature(raw)
 
 
 def tool_calls_from_gemini_parts(parts: Any) -> Tuple[str, Tuple[ToolCall, ...]]:
@@ -290,7 +348,14 @@ def tool_calls_from_gemini_parts(parts: Any) -> Tuple[str, Tuple[ToolCall, ...]]
         plain = _as_plain(args)
         if not isinstance(plain, dict):
             plain = {}
-        calls.append(ToolCall(id=f"call_{index}_{name}", name=name, arguments=plain))
+        calls.append(
+            ToolCall(
+                id=f"call_{index}_{name}",
+                name=name,
+                arguments=plain,
+                thought_signature=_part_thought_signature(part),
+            )
+        )
     return "\n".join(text_parts), tuple(calls)
 
 

@@ -1189,21 +1189,24 @@ def _run_native_tool_loop(
         first_turn = first
         first = False
         if completion.tool_calls:
+            tool_calls = []
+            for tc in completion.tool_calls:
+                entry = {
+                    "id": tc.id,
+                    "type": "function",
+                    "function": {
+                        "name": tc.name,
+                        "arguments": json.dumps(tc.arguments or {}),
+                    },
+                }
+                if tc.thought_signature:
+                    entry["thought_signature"] = tc.thought_signature
+                tool_calls.append(entry)
             messages.append(
                 {
                     "role": "assistant",
                     "content": completion.text or "",
-                    "tool_calls": [
-                        {
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.name,
-                                "arguments": json.dumps(tc.arguments or {}),
-                            },
-                        }
-                        for tc in completion.tool_calls
-                    ],
+                    "tool_calls": tool_calls,
                 }
             )
             for tc in completion.tool_calls:
