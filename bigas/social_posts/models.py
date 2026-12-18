@@ -16,7 +16,8 @@ RETAINED_SOCIAL_POST_STATUSES = frozenset({"scheduled", "paused"})
 # Deleted after SOCIAL_POST_TERMINAL_TTL_DAYS in that status (see service.purge_stale_posts).
 TERMINAL_SOCIAL_POST_STATUSES = _STATUSES - RETAINED_SOCIAL_POST_STATUSES
 SOCIAL_POST_TERMINAL_TTL_DAYS = 7
-# Public alias for MCP/API validation (same set as normalize_post).
+# Public aliases for MCP/API validation (same sets as normalize_post).
+SOCIAL_POST_CHANNELS = _CHANNELS
 SOCIAL_POST_STATUSES = _STATUSES
 
 AI_INSTRUCTIONS_MAX_CHARS = 4000
@@ -24,6 +25,46 @@ SOURCE_URLS_MAX = 20
 RECENT_POSTED_TEXTS_MAX = 100
 # Schedule fields that seed/cadence-only updates must not wipe when omitted.
 SCHEDULE_BRIEF_KEYS = frozenset({"ai_instructions", "source_urls", "recent_posted_texts"})
+SCHEDULE_CADENCE_KEYS = frozenset(
+    {"weekdays_only", "post_hour_utc", "minutes_between_posts"}
+)
+
+
+def _is_https_url(url: str) -> bool:
+    parsed = urlparse(url)
+    return parsed.scheme == "https" and bool(parsed.netloc)
+
+
+def _source_url_entries(raw: Any) -> Optional[List[str]]:
+    """Non-empty source URL entries. None when ``raw`` is not a list or string."""
+    if isinstance(raw, str):
+        return [part.strip() for part in raw.splitlines() if part.strip()]
+    if isinstance(raw, (list, tuple)):
+        return [str(item or "").strip() for item in raw if str(item or "").strip()]
+    return None
+
+
+def source_urls_error(raw: Any) -> Optional[str]:
+    """Error when a schedule write would drop source URLs. None when acceptable.
+
+    ``None`` (field omitted) is acceptable. Blank entries are ignored. Invalid
+    ``https`` URLs and lists longer than ``SOURCE_URLS_MAX`` are rejected so the
+    caller can surface them instead of saving a silently trimmed list.
+    """
+    if raw is None:
+        return None
+    entries = _source_url_entries(raw)
+    if entries is None:
+        return "source_urls must be a list of https URLs"
+    if len(entries) > SOURCE_URLS_MAX:
+        return f"source_urls accepts at most {SOURCE_URLS_MAX} URLs"
+    invalid = [url for url in entries if not _is_https_url(url)]
+    if not invalid:
+        return None
+    shown = ", ".join(invalid[:5])
+    extra = len(invalid) - 5
+    suffix = f" (+{extra} more)" if extra > 0 else ""
+    return f"source_urls must be https URLs with a host: {shown}{suffix}"
 
 
 def _utcnow() -> str:
@@ -31,23 +72,17 @@ def _utcnow() -> str:
 
 
 def normalize_source_urls(raw: Any) -> List[str]:
-    """Accept a list or newline/comma-separated string of https URLs."""
-    if raw is None:
-        items: List[Any] = []
-    elif isinstance(raw, str):
-        items = [part.strip() for part in raw.replace(",", "\n").splitlines()]
-    elif isinstance(raw, (list, tuple)):
-        items = list(raw)
-    else:
-        items = []
+    """Accept a list or newline-separated string of https URLs.
+
+    Commas are kept: a query or path may contain them. Invalid entries are
+    dropped here so stored documents still load; schedule writes use
+    ``source_urls_error`` and reject the payload instead.
+    """
+    items = _source_url_entries(raw) or []
     out: List[str] = []
     seen = set()
-    for item in items:
-        url = str(item or "").strip()
-        if not url:
-            continue
-        parsed = urlparse(url)
-        if parsed.scheme != "https" or not parsed.netloc:
+    for url in items:
+        if not _is_https_url(url):
             continue
         key = url.rstrip("/")
         if key.lower() in seen:
@@ -113,7 +148,14 @@ def normalize_schedule(raw: Any) -> Dict[str, Any]:
 
 
 def merge_schedule_update(existing: Dict[str, Any], updates: Any) -> Dict[str, Any]:
-    """Normalize ``updates`` while preserving brief fields omitted from the payload."""
+    """Normalize ``updates`` while preserving fields omitted from the payload.
+
+    Brief fields (instructions, source URLs, posted history) and cadence fields
+    (``weekdays_only``, ``post_hour_utc``, ``minutes_between_posts``) stay as
+    stored when the update does not include them. ``post_hour_utc`` of ``0`` and
+    ``weekdays_only`` of ``False`` are kept; they must not fall through to the
+    normalize defaults.
+    """
     raw = updates if isinstance(updates, dict) else {}
     base = existing if isinstance(existing, dict) else {}
     merged = dict(raw)
@@ -123,6 +165,9 @@ def merge_schedule_update(existing: Dict[str, Any], updates: Any) -> Dict[str, A
                 merged[key] = base.get(key) or ""
             else:
                 merged[key] = base.get(key) or []
+    for key in SCHEDULE_CADENCE_KEYS:
+        if key not in raw and key in base:
+            merged[key] = base[key]
     return normalize_schedule(merged)
 
 
