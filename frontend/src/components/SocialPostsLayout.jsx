@@ -699,20 +699,24 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
                   value={aiInstructions}
                   onChange={(e) => setAiInstructions(e.target.value)}
                   maxLength={4000}
-                  placeholder="e.g. Mix case posts, advice from the site, and general product info. Fetch the source URLs before drafting. Do not repeat recent posts verbatim."
+                  placeholder="e.g. Mix case posts, advice from the site, and general product info. Start from the hub URLs, follow links to individual cases. Do not repeat recent posts verbatim."
                 />
                 <span className="text-xs text-muted">
-                  Agents call get_social_posting_brief, then fetch source URLs, before queueing posts.
+                  Agents call get_social_posting_brief, fetch hub URLs, then follow same-site links before queueing.
                 </span>
               </label>
               <label className="flex flex-col gap-1 text-sm">
-                Source URLs (one https URL per line)
+                Source URLs — hubs / indexes (one https URL per line)
                 <textarea
                   className="rounded-lg border border-border bg-bg px-3 py-2 min-h-[88px] w-full font-mono text-xs"
                   value={sourceUrlsText}
                   onChange={(e) => setSourceUrlsText(e.target.value)}
                   placeholder={'https://passorfund.com/\nhttps://passorfund.com/advice'}
                 />
+                <span className="text-xs text-muted">
+                  Entry points only (home, case list, advice index). Agents discover individual pages by
+                  following links on the same site—you do not need to add every case URL.
+                </span>
               </label>
               <button
                 type="button"

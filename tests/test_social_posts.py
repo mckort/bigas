@@ -1519,7 +1519,8 @@ def test_posting_brief_and_publish_appends_history(service, monkeypatch):
     assert brief["ok"] is True
     assert brief["ai_instructions"] == "Focus on MCP."
     assert brief["source_urls"] == ["https://bigas.me/"]
-    assert "Fetch every source_urls" in brief["guidance"]
+    assert "hub/entry pages" in brief["guidance"]
+    assert "same-host links" in brief["guidance"]
     assert "calendar date is enough" in brief["guidance"]
     texts = [row["text"] for row in brief["recent_texts"]]
     assert any("Publish me for history" in t for t in texts)
