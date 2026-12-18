@@ -21,6 +21,27 @@ const PHOTO_ACCEPT = 'image/png,image/jpeg,.png,.jpg,.jpeg'
 
 /** Non-scheduled groups under expandable headlines (paused first, then the rest). */
 const ARCHIVE_STATUS_ORDER = ['paused', 'publishing', 'failed', 'cancelled', 'posted']
+const SOURCE_URLS_MAX = 20
+
+function sourceUrlsError(urls) {
+  if (urls.length > SOURCE_URLS_MAX) {
+    return `source_urls accepts at most ${SOURCE_URLS_MAX} URLs`
+  }
+  const invalid = []
+  for (const url of urls) {
+    try {
+      const parsed = new URL(url)
+      if (parsed.protocol !== 'https:' || !parsed.hostname) invalid.push(url)
+    } catch {
+      invalid.push(url)
+    }
+  }
+  if (!invalid.length) return ''
+  const shown = invalid.slice(0, 5).join(', ')
+  const extra = invalid.length - 5
+  const suffix = extra > 0 ? ` (+${extra} more)` : ''
+  return `source_urls must be https URLs with a host: ${shown}${suffix}`
+}
 
 function formatWhen(iso) {
   if (!iso) return '—'
@@ -429,6 +450,7 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
   const [weekdaysOnly, setWeekdaysOnly] = useState(true)
   const [aiInstructions, setAiInstructions] = useState('')
   const [sourceUrlsText, setSourceUrlsText] = useState('')
+  const [savingSchedule, setSavingSchedule] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -531,13 +553,20 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
   }
 
   const saveSchedule = async () => {
+    if (savingSchedule) return
     setError('')
     setNotice('')
+    const source_urls = sourceUrlsText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+    const urlError = sourceUrlsError(source_urls)
+    if (urlError) {
+      setError(urlError)
+      return
+    }
+    setSavingSchedule(true)
     try {
-      const source_urls = sourceUrlsText
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean)
       await updateSocialPostsSchedule(projectKey, {
         post_hour_utc: Number(scheduleHour),
         weekdays_only: weekdaysOnly,
@@ -548,6 +577,8 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
       await load()
     } catch (e) {
       setError(e.message || 'Could not save schedule')
+    } finally {
+      setSavingSchedule(false)
     }
   }
 
@@ -683,8 +714,13 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
                   placeholder={'https://passorfund.com/\nhttps://passorfund.com/advice'}
                 />
               </label>
-              <button type="button" onClick={saveSchedule} className="px-4 py-2 rounded-lg bg-accent text-white text-sm min-h-[44px] self-start">
-                Save schedule and AI instructions
+              <button
+                type="button"
+                onClick={saveSchedule}
+                disabled={savingSchedule}
+                className="px-4 py-2 rounded-lg bg-accent text-white text-sm min-h-[44px] self-start disabled:opacity-60"
+              >
+                {savingSchedule ? 'Saving…' : 'Save schedule and AI instructions'}
               </button>
             </section>
           )}
