@@ -19,10 +19,10 @@ from bigas.social_posts.images import (
     validate_social_image,
 )
 from bigas.social_posts.models import (
+    RECENT_POSTED_TEXTS_MAX,
     SOCIAL_POST_TERMINAL_TTL_DAYS,
     TERMINAL_SOCIAL_POST_STATUSES,
     normalize_post,
-    normalize_schedule,
 )
 from bigas.social_posts.schedule import assign_series_schedule, due_posts
 from bigas.social_posts.store import get_social_post_store, new_post_id
@@ -393,6 +393,140 @@ class SocialPostsService:
         account = account_for_project(project_key) or ""
         return {**row, "account": account}
 
+    def append_recent_posted_text(
+        self,
+        project_key: str,
+        *,
+        text: str,
+        post_id: str,
+        posted_at: str,
+        channel: str = "x",
+    ) -> None:
+        """Record a successfully posted body for agent dedup (survives row TTL)."""
+        body = clamp_tweet(str(text or "").strip())
+        if not body or not (project_key or "").strip():
+            return
+        stored = self._store.get_schedule(project_key, channel)
+        history = list(stored.get("recent_posted_texts") or [])
+        history.append(
+            {
+                "text": body,
+                "posted_at": str(posted_at or "").strip() or _utcnow(),
+                "post_id": str(post_id or "").strip(),
+            }
+        )
+        if len(history) > RECENT_POSTED_TEXTS_MAX:
+            history = history[-RECENT_POSTED_TEXTS_MAX:]
+        self._store.put_schedule(
+            project_key,
+            channel,
+            {
+                **stored,
+                "recent_posted_texts": history,
+            },
+        )
+
+    def posting_brief(
+        self,
+        project_key: str,
+        *,
+        channel: str = "x",
+        limit: int = 30,
+    ) -> Dict[str, Any]:
+        """AI context: instructions, source URLs, and recent texts for a project."""
+        key = (project_key or "").strip().upper()
+        if not key:
+            raise SocialPostsError("project_key is required")
+        ch = (channel or "x").strip().lower() or "x"
+        try:
+            cap = int(limit)
+        except (TypeError, ValueError):
+            cap = 30
+        cap = max(1, min(100, cap))
+        schedule = self.get_schedule(key, ch)
+        queue_statuses = ("scheduled", "paused", "posted")
+        queue_rows: List[Dict[str, Any]] = []
+        for status in queue_statuses:
+            queue_rows.extend(
+                self._store.list_posts(project_key=key, channel=ch, status=status)
+            )
+
+        def _norm(text: str) -> str:
+            return " ".join((text or "").split()).casefold()
+
+        recent: List[Dict[str, Any]] = []
+        seen = set()
+        for item in reversed(list(schedule.get("recent_posted_texts") or [])):
+            if not isinstance(item, dict):
+                continue
+            text = str(item.get("text") or "").strip()
+            if not text:
+                continue
+            n = _norm(text)
+            if n in seen:
+                continue
+            seen.add(n)
+            recent.append(
+                {
+                    "text": text,
+                    "status": "posted",
+                    "posted_at": str(item.get("posted_at") or "").strip() or None,
+                    "scheduled_at": None,
+                    "post_id": str(item.get("post_id") or "").strip() or None,
+                    "source": "history",
+                }
+            )
+
+        def _row_sort_key(row: Dict[str, Any]) -> str:
+            return (
+                str(row.get("posted_at") or "")
+                or str(row.get("status_changed_at") or "")
+                or str(row.get("scheduled_at") or "")
+                or str(row.get("updated_at") or "")
+            )
+
+        for row in sorted(queue_rows, key=_row_sort_key, reverse=True):
+            text = str(row.get("text") or "").strip()
+            if not text:
+                continue
+            n = _norm(text)
+            if n in seen:
+                continue
+            seen.add(n)
+            recent.append(
+                {
+                    "text": text,
+                    "status": str(row.get("status") or "").strip() or None,
+                    "posted_at": str(row.get("posted_at") or "").strip() or None,
+                    "scheduled_at": str(row.get("scheduled_at") or "").strip() or None,
+                    "post_id": str(row.get("post_id") or "").strip() or None,
+                    "source": "queue",
+                }
+            )
+        recent = recent[:cap]
+        source_urls = list(schedule.get("source_urls") or [])
+        instructions = str(schedule.get("ai_instructions") or "").strip()
+        return {
+            "ok": True,
+            "project_key": key,
+            "channel": ch,
+            "account": schedule.get("account") or account_for_project(key) or "",
+            "ai_instructions": instructions,
+            "source_urls": source_urls,
+            "cadence": {
+                "weekdays_only": bool(schedule.get("weekdays_only", True)),
+                "post_hour_utc": int(schedule.get("post_hour_utc") or 14),
+                "minutes_between_posts": int(schedule.get("minutes_between_posts") or 0),
+            },
+            "recent_texts": recent,
+            "guidance": (
+                "Follow ai_instructions. Fetch every source_urls entry and any URLs "
+                "named in ai_instructions before drafting. Do not repeat any "
+                "recent_texts verbatim. Then call create_social_post (or "
+                "schedule_social_post) to queue."
+            ),
+        }
+
     def seed_series(self, series: str, *, force: bool = False) -> Dict[str, Any]:
         catalog = load_catalog(series)
         if not catalog:
@@ -411,7 +545,8 @@ class SocialPostsService:
                 "series": series,
                 "project_key": project_key,
             }
-        cadence = normalize_schedule(catalog.get("cadence") or {})
+        # Cadence-only update; put_schedule preserves ai_instructions / URLs / history.
+        cadence = catalog.get("cadence") or {}
         self._store.put_schedule(project_key, channel, cadence)
         posts_raw = catalog.get("posts") or []
         if not isinstance(posts_raw, list):
@@ -572,24 +707,51 @@ class SocialPostsService:
                 continue
             tweet_id = ids[0] if ids else ""
             url = f"https://x.com/{account}/status/{tweet_id}" if tweet_id else ""
+            posted_at = _utcnow()
             updated = self._store.patch_post(
                 post_id,
                 {
                     "status": "posted",
-                    "posted_at": _utcnow(),
+                    "posted_at": posted_at,
                     "x_tweet_id": tweet_id,
                     "x_url": url,
                     "error": None,
-                    "updated_at": _utcnow(),
+                    "updated_at": posted_at,
                 },
             )
+            proj = str(
+                (updated.get("project_key") if updated else None)
+                or claimed.get("project_key")
+                or row.get("project_key")
+                or ""
+            )
+            ch = str(
+                (updated.get("channel") if updated else None)
+                or claimed.get("channel")
+                or row.get("channel")
+                or "x"
+            )
+            try:
+                self.append_recent_posted_text(
+                    proj,
+                    text=text,
+                    post_id=post_id,
+                    posted_at=posted_at,
+                    channel=ch,
+                )
+            except Exception:
+                logger.warning(
+                    "Could not append recent_posted_texts for %s",
+                    post_id,
+                    exc_info=True,
+                )
             posted.append(
                 {
                     "post_id": post_id,
                     "account": account,
                     "tweet_id": tweet_id,
                     "url": url,
-                    "project_key": updated.get("project_key") if updated else row.get("project_key"),
+                    "project_key": proj,
                 }
             )
         return {

@@ -420,6 +420,8 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
   const [seedingSeries, setSeedingSeries] = useState('')
   const [scheduleHour, setScheduleHour] = useState(14)
   const [weekdaysOnly, setWeekdaysOnly] = useState(true)
+  const [aiInstructions, setAiInstructions] = useState('')
+  const [sourceUrlsText, setSourceUrlsText] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -435,6 +437,8 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
       setSchedule(sched)
       setScheduleHour(sched.post_hour_utc ?? 14)
       setWeekdaysOnly(sched.weekdays_only !== false)
+      setAiInstructions(sched.ai_instructions || '')
+      setSourceUrlsText(Array.isArray(sched.source_urls) ? sched.source_urls.join('\n') : '')
     } catch (e) {
       setError(e.message || 'Failed to load')
     } finally {
@@ -523,10 +527,17 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
     setError('')
     setNotice('')
     try {
+      const source_urls = sourceUrlsText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
       await updateSocialPostsSchedule(projectKey, {
         post_hour_utc: Number(scheduleHour),
         weekdays_only: weekdaysOnly,
+        ai_instructions: aiInstructions,
+        source_urls,
       })
+      setNotice('Schedule and AI instructions saved.')
       await load()
     } catch (e) {
       setError(e.message || 'Could not save schedule')
@@ -637,10 +648,32 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
                   />
                   Weekdays only
                 </label>
-                <button type="button" onClick={saveSchedule} className="px-4 py-2 rounded-lg bg-accent text-white text-sm min-h-[44px]">
-                  Save cadence
-                </button>
               </div>
+              <label className="flex flex-col gap-1 text-sm">
+                AI posting instructions
+                <textarea
+                  className="rounded-lg border border-border bg-bg px-3 py-2 min-h-[120px] w-full"
+                  value={aiInstructions}
+                  onChange={(e) => setAiInstructions(e.target.value)}
+                  maxLength={4000}
+                  placeholder="e.g. Mix case posts, advice from the site, and general product info. Fetch the source URLs before drafting. Do not repeat recent posts verbatim."
+                />
+                <span className="text-xs text-muted">
+                  Agents call get_social_posting_brief, then fetch source URLs, before queueing posts.
+                </span>
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                Source URLs (one https URL per line)
+                <textarea
+                  className="rounded-lg border border-border bg-bg px-3 py-2 min-h-[88px] w-full font-mono text-xs"
+                  value={sourceUrlsText}
+                  onChange={(e) => setSourceUrlsText(e.target.value)}
+                  placeholder={'https://passorfund.com/\nhttps://passorfund.com/advice'}
+                />
+              </label>
+              <button type="button" onClick={saveSchedule} className="px-4 py-2 rounded-lg bg-accent text-white text-sm min-h-[44px] self-start">
+                Save schedule and AI instructions
+              </button>
             </section>
           )}
           {loading && <p className="text-sm text-muted">Loading…</p>}

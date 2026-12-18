@@ -299,6 +299,42 @@ def list_social_posts_tool():
     return jsonify({"ok": True, "count": len(posts), "posts": posts})
 
 
+@social_posts_bp.route("/mcp/tools/get_social_posting_brief", methods=["POST"])
+def get_social_posting_brief_tool():
+    """Return AI posting instructions, source URLs, and recent texts for a project."""
+    denied = require_owner_mcp_or_outside_agent()
+    if denied is not None:
+        return denied
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        body = {}
+    agent = current_gateway_agent()
+    outside = is_outside_gateway_agent(agent)
+    project_key = str(body.get("project_key") or "").strip().upper()
+    if not project_key:
+        return jsonify({"ok": False, "error": "project_key is required"}), 400
+    channel = str(body.get("channel") or "x").strip().lower() or "x"
+    if outside:
+        forbidden = deny_if_project_forbidden(agent, project_key, write=False)
+        if forbidden is not None:
+            return forbidden
+        if channel != "x":
+            return jsonify({"ok": False, "error": "channel must be x"}), 400
+    try:
+        limit = int(body.get("limit", 30))
+    except (TypeError, ValueError):
+        limit = 30
+    try:
+        result = _service().posting_brief(
+            project_key,
+            channel=channel,
+            limit=limit,
+        )
+    except SocialPostsError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify(result)
+
+
 def _create_social_post_handler():
     """Create a queued social post (owner or outside agent). Does not publish."""
     denied = require_owner_mcp_or_outside_agent()

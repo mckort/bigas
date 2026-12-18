@@ -192,6 +192,7 @@ def test_social_post_tools_visible_with_x_twitter_write():
         "x_twitter": gw_services.SERVICE_WRITE,
     }
     assert policy.tool_visible(agent, "list_social_posts")
+    assert policy.tool_visible(agent, "get_social_posting_brief")
     assert policy.tool_visible(agent, "create_social_post")
     assert policy.tool_visible(agent, "update_social_post")
     assert not policy.tool_visible(agent, "seed_social_posts")
@@ -202,6 +203,7 @@ def test_social_post_tools_visible_with_x_twitter_write():
         "x_twitter": gw_services.SERVICE_READ,
     }
     assert policy.tool_visible(look, "list_social_posts")
+    assert policy.tool_visible(look, "get_social_posting_brief")
     assert not policy.tool_visible(look, "create_social_post")
     d = policy.decide(look, "create_social_post", arguments={"project_key": "MYL"})
     assert d.outcome == policy.DENY

@@ -147,6 +147,15 @@ Runtime queue rows add `scheduled_at`, `status`, and X post ids after publish.
 
 Load any series from `/social-posts`, or `POST /api/social-posts/seed` / MCP `seed_social_posts` with that `series` id. Publishing needs the handle in `X_ACCOUNTS` (and credentials); map with `X_ACCOUNT_PROJECT_MAP` when aliases are ambiguous.
 
+## AI posting instructions (per project / account)
+
+On `/social-posts`, each project's schedule section stores:
+
+- **AI posting instructions** — free-text brief for agents (focus, mix of topics, tone)
+- **Source URLs** — https pages agents should fetch before drafting (product site, advice, cases)
+
+MCP agents call `get_social_posting_brief` with `project_key` first. The response includes `ai_instructions`, `source_urls`, `recent_texts` (queue + posted history), and `guidance`. Fetch the listed URLs, avoid repeating `recent_texts` verbatim, then `create_social_post`. Successful publishes append to `recent_posted_texts` on the schedule so history survives the 7-day purge of posted queue rows.
+
 ## Add an X account for auto-posting
 
 Use this whenever Bigas should post as a new handle (weekly X drafts or scheduled `/social-posts`).

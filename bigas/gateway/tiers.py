@@ -67,6 +67,7 @@ TOOL_TIERS: Dict[str, str] = {
     "get_stored_reports": LOOK,
     "heal_base_conflicts": LOOK,
     "list_social_posts": LOOK,
+    "get_social_posting_brief": LOOK,
     "linkedin_ads_health_check": LOOK,
     "lookup_board_releases": LOOK,
     "lookup_ticket": LOOK,

@@ -2015,12 +2015,46 @@ def get_manifest():
                 },
             },
             {
+                "name": "get_social_posting_brief",
+                "description": (
+                    "Read AI posting instructions, source URLs, and recent post texts for a "
+                    "project before drafting X posts. Outside agents need X (Twitter) Look "
+                    "and project access. Fetch every source_urls entry (and URLs named in "
+                    "ai_instructions) before drafting; do not repeat recent_texts verbatim. "
+                    "Then call create_social_post."
+                ),
+                "path": "/mcp/tools/get_social_posting_brief",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_key": {
+                            "type": "string",
+                            "description": "Board project key (e.g. POF, BIG, VFA)",
+                        },
+                        "channel": {
+                            "type": "string",
+                            "description": "Channel (default x). Outside agents may only use x.",
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": (
+                                "Max recent texts to return (1–100, default 30)."
+                            ),
+                        },
+                    },
+                    "required": ["project_key"],
+                },
+            },
+            {
                 "name": "create_social_post",
                 "description": (
                     "Queue a new X social post on /social-posts (scheduled_at, optional paused status). "
-                    "Does not publish; the scheduler posts when due. Outside agents need X (Twitter) on "
-                    "Write and project access. Max 280 characters. Avoid em-dashes (—) and en-dashes (–); "
-                    "prefer commas, periods, or colons."
+                    "Before drafting: call get_social_posting_brief for the project_key, fetch listed "
+                    "source URLs, and avoid repeating recent_texts. Does not publish; the scheduler "
+                    "posts when due. Outside agents need X (Twitter) on Write and project access. "
+                    "Max 280 characters. Avoid em-dashes (—) and en-dashes (–); prefer commas, "
+                    "periods, or colons."
                 ),
                 "path": "/mcp/tools/create_social_post",
                 "method": "POST",
@@ -2063,7 +2097,10 @@ def get_manifest():
             },
             {
                 "name": "schedule_social_post",
-                "description": "Alias for create_social_post.",
+                "description": (
+                    "Alias for create_social_post. Before drafting, call "
+                    "get_social_posting_brief and fetch source URLs."
+                ),
                 "path": "/mcp/tools/schedule_social_post",
                 "method": "POST",
                 "parameters": {
@@ -2086,7 +2123,7 @@ def get_manifest():
                     "Does not publish. Use update_social_post to edit text/schedule or set status "
                     "paused/cancelled. Outside agents only see allowed_projects and channel x "
                     "(optional limit 1–200, default 50). Prefer project_key=ACME "
-                    "or BIG when cleaning a catalog."
+                    "or BIG when cleaning a catalog. For drafting, prefer get_social_posting_brief."
                 ),
                 "path": "/mcp/tools/list_social_posts",
                 "method": "POST",

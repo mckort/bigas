@@ -7,7 +7,12 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from bigas.social_posts.models import normalize_post, normalize_schedule, schedule_doc_id
+from bigas.social_posts.models import (
+    merge_schedule_update,
+    normalize_post,
+    normalize_schedule,
+    schedule_doc_id,
+)
 
 
 def _utcnow() -> str:
@@ -144,12 +149,17 @@ class MemorySocialPostStore:
 
     def put_schedule(self, project_key: str, channel: str, cadence: Dict[str, Any]) -> Dict[str, Any]:
         doc_id = schedule_doc_id(project_key, channel)
-        payload = {
-            "project_key": (project_key or "").strip().upper(),
-            "channel": (channel or "x").strip().lower(),
-            **normalize_schedule(cadence),
-        }
         with self._lock:
+            existing = self._schedules.get(doc_id) or {
+                "project_key": (project_key or "").strip().upper(),
+                "channel": (channel or "x").strip().lower(),
+                **normalize_schedule({}),
+            }
+            payload = {
+                "project_key": (project_key or "").strip().upper(),
+                "channel": (channel or "x").strip().lower(),
+                **merge_schedule_update(existing, cadence),
+            }
             self._schedules[doc_id] = payload
             return dict(payload)
 
@@ -296,10 +306,11 @@ class FirestoreSocialPostStore:
 
     def put_schedule(self, project_key: str, channel: str, cadence: Dict[str, Any]) -> Dict[str, Any]:
         doc_id = schedule_doc_id(project_key, channel)
+        existing = self.get_schedule(project_key, channel)
         payload = {
             "project_key": (project_key or "").strip().upper(),
             "channel": (channel or "x").strip().lower(),
-            **normalize_schedule(cadence),
+            **merge_schedule_update(existing, cadence),
         }
         self._schedules.document(doc_id).set(payload, merge=True)
         return payload

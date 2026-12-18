@@ -12,7 +12,13 @@ import pytest
 
 from bigas.providers.notifications.x import TWEET_MAX_CHARS
 from bigas.social_posts.catalog import load_catalog
-from bigas.social_posts.models import SOCIAL_POST_TERMINAL_TTL_DAYS, normalize_post
+from bigas.social_posts.models import (
+    SOCIAL_POST_TERMINAL_TTL_DAYS,
+    merge_schedule_update,
+    normalize_post,
+    normalize_schedule,
+    normalize_source_urls,
+)
 from bigas.social_posts.schedule import due_posts
 from bigas.social_posts.service import SocialPostsError, SocialPostsService
 from bigas.social_posts.store import MemorySocialPostStore
@@ -1367,3 +1373,154 @@ def test_status_change_stamps_status_changed_at(service, store):
     assert updated["status_changed_at"] > "2026-01-01T00:00:00+00:00"
     same = service.update_post("stamp-1", {"text": "Pause me still"})
     assert same["status_changed_at"] == updated["status_changed_at"]
+
+
+def test_normalize_schedule_ai_instructions_and_source_urls():
+    row = normalize_schedule(
+        {
+            "post_hour_utc": 9,
+            "weekdays_only": False,
+            "ai_instructions": "  Mix case and advice.  ",
+            "source_urls": [
+                "https://passorfund.com/",
+                "http://insecure.example",
+                "https://passorfund.com/",
+                "not-a-url",
+                "https://passorfund.com/advice",
+            ],
+        }
+    )
+    assert row["post_hour_utc"] == 9
+    assert row["weekdays_only"] is False
+    assert row["ai_instructions"] == "Mix case and advice."
+    assert row["source_urls"] == [
+        "https://passorfund.com/",
+        "https://passorfund.com/advice",
+    ]
+    assert row["recent_posted_texts"] == []
+    assert normalize_source_urls("https://a.example/\nhttps://b.example/x") == [
+        "https://a.example/",
+        "https://b.example/x",
+    ]
+
+
+def test_merge_schedule_update_preserves_brief_when_omitted():
+    existing = normalize_schedule(
+        {
+            "ai_instructions": "Keep me",
+            "source_urls": ["https://passorfund.com/"],
+            "recent_posted_texts": [
+                {"text": "Old post", "posted_at": "2026-01-01T00:00:00+00:00", "post_id": "p1"}
+            ],
+            "post_hour_utc": 14,
+        }
+    )
+    merged = merge_schedule_update(existing, {"post_hour_utc": 11, "weekdays_only": True})
+    assert merged["post_hour_utc"] == 11
+    assert merged["ai_instructions"] == "Keep me"
+    assert merged["source_urls"] == ["https://passorfund.com/"]
+    assert merged["recent_posted_texts"][0]["text"] == "Old post"
+    cleared = merge_schedule_update(existing, {"ai_instructions": "", "source_urls": []})
+    assert cleared["ai_instructions"] == ""
+    assert cleared["source_urls"] == []
+
+
+def test_seed_preserves_ai_instructions(service):
+    service.update_schedule(
+        "BIG",
+        "x",
+        {
+            "ai_instructions": "Ship tips only",
+            "source_urls": ["https://bigas.me/"],
+            "post_hour_utc": 14,
+        },
+    )
+    service.seed_series("ai-team-tips")
+    sched = service.get_schedule("BIG", "x")
+    assert sched["ai_instructions"] == "Ship tips only"
+    assert sched["source_urls"] == ["https://bigas.me/"]
+
+
+def test_posting_brief_and_publish_appends_history(service, monkeypatch):
+    monkeypatch.setenv("X_ACCOUNTS", "bigasmyaiteam")
+    monkeypatch.setenv("X_ACCOUNT_PROJECT_MAP", "bigasmyaiteam:BIG")
+    service.update_schedule(
+        "BIG",
+        "x",
+        {
+            "ai_instructions": "Focus on MCP.",
+            "source_urls": ["https://bigas.me/"],
+        },
+    )
+    service.create_post(
+        project_key="BIG",
+        text="Queued unique line for brief test #MCP",
+        scheduled_at="2026-12-20T14:00:00+00:00",
+        account="bigasmyaiteam",
+    )
+
+    class FakeX:
+        def post_thread(self, account, tweets, *, media_ids=None):
+            return ["4242"]
+
+        def configured_accounts(self):
+            return ["bigasmyaiteam"]
+
+    service._x = FakeX()
+    due = service.create_post(
+        project_key="BIG",
+        text="Publish me for history #BuildInPublic",
+        scheduled_at="2000-01-01T14:00:00+00:00",
+        account="bigasmyaiteam",
+    )
+    out = service.publish_due(project_key="BIG", limit=1)
+    assert out["posted"]
+    hist = service.get_schedule("BIG", "x")["recent_posted_texts"]
+    assert any(item["text"].startswith("Publish me for history") for item in hist)
+    assert hist[-1]["post_id"] == due["post_id"]
+
+    brief = service.posting_brief("BIG", limit=10)
+    assert brief["ok"] is True
+    assert brief["ai_instructions"] == "Focus on MCP."
+    assert brief["source_urls"] == ["https://bigas.me/"]
+    assert "Fetch every source_urls" in brief["guidance"]
+    texts = [row["text"] for row in brief["recent_texts"]]
+    assert any("Publish me for history" in t for t in texts)
+    assert any("Queued unique line for brief test" in t for t in texts)
+
+
+def test_get_social_posting_brief_mcp(monkeypatch):
+    client, store_mod, previous = _social_client(monkeypatch, mode="open")
+    headers = {"X-Bigas-Access-Key": "owner-key"}
+    try:
+        missing = client.post(
+            "/mcp/tools/get_social_posting_brief",
+            json={},
+            headers=headers,
+        )
+        assert missing.status_code == 400
+
+        store_mod._store.put_schedule(
+            "POF",
+            "x",
+            {
+                "ai_instructions": "Mix case and advice from the site.",
+                "source_urls": ["https://passorfund.com/", "https://passorfund.com/advice"],
+                "post_hour_utc": 14,
+                "weekdays_only": True,
+            },
+        )
+
+        brief = client.post(
+            "/mcp/tools/get_social_posting_brief",
+            json={"project_key": "POF", "limit": 5},
+            headers=headers,
+        )
+        assert brief.status_code == 200
+        body = brief.get_json()
+        assert body["ok"] is True
+        assert "Mix case and advice" in body["ai_instructions"]
+        assert "https://passorfund.com/" in body["source_urls"]
+        assert body["guidance"]
+    finally:
+        store_mod._store = previous

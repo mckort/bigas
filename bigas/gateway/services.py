@@ -233,7 +233,7 @@ CATALOG: Dict[str, ServiceDefinition] = {
         "x_twitter",
         "X (Twitter)",
         "global",
-        _s("list_social_posts"),
+        _s("list_social_posts", "get_social_posting_brief"),
         _s(
             "generate_weekly_x_post",
             "draft_external_publish",
