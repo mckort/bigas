@@ -288,14 +288,21 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
                 </option>
               ))}
             </select>
-            <input
-              type="datetime-local"
-              className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] flex-1 disabled:opacity-60"
-              value={scheduledAt}
-              onChange={(e) => setScheduledAt(e.target.value)}
-              disabled={uploading}
-            />
+            <label className="flex flex-col gap-1 text-sm flex-1 min-w-0">
+              <span className="text-xs text-muted">Due date (time set by scheduler)</span>
+              <input
+                type="datetime-local"
+                className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] w-full disabled:opacity-60"
+                value={scheduledAt}
+                onChange={(e) => setScheduledAt(e.target.value)}
+                disabled={uploading}
+              />
+            </label>
           </div>
+          <p className="text-[11px] text-muted">
+            An external cron posts due rows on weekdays at the project post hour (UTC). The calendar date is what
+            matters; any time that day is fine.
+          </p>
           <div className="flex flex-col gap-2 pt-1 border-t border-border" aria-busy={uploading}>
             <p className="text-xs text-muted">
               Images ({images.length}/{MAX_IMAGES}) — PNG, JPEG, or one GIF. Attached when this post publishes.
@@ -572,7 +579,9 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
         <div className="min-h-0 flex flex-col gap-4 p-4 pb-24 lg:pb-6 max-w-3xl mx-auto w-full">
           <p className="text-sm text-muted max-w-prose">
             Queued tips and announcements per project and X account. Edit copy, attach images, pause a slot, or adjust
-            cadence before the cron posts. Posted, failed, and cancelled rows drop off after 7 days; scheduled and paused stay.
+            cadence before the cron posts. The external scheduler runs on a fixed weekday clock (see post hour below);
+            picking the publish <em>date</em> is enough. Posted, failed, and cancelled rows drop off after 7 days;
+            scheduled and paused stay.
           </p>
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
             <label className="flex flex-col gap-1 text-sm flex-1 min-w-[8rem]">
@@ -639,6 +648,9 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
                     value={scheduleHour}
                     onChange={(e) => setScheduleHour(e.target.value)}
                   />
+                  <span className="text-xs text-muted">
+                    Used when seeding catalog slots. Live publish still waits for the external weekday cron.
+                  </span>
                 </label>
                 <label className="flex items-center gap-2 text-sm min-h-[44px]">
                   <input

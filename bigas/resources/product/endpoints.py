@@ -2074,7 +2074,12 @@ def get_manifest():
                         },
                         "scheduled_at": {
                             "type": "string",
-                            "description": "ISO-8601 UTC when the cron may post",
+                            "description": (
+                                "ISO-8601 UTC due date for the queue. The calendar date is enough: "
+                                "an external weekday cron posts due rows at the project post hour. "
+                                "Prefer that day's date at midnight UTC or the post hour from "
+                                "get_social_posting_brief.cadence."
+                            ),
                         },
                         "status": {
                             "type": "string",
@@ -2099,7 +2104,8 @@ def get_manifest():
                 "name": "schedule_social_post",
                 "description": (
                     "Alias for create_social_post. Before drafting, call "
-                    "get_social_posting_brief and fetch source URLs."
+                    "get_social_posting_brief and fetch source URLs. For scheduled_at, "
+                    "the date is enough; the external cron sets the weekday post time."
                 ),
                 "path": "/mcp/tools/schedule_social_post",
                 "method": "POST",
@@ -2191,7 +2197,10 @@ def get_manifest():
                         },
                         "scheduled_at": {
                             "type": "string",
-                            "description": "ISO-8601 UTC time when the cron may post",
+                            "description": (
+                                "ISO-8601 UTC due date. Calendar date is enough; the external "
+                                "weekday cron posts at the project post hour."
+                            ),
                         },
                         "account": {
                             "type": "string",

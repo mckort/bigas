@@ -1484,6 +1484,7 @@ def test_posting_brief_and_publish_appends_history(service, monkeypatch):
     assert brief["ai_instructions"] == "Focus on MCP."
     assert brief["source_urls"] == ["https://bigas.me/"]
     assert "Fetch every source_urls" in brief["guidance"]
+    assert "calendar date is enough" in brief["guidance"]
     texts = [row["text"] for row in brief["recent_texts"]]
     assert any("Publish me for history" in t for t in texts)
     assert any("Queued unique line for brief test" in t for t in texts)

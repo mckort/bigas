@@ -156,6 +156,8 @@ On `/social-posts`, each project's schedule section stores:
 
 MCP agents call `get_social_posting_brief` with `project_key` first. The response includes `ai_instructions`, `source_urls`, `recent_texts` (queue + posted history), and `guidance`. Fetch the listed URLs, avoid repeating `recent_texts` verbatim, then `create_social_post`. Successful publishes append to `recent_posted_texts` on the schedule so history survives the 7-day purge of posted queue rows.
 
+For `scheduled_at`, the **calendar date is enough**. An external weekday cron posts due rows at the project post hour (UTC); use that day's date (midnight UTC or the post hour from `cadence`).
+
 ## Add an X account for auto-posting
 
 Use this whenever Bigas should post as a new handle (weekly X drafts or scheduled `/social-posts`).

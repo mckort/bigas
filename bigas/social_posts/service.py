@@ -523,7 +523,10 @@ class SocialPostsService:
                 "Follow ai_instructions. Fetch every source_urls entry and any URLs "
                 "named in ai_instructions before drafting. Do not repeat any "
                 "recent_texts verbatim. Then call create_social_post (or "
-                "schedule_social_post) to queue."
+                "schedule_social_post) to queue. For scheduled_at, the calendar "
+                "date is enough: an external weekday cron posts due rows at the "
+                f"project post hour (UTC {int(schedule.get('post_hour_utc') or 14)}); "
+                "use that day's date (midnight UTC or the post hour)."
             ),
         }
 
