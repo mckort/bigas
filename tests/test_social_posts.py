@@ -1408,6 +1408,16 @@ def test_normalize_schedule_ai_instructions_and_source_urls():
         comma_url,
         "https://other.example/x",
     ]
+    assert normalize_source_urls(
+        [
+            "https://example.com/Case",
+            "https://example.com/case",
+            "https://Example.com/Case/",
+        ]
+    ) == [
+        "https://example.com/Case",
+        "https://example.com/case",
+    ]
 
 
 def test_merge_schedule_update_preserves_brief_when_omitted():
@@ -1733,6 +1743,109 @@ def test_append_recent_posted_text_keeps_concurrent_entries(store):
     assert sched["minutes_between_posts"] == 15
     assert sched["weekdays_only"] is False
     assert sched["source_urls"] == ["https://bigas.me/"]
+
+
+def test_append_recent_posted_text_skips_duplicate_post_id(service):
+    service.append_recent_posted_text(
+        "BIG",
+        text="Hello",
+        post_id="p1",
+        posted_at="2026-01-01T00:00:00+00:00",
+    )
+    service.append_recent_posted_text(
+        "BIG",
+        text="Hello again",
+        post_id="p1",
+        posted_at="2026-01-02T00:00:00+00:00",
+    )
+    service.append_recent_posted_text(
+        "BIG",
+        text="Other",
+        post_id="p2",
+        posted_at="2026-01-03T00:00:00+00:00",
+    )
+    hist = service.get_schedule("BIG", "x")["recent_posted_texts"]
+    assert [item["post_id"] for item in hist] == ["p1", "p2"]
+    assert hist[0]["text"] == "Hello"
+
+
+def test_firestore_append_skips_duplicate_post_id(monkeypatch):
+    from google.cloud import firestore as firestore_mod
+
+    from bigas.social_posts.store import FirestoreSocialPostStore
+
+    monkeypatch.setattr(firestore_mod, "transactional", lambda fn: fn)
+
+    class Snapshot:
+        def __init__(self, doc):
+            self._doc = doc
+            self.exists = doc.exists
+
+        def to_dict(self):
+            return dict(self._doc.data) if self._doc.data is not None else None
+
+    class Document:
+        def __init__(self, data, exists=True):
+            self.data = data
+            self.exists = exists
+
+        def get(self, transaction=None):
+            return Snapshot(self)
+
+        def set(self, *args, **kwargs):
+            raise AssertionError("schedule write must use a transaction")
+
+    class Transaction:
+        def __init__(self):
+            self.sets = []
+
+        def set(self, ref, payload, merge=False):
+            self.sets.append(payload)
+            ref.data = {**ref.data, **payload}
+            ref.exists = True
+
+    class Schedules:
+        def document(self, doc_id):
+            return doc
+
+    class Database:
+        def transaction(self):
+            return tx
+
+    doc = Document(
+        {
+            "project_key": "BIG",
+            "channel": "x",
+            "ai_instructions": "Keep",
+            "post_hour_utc": 0,
+            "recent_posted_texts": [
+                {"text": "First", "posted_at": "2026-01-01T00:00:00+00:00", "post_id": "p1"}
+            ],
+        }
+    )
+    tx = Transaction()
+    store = FirestoreSocialPostStore.__new__(FirestoreSocialPostStore)
+    store._client = Database()
+    store._schedules = Schedules()
+
+    store.append_recent_posted_text(
+        "BIG",
+        "x",
+        {"text": "Duplicate", "posted_at": "2026-01-02T00:00:00+00:00", "post_id": "p1"},
+    )
+    assert tx.sets == []
+    assert doc.data["ai_instructions"] == "Keep"
+    assert doc.data["recent_posted_texts"][0]["text"] == "First"
+
+    store.append_recent_posted_text(
+        "BIG",
+        "x",
+        {"text": "Second", "posted_at": "2026-01-03T00:00:00+00:00", "post_id": "p2"},
+    )
+    assert [item["post_id"] for item in doc.data["recent_posted_texts"]] == ["p1", "p2"]
+    assert doc.data["ai_instructions"] == "Keep"
+    assert doc.data["post_hour_utc"] == 0
+    assert len(tx.sets) == 1
 
 
 def test_schedule_patch_rejects_invalid_source_urls(monkeypatch):

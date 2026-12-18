@@ -35,6 +35,15 @@ def _is_https_url(url: str) -> bool:
     return parsed.scheme == "https" and bool(parsed.netloc)
 
 
+def _source_url_identity(url: str) -> str:
+    """Dedupe key. Host is case-insensitive; path, query, and fragment are not."""
+    trimmed = url.rstrip("/")
+    parsed = urlparse(trimmed)
+    query = f"?{parsed.query}" if parsed.query else ""
+    fragment = f"#{parsed.fragment}" if parsed.fragment else ""
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{parsed.path}{query}{fragment}"
+
+
 def _source_url_entries(raw: Any) -> Optional[List[str]]:
     """Non-empty source URL entries. None when ``raw`` is not a list or string."""
     if isinstance(raw, str):
@@ -84,10 +93,10 @@ def normalize_source_urls(raw: Any) -> List[str]:
     for url in items:
         if not _is_https_url(url):
             continue
-        key = url.rstrip("/")
-        if key.lower() in seen:
+        key = _source_url_identity(url)
+        if key in seen:
             continue
-        seen.add(key.lower())
+        seen.add(key)
         out.append(url)
         if len(out) >= SOURCE_URLS_MAX:
             break
@@ -116,6 +125,20 @@ def normalize_recent_posted_texts(raw: Any) -> List[Dict[str, str]]:
     if len(out) > RECENT_POSTED_TEXTS_MAX:
         out = out[-RECENT_POSTED_TEXTS_MAX:]
     return out
+
+
+def extend_recent_posted_texts(
+    history: Any, entry: Dict[str, Any]
+) -> Optional[List[Dict[str, str]]]:
+    """Append one posted text. ``None`` means this ``post_id`` is already stored."""
+    prior = list(history) if isinstance(history, list) else []
+    pid = str((entry or {}).get("post_id") or "").strip()
+    if pid and any(
+        isinstance(item, dict) and str(item.get("post_id") or "").strip() == pid
+        for item in prior
+    ):
+        return None
+    return normalize_recent_posted_texts([*prior, entry if isinstance(entry, dict) else {}])
 
 
 def normalize_schedule(raw: Any) -> Dict[str, Any]:

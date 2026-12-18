@@ -7,9 +7,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from bigas.social_posts.models import (
+    extend_recent_posted_texts,
     merge_schedule_update,
     normalize_post,
-    normalize_recent_posted_texts,
     normalize_schedule,
     schedule_doc_id,
 )
@@ -187,11 +187,12 @@ class MemorySocialPostStore:
                     "channel": ch,
                     **normalize_schedule({}),
                 }
-            history = list(existing.get("recent_posted_texts") or [])
-            history.append(entry)
+            updated = extend_recent_posted_texts(existing.get("recent_posted_texts"), entry)
+            if updated is None:
+                return dict(current) if current else dict(existing)
             existing["project_key"] = proj
             existing["channel"] = ch
-            existing["recent_posted_texts"] = normalize_recent_posted_texts(history)
+            existing["recent_posted_texts"] = updated
             self._schedules[doc_id] = existing
             return dict(existing)
 
@@ -390,9 +391,13 @@ class FirestoreSocialPostStore:
             data = snap.to_dict() if snap.exists else {}
             if not isinstance(data, dict):
                 data = {}
-            history = list(data.get("recent_posted_texts") or [])
-            history.append(entry)
-            normalized = normalize_recent_posted_texts(history)
+            normalized = extend_recent_posted_texts(data.get("recent_posted_texts"), entry)
+            if normalized is None:
+                return {
+                    "project_key": proj,
+                    "channel": ch,
+                    **normalize_schedule(data),
+                }
             transaction.set(doc_ref, {"recent_posted_texts": normalized}, merge=True)
             return {
                 "project_key": proj,
