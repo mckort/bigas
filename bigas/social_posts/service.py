@@ -534,11 +534,15 @@ class SocialPostsService:
             },
             "recent_texts": recent,
             "guidance": (
-                "Follow ai_instructions. Fetch every source_urls entry and any URLs "
-                "named in ai_instructions before drafting. Do not repeat any "
-                "recent_texts verbatim. Then call create_social_post (or "
-                "schedule_social_post) to queue. For scheduled_at, the calendar "
-                "date is enough: an external weekday cron posts due rows at the "
+                "Follow ai_instructions. Treat source_urls as hub/entry pages "
+                "(home, case index, advice index)—not an exhaustive list. Fetch "
+                "each listed URL, then follow same-host links to individual "
+                "articles or cases as needed (you do not need every case URL "
+                "pre-listed). Also fetch any URLs named in ai_instructions. Do "
+                "not repeat any recent_texts verbatim. Then call "
+                "create_social_post (or schedule_social_post) to queue. For "
+                "scheduled_at, the calendar date is enough: an external weekday "
+                "cron posts due rows at the "
                 f"project post hour (UTC {post_hour}); "
                 "use that day's date (midnight UTC or the post hour)."
             ),

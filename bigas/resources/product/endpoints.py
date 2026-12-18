@@ -2019,9 +2019,10 @@ def get_manifest():
                 "description": (
                     "Read AI posting instructions, source URLs, and recent post texts for a "
                     "project before drafting X posts. Outside agents need X (Twitter) Look "
-                    "and project access. Fetch every source_urls entry (and URLs named in "
-                    "ai_instructions) before drafting; do not repeat recent_texts verbatim. "
-                    "Then call create_social_post."
+                    "and project access. source_urls are hub/entry pages—fetch each, then "
+                    "follow same-host links to cases or articles (do not require every case "
+                    "URL to be listed). Also use URLs named in ai_instructions. Do not "
+                    "repeat recent_texts verbatim. Then call create_social_post."
                 ),
                 "path": "/mcp/tools/get_social_posting_brief",
                 "method": "POST",
@@ -2050,11 +2051,12 @@ def get_manifest():
                 "name": "create_social_post",
                 "description": (
                     "Queue a new X social post on /social-posts (scheduled_at, optional paused status). "
-                    "Before drafting: call get_social_posting_brief for the project_key, fetch listed "
-                    "source URLs, and avoid repeating recent_texts. Does not publish; the scheduler "
-                    "posts when due. Outside agents need X (Twitter) on Write and project access. "
-                    "Max 280 characters. Avoid em-dashes (—) and en-dashes (–); prefer commas, "
-                    "periods, or colons."
+                    "Before drafting: call get_social_posting_brief for the project_key, fetch hub "
+                    "source_urls and follow same-host links to the content you need, and avoid "
+                    "repeating recent_texts. Does not publish; the scheduler posts when due. "
+                    "Outside agents need X (Twitter) on Write and project access. Max 280 "
+                    "characters. Avoid em-dashes (—) and en-dashes (–); prefer commas, periods, "
+                    "or colons."
                 ),
                 "path": "/mcp/tools/create_social_post",
                 "method": "POST",
