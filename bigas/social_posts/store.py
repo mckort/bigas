@@ -1,13 +1,18 @@
 """Persistent store for scheduled social posts and per-project cadence."""
 from __future__ import annotations
 
-import os
 import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from bigas.social_posts.models import normalize_post, normalize_schedule, schedule_doc_id
+from bigas.social_posts.models import (
+    extend_recent_posted_texts,
+    merge_schedule_update,
+    normalize_post,
+    normalize_schedule,
+    schedule_doc_id,
+)
 
 
 def _utcnow() -> str:
@@ -144,14 +149,52 @@ class MemorySocialPostStore:
 
     def put_schedule(self, project_key: str, channel: str, cadence: Dict[str, Any]) -> Dict[str, Any]:
         doc_id = schedule_doc_id(project_key, channel)
-        payload = {
-            "project_key": (project_key or "").strip().upper(),
-            "channel": (channel or "x").strip().lower(),
-            **normalize_schedule(cadence),
-        }
         with self._lock:
+            existing = self._schedules.get(doc_id) or {
+                "project_key": (project_key or "").strip().upper(),
+                "channel": (channel or "x").strip().lower(),
+                **normalize_schedule({}),
+            }
+            payload = {
+                "project_key": (project_key or "").strip().upper(),
+                "channel": (channel or "x").strip().lower(),
+                **merge_schedule_update(existing, cadence),
+            }
             self._schedules[doc_id] = payload
             return dict(payload)
+
+    def append_recent_posted_text(
+        self,
+        project_key: str,
+        channel: str,
+        entry: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Append one history row under the store lock.
+
+        Only ``recent_posted_texts`` changes. Cadence and brief fields already
+        on the document are left as they were when the lock was taken.
+        """
+        doc_id = schedule_doc_id(project_key, channel)
+        proj = (project_key or "").strip().upper()
+        ch = (channel or "x").strip().lower()
+        with self._lock:
+            current = self._schedules.get(doc_id)
+            if current:
+                existing = dict(current)
+            else:
+                existing = {
+                    "project_key": proj,
+                    "channel": ch,
+                    **normalize_schedule({}),
+                }
+            updated = extend_recent_posted_texts(existing.get("recent_posted_texts"), entry)
+            if updated is None:
+                return dict(current) if current else dict(existing)
+            existing["project_key"] = proj
+            existing["channel"] = ch
+            existing["recent_posted_texts"] = updated
+            self._schedules[doc_id] = existing
+            return dict(existing)
 
 
 class FirestoreSocialPostStore:
@@ -295,14 +338,74 @@ class FirestoreSocialPostStore:
         }
 
     def put_schedule(self, project_key: str, channel: str, cadence: Dict[str, Any]) -> Dict[str, Any]:
+        from google.cloud import firestore
+
         doc_id = schedule_doc_id(project_key, channel)
-        payload = {
-            "project_key": (project_key or "").strip().upper(),
-            "channel": (channel or "x").strip().lower(),
-            **normalize_schedule(cadence),
-        }
-        self._schedules.document(doc_id).set(payload, merge=True)
-        return payload
+        doc_ref = self._schedules.document(doc_id)
+        proj = (project_key or "").strip().upper()
+        ch = (channel or "x").strip().lower()
+
+        @firestore.transactional
+        def _put(transaction):
+            snap = doc_ref.get(transaction=transaction)
+            data = snap.to_dict() if snap.exists else None
+            if data:
+                existing = {
+                    "project_key": proj,
+                    "channel": ch,
+                    **normalize_schedule(data),
+                }
+            else:
+                existing = {
+                    "project_key": proj,
+                    "channel": ch,
+                    **normalize_schedule({}),
+                }
+            payload = {
+                "project_key": proj,
+                "channel": ch,
+                **merge_schedule_update(existing, cadence),
+            }
+            transaction.set(doc_ref, payload, merge=True)
+            return payload
+
+        return _put(self._client.transaction())
+
+    def append_recent_posted_text(
+        self,
+        project_key: str,
+        channel: str,
+        entry: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Append one history row in a transaction, writing only that field."""
+        from google.cloud import firestore
+
+        doc_id = schedule_doc_id(project_key, channel)
+        doc_ref = self._schedules.document(doc_id)
+        proj = (project_key or "").strip().upper()
+        ch = (channel or "x").strip().lower()
+
+        @firestore.transactional
+        def _append(transaction):
+            snap = doc_ref.get(transaction=transaction)
+            data = snap.to_dict() if snap.exists else {}
+            if not isinstance(data, dict):
+                data = {}
+            normalized = extend_recent_posted_texts(data.get("recent_posted_texts"), entry)
+            if normalized is None:
+                return {
+                    "project_key": proj,
+                    "channel": ch,
+                    **normalize_schedule(data),
+                }
+            transaction.set(doc_ref, {"recent_posted_texts": normalized}, merge=True)
+            return {
+                "project_key": proj,
+                "channel": ch,
+                **normalize_schedule({**data, "recent_posted_texts": normalized}),
+            }
+
+        return _append(self._client.transaction())
 
 
 _store = None

@@ -2015,12 +2015,46 @@ def get_manifest():
                 },
             },
             {
+                "name": "get_social_posting_brief",
+                "description": (
+                    "Read AI posting instructions, source URLs, and recent post texts for a "
+                    "project before drafting X posts. Outside agents need X (Twitter) Look "
+                    "and project access. Fetch every source_urls entry (and URLs named in "
+                    "ai_instructions) before drafting; do not repeat recent_texts verbatim. "
+                    "Then call create_social_post."
+                ),
+                "path": "/mcp/tools/get_social_posting_brief",
+                "method": "POST",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_key": {
+                            "type": "string",
+                            "description": "Board project key (e.g. BIG, ACME)",
+                        },
+                        "channel": {
+                            "type": "string",
+                            "description": "Channel (default x). Outside agents may only use x.",
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": (
+                                "Max recent texts to return (1–100, default 30)."
+                            ),
+                        },
+                    },
+                    "required": ["project_key"],
+                },
+            },
+            {
                 "name": "create_social_post",
                 "description": (
                     "Queue a new X social post on /social-posts (scheduled_at, optional paused status). "
-                    "Does not publish; the scheduler posts when due. Outside agents need X (Twitter) on "
-                    "Write and project access. Max 280 characters. Avoid em-dashes (—) and en-dashes (–); "
-                    "prefer commas, periods, or colons."
+                    "Before drafting: call get_social_posting_brief for the project_key, fetch listed "
+                    "source URLs, and avoid repeating recent_texts. Does not publish; the scheduler "
+                    "posts when due. Outside agents need X (Twitter) on Write and project access. "
+                    "Max 280 characters. Avoid em-dashes (—) and en-dashes (–); prefer commas, "
+                    "periods, or colons."
                 ),
                 "path": "/mcp/tools/create_social_post",
                 "method": "POST",
@@ -2040,7 +2074,12 @@ def get_manifest():
                         },
                         "scheduled_at": {
                             "type": "string",
-                            "description": "ISO-8601 UTC when the cron may post",
+                            "description": (
+                                "ISO-8601 UTC due date for the queue. The calendar date is enough: "
+                                "an external weekday cron posts due rows at the project post hour. "
+                                "Prefer that day's date at midnight UTC or the post hour from "
+                                "get_social_posting_brief.cadence."
+                            ),
                         },
                         "status": {
                             "type": "string",
@@ -2063,7 +2102,11 @@ def get_manifest():
             },
             {
                 "name": "schedule_social_post",
-                "description": "Alias for create_social_post.",
+                "description": (
+                    "Alias for create_social_post. Before drafting, call "
+                    "get_social_posting_brief and fetch source URLs. For scheduled_at, "
+                    "the date is enough; the external cron sets the weekday post time."
+                ),
                 "path": "/mcp/tools/schedule_social_post",
                 "method": "POST",
                 "parameters": {
@@ -2086,7 +2129,7 @@ def get_manifest():
                     "Does not publish. Use update_social_post to edit text/schedule or set status "
                     "paused/cancelled. Outside agents only see allowed_projects and channel x "
                     "(optional limit 1–200, default 50). Prefer project_key=ACME "
-                    "or BIG when cleaning a catalog."
+                    "or BIG when cleaning a catalog. For drafting, prefer get_social_posting_brief."
                 ),
                 "path": "/mcp/tools/list_social_posts",
                 "method": "POST",
@@ -2154,7 +2197,10 @@ def get_manifest():
                         },
                         "scheduled_at": {
                             "type": "string",
-                            "description": "ISO-8601 UTC time when the cron may post",
+                            "description": (
+                                "ISO-8601 UTC due date. Calendar date is enough; the external "
+                                "weekday cron posts at the project post hour."
+                            ),
                         },
                         "account": {
                             "type": "string",

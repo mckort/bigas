@@ -21,6 +21,27 @@ const PHOTO_ACCEPT = 'image/png,image/jpeg,.png,.jpg,.jpeg'
 
 /** Non-scheduled groups under expandable headlines (paused first, then the rest). */
 const ARCHIVE_STATUS_ORDER = ['paused', 'publishing', 'failed', 'cancelled', 'posted']
+const SOURCE_URLS_MAX = 20
+
+function sourceUrlsError(urls) {
+  if (urls.length > SOURCE_URLS_MAX) {
+    return `source_urls accepts at most ${SOURCE_URLS_MAX} URLs`
+  }
+  const invalid = []
+  for (const url of urls) {
+    try {
+      const parsed = new URL(url)
+      if (parsed.protocol !== 'https:' || !parsed.hostname) invalid.push(url)
+    } catch {
+      invalid.push(url)
+    }
+  }
+  if (!invalid.length) return ''
+  const shown = invalid.slice(0, 5).join(', ')
+  const extra = invalid.length - 5
+  const suffix = extra > 0 ? ` (+${extra} more)` : ''
+  return `source_urls must be https URLs with a host: ${shown}${suffix}`
+}
 
 function formatWhen(iso) {
   if (!iso) return '—'
@@ -288,14 +309,21 @@ function PostCard({ post, onSaved, defaultCollapsed = false }) {
                 </option>
               ))}
             </select>
-            <input
-              type="datetime-local"
-              className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] flex-1 disabled:opacity-60"
-              value={scheduledAt}
-              onChange={(e) => setScheduledAt(e.target.value)}
-              disabled={uploading}
-            />
+            <label className="flex flex-col gap-1 text-sm flex-1 min-w-0">
+              <span className="text-xs text-muted">Due date (time set by scheduler)</span>
+              <input
+                type="datetime-local"
+                className="rounded-lg border border-border bg-bg px-3 py-2 text-sm min-h-[44px] w-full disabled:opacity-60"
+                value={scheduledAt}
+                onChange={(e) => setScheduledAt(e.target.value)}
+                disabled={uploading}
+              />
+            </label>
           </div>
+          <p className="text-[11px] text-muted">
+            An external cron posts due rows on weekdays at the project post hour (UTC). The calendar date is what
+            matters; any time that day is fine.
+          </p>
           <div className="flex flex-col gap-2 pt-1 border-t border-border" aria-busy={uploading}>
             <p className="text-xs text-muted">
               Images ({images.length}/{MAX_IMAGES}) — PNG, JPEG, or one GIF. Attached when this post publishes.
@@ -420,6 +448,9 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
   const [seedingSeries, setSeedingSeries] = useState('')
   const [scheduleHour, setScheduleHour] = useState(14)
   const [weekdaysOnly, setWeekdaysOnly] = useState(true)
+  const [aiInstructions, setAiInstructions] = useState('')
+  const [sourceUrlsText, setSourceUrlsText] = useState('')
+  const [savingSchedule, setSavingSchedule] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -435,6 +466,8 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
       setSchedule(sched)
       setScheduleHour(sched.post_hour_utc ?? 14)
       setWeekdaysOnly(sched.weekdays_only !== false)
+      setAiInstructions(sched.ai_instructions || '')
+      setSourceUrlsText(Array.isArray(sched.source_urls) ? sched.source_urls.join('\n') : '')
     } catch (e) {
       setError(e.message || 'Failed to load')
     } finally {
@@ -520,16 +553,32 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
   }
 
   const saveSchedule = async () => {
+    if (savingSchedule) return
     setError('')
     setNotice('')
+    const source_urls = sourceUrlsText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+    const urlError = sourceUrlsError(source_urls)
+    if (urlError) {
+      setError(urlError)
+      return
+    }
+    setSavingSchedule(true)
     try {
       await updateSocialPostsSchedule(projectKey, {
         post_hour_utc: Number(scheduleHour),
         weekdays_only: weekdaysOnly,
+        ai_instructions: aiInstructions,
+        source_urls,
       })
+      setNotice('Schedule and AI instructions saved.')
       await load()
     } catch (e) {
       setError(e.message || 'Could not save schedule')
+    } finally {
+      setSavingSchedule(false)
     }
   }
 
@@ -561,7 +610,9 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
         <div className="min-h-0 flex flex-col gap-4 p-4 pb-24 lg:pb-6 max-w-3xl mx-auto w-full">
           <p className="text-sm text-muted max-w-prose">
             Queued tips and announcements per project and X account. Edit copy, attach images, pause a slot, or adjust
-            cadence before the cron posts. Posted, failed, and cancelled rows drop off after 7 days; scheduled and paused stay.
+            cadence before the cron posts. The external scheduler runs on a fixed weekday clock (see post hour below);
+            picking the publish <em>date</em> is enough. Posted, failed, and cancelled rows drop off after 7 days;
+            scheduled and paused stay.
           </p>
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
             <label className="flex flex-col gap-1 text-sm flex-1 min-w-[8rem]">
@@ -628,6 +679,9 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
                     value={scheduleHour}
                     onChange={(e) => setScheduleHour(e.target.value)}
                   />
+                  <span className="text-xs text-muted">
+                    Used when seeding catalog slots. Live publish still waits for the external weekday cron.
+                  </span>
                 </label>
                 <label className="flex items-center gap-2 text-sm min-h-[44px]">
                   <input
@@ -637,10 +691,37 @@ export default function SocialPostsLayout({ onLogout, onSwitchView, onOpenSettin
                   />
                   Weekdays only
                 </label>
-                <button type="button" onClick={saveSchedule} className="px-4 py-2 rounded-lg bg-accent text-white text-sm min-h-[44px]">
-                  Save cadence
-                </button>
               </div>
+              <label className="flex flex-col gap-1 text-sm">
+                AI posting instructions
+                <textarea
+                  className="rounded-lg border border-border bg-bg px-3 py-2 min-h-[120px] w-full"
+                  value={aiInstructions}
+                  onChange={(e) => setAiInstructions(e.target.value)}
+                  maxLength={4000}
+                  placeholder="e.g. Mix case posts, advice from the site, and general product info. Fetch the source URLs before drafting. Do not repeat recent posts verbatim."
+                />
+                <span className="text-xs text-muted">
+                  Agents call get_social_posting_brief, then fetch source URLs, before queueing posts.
+                </span>
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                Source URLs (one https URL per line)
+                <textarea
+                  className="rounded-lg border border-border bg-bg px-3 py-2 min-h-[88px] w-full font-mono text-xs"
+                  value={sourceUrlsText}
+                  onChange={(e) => setSourceUrlsText(e.target.value)}
+                  placeholder={'https://passorfund.com/\nhttps://passorfund.com/advice'}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={saveSchedule}
+                disabled={savingSchedule}
+                className="px-4 py-2 rounded-lg bg-accent text-white text-sm min-h-[44px] self-start disabled:opacity-60"
+              >
+                {savingSchedule ? 'Saving…' : 'Save schedule and AI instructions'}
+              </button>
             </section>
           )}
           {loading && <p className="text-sm text-muted">Loading…</p>}

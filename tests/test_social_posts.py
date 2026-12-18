@@ -12,7 +12,13 @@ import pytest
 
 from bigas.providers.notifications.x import TWEET_MAX_CHARS
 from bigas.social_posts.catalog import load_catalog
-from bigas.social_posts.models import SOCIAL_POST_TERMINAL_TTL_DAYS, normalize_post
+from bigas.social_posts.models import (
+    SOCIAL_POST_TERMINAL_TTL_DAYS,
+    merge_schedule_update,
+    normalize_post,
+    normalize_schedule,
+    normalize_source_urls,
+)
 from bigas.social_posts.schedule import due_posts
 from bigas.social_posts.service import SocialPostsError, SocialPostsService
 from bigas.social_posts.store import MemorySocialPostStore
@@ -1367,3 +1373,551 @@ def test_status_change_stamps_status_changed_at(service, store):
     assert updated["status_changed_at"] > "2026-01-01T00:00:00+00:00"
     same = service.update_post("stamp-1", {"text": "Pause me still"})
     assert same["status_changed_at"] == updated["status_changed_at"]
+
+
+def test_normalize_schedule_ai_instructions_and_source_urls():
+    row = normalize_schedule(
+        {
+            "post_hour_utc": 9,
+            "weekdays_only": False,
+            "ai_instructions": "  Mix case and advice.  ",
+            "source_urls": [
+                "https://passorfund.com/",
+                "http://insecure.example",
+                "https://passorfund.com/",
+                "not-a-url",
+                "https://passorfund.com/advice",
+            ],
+        }
+    )
+    assert row["post_hour_utc"] == 9
+    assert row["weekdays_only"] is False
+    assert row["ai_instructions"] == "Mix case and advice."
+    assert row["source_urls"] == [
+        "https://passorfund.com/",
+        "https://passorfund.com/advice",
+    ]
+    assert row["recent_posted_texts"] == []
+    assert normalize_source_urls("https://a.example/\nhttps://b.example/x") == [
+        "https://a.example/",
+        "https://b.example/x",
+    ]
+    comma_url = "https://example.com/search?q=a,b"
+    assert normalize_source_urls(comma_url) == [comma_url]
+    assert normalize_source_urls(f"{comma_url}\nhttps://other.example/x") == [
+        comma_url,
+        "https://other.example/x",
+    ]
+    assert normalize_source_urls(
+        [
+            "https://example.com/Case",
+            "https://example.com/case",
+            "https://Example.com/Case/",
+        ]
+    ) == [
+        "https://example.com/Case",
+        "https://example.com/case",
+    ]
+
+
+def test_merge_schedule_update_preserves_brief_when_omitted():
+    existing = normalize_schedule(
+        {
+            "ai_instructions": "Keep me",
+            "source_urls": ["https://passorfund.com/"],
+            "recent_posted_texts": [
+                {"text": "Old post", "posted_at": "2026-01-01T00:00:00+00:00", "post_id": "p1"}
+            ],
+            "post_hour_utc": 14,
+        }
+    )
+    merged = merge_schedule_update(existing, {"post_hour_utc": 11, "weekdays_only": True})
+    assert merged["post_hour_utc"] == 11
+    assert merged["ai_instructions"] == "Keep me"
+    assert merged["source_urls"] == ["https://passorfund.com/"]
+    assert merged["recent_posted_texts"][0]["text"] == "Old post"
+    cleared = merge_schedule_update(existing, {"ai_instructions": "", "source_urls": []})
+    assert cleared["ai_instructions"] == ""
+    assert cleared["source_urls"] == []
+
+
+def test_merge_schedule_update_preserves_omitted_cadence():
+    existing = normalize_schedule(
+        {
+            "weekdays_only": False,
+            "post_hour_utc": 0,
+            "minutes_between_posts": 45,
+            "ai_instructions": "Keep me",
+        }
+    )
+    merged = merge_schedule_update(existing, {"ai_instructions": "Still here"})
+    assert merged["weekdays_only"] is False
+    assert merged["post_hour_utc"] == 0
+    assert merged["minutes_between_posts"] == 45
+    assert merged["ai_instructions"] == "Still here"
+    changed = merge_schedule_update(existing, {"post_hour_utc": 11})
+    assert changed["post_hour_utc"] == 11
+    assert changed["minutes_between_posts"] == 45
+    assert changed["weekdays_only"] is False
+
+
+def test_seed_preserves_ai_instructions(service):
+    service.update_schedule(
+        "BIG",
+        "x",
+        {
+            "ai_instructions": "Ship tips only",
+            "source_urls": ["https://bigas.me/"],
+            "post_hour_utc": 14,
+        },
+    )
+    service.seed_series("ai-team-tips")
+    sched = service.get_schedule("BIG", "x")
+    assert sched["ai_instructions"] == "Ship tips only"
+    assert sched["source_urls"] == ["https://bigas.me/"]
+
+
+def test_posting_brief_and_publish_appends_history(service, monkeypatch):
+    monkeypatch.setenv("X_ACCOUNTS", "bigasmyaiteam")
+    monkeypatch.setenv("X_ACCOUNT_PROJECT_MAP", "bigasmyaiteam:BIG")
+    service.update_schedule(
+        "BIG",
+        "x",
+        {
+            "ai_instructions": "Focus on MCP.",
+            "source_urls": ["https://bigas.me/"],
+        },
+    )
+    service.create_post(
+        project_key="BIG",
+        text="Queued unique line for brief test #MCP",
+        scheduled_at="2026-12-20T14:00:00+00:00",
+        account="bigasmyaiteam",
+    )
+
+    class FakeX:
+        def post_thread(self, account, tweets, *, media_ids=None):
+            return ["4242"]
+
+        def configured_accounts(self):
+            return ["bigasmyaiteam"]
+
+    service._x = FakeX()
+    due = service.create_post(
+        project_key="BIG",
+        text="Publish me for history #BuildInPublic",
+        scheduled_at="2000-01-01T14:00:00+00:00",
+        account="bigasmyaiteam",
+    )
+    out = service.publish_due(project_key="BIG", limit=1)
+    assert out["posted"]
+    hist = service.get_schedule("BIG", "x")["recent_posted_texts"]
+    assert any(item["text"].startswith("Publish me for history") for item in hist)
+    assert hist[-1]["post_id"] == due["post_id"]
+
+    brief = service.posting_brief("BIG", limit=10)
+    assert brief["ok"] is True
+    assert brief["ai_instructions"] == "Focus on MCP."
+    assert brief["source_urls"] == ["https://bigas.me/"]
+    assert "Fetch every source_urls" in brief["guidance"]
+    assert "calendar date is enough" in brief["guidance"]
+    texts = [row["text"] for row in brief["recent_texts"]]
+    assert any("Publish me for history" in t for t in texts)
+    assert any("Queued unique line for brief test" in t for t in texts)
+
+
+def test_get_social_posting_brief_mcp(monkeypatch):
+    client, store_mod, previous = _social_client(monkeypatch, mode="open")
+    headers = {"X-Bigas-Access-Key": "owner-key"}
+    try:
+        missing = client.post(
+            "/mcp/tools/get_social_posting_brief",
+            json={},
+            headers=headers,
+        )
+        assert missing.status_code == 400
+
+        store_mod._store.put_schedule(
+            "POF",
+            "x",
+            {
+                "ai_instructions": "Mix case and advice from the site.",
+                "source_urls": ["https://passorfund.com/", "https://passorfund.com/advice"],
+                "post_hour_utc": 14,
+                "weekdays_only": True,
+            },
+        )
+
+        brief = client.post(
+            "/mcp/tools/get_social_posting_brief",
+            json={"project_key": "POF", "limit": 5},
+            headers=headers,
+        )
+        assert brief.status_code == 200
+        body = brief.get_json()
+        assert body["ok"] is True
+        assert "Mix case and advice" in body["ai_instructions"]
+        assert "https://passorfund.com/" in body["source_urls"]
+        assert body["guidance"]
+
+        bad_channel = client.post(
+            "/mcp/tools/get_social_posting_brief",
+            json={"project_key": "POF", "channel": "linkedin"},
+            headers=headers,
+        )
+        assert bad_channel.status_code == 400
+        assert bad_channel.get_json()["error"] == "channel must be x"
+    finally:
+        store_mod._store = previous
+
+
+def test_update_schedule_keeps_omitted_gap_and_rejects_bad_urls(service):
+    service.update_schedule(
+        "BIG",
+        "x",
+        {
+            "post_hour_utc": 0,
+            "weekdays_only": False,
+            "minutes_between_posts": 25,
+            "ai_instructions": "Keep",
+            "source_urls": ["https://bigas.me/"],
+        },
+    )
+    saved = service.update_schedule(
+        "BIG",
+        "x",
+        {
+            "post_hour_utc": 8,
+            "weekdays_only": True,
+            "ai_instructions": "Keep",
+            "source_urls": ["https://bigas.me/docs"],
+        },
+    )
+    assert saved["minutes_between_posts"] == 25
+    assert saved["post_hour_utc"] == 8
+    assert saved["weekdays_only"] is True
+    with pytest.raises(SocialPostsError, match="https"):
+        service.update_schedule(
+            "BIG",
+            "x",
+            {"source_urls": ["http://insecure.example", "https://bigas.me/ok"]},
+        )
+    sched = service.get_schedule("BIG", "x")
+    assert sched["source_urls"] == ["https://bigas.me/docs"]
+    assert sched["minutes_between_posts"] == 25
+    assert sched["post_hour_utc"] == 8
+    with pytest.raises(SocialPostsError, match="at most 20"):
+        service.update_schedule(
+            "BIG",
+            "x",
+            {"source_urls": [f"https://example.com/{i}" for i in range(21)]},
+        )
+    comma_url = "https://example.com/search?q=a,b"
+    kept = service.update_schedule("BIG", "x", {"source_urls": comma_url})
+    assert kept["source_urls"] == [comma_url]
+    assert kept["minutes_between_posts"] == 25
+
+
+def test_seed_without_cadence_keeps_project_settings(service, monkeypatch):
+    from bigas.social_posts.catalog import load_catalog as real_load
+
+    service.update_schedule(
+        "BIG",
+        "x",
+        {
+            "post_hour_utc": 0,
+            "weekdays_only": False,
+            "minutes_between_posts": 40,
+            "ai_instructions": "Stay",
+            "source_urls": ["https://bigas.me/"],
+        },
+    )
+    catalog = real_load("ai-team-tips")
+    stripped = dict(catalog)
+    stripped.pop("cadence", None)
+
+    def _load(series):
+        if series == "ai-team-tips":
+            return stripped
+        return real_load(series)
+
+    monkeypatch.setattr("bigas.social_posts.service.load_catalog", _load)
+    service.seed_series("ai-team-tips")
+    sched = service.get_schedule("BIG", "x")
+    assert sched["post_hour_utc"] == 0
+    assert sched["weekdays_only"] is False
+    assert sched["minutes_between_posts"] == 40
+    assert sched["ai_instructions"] == "Stay"
+    assert sched["source_urls"] == ["https://bigas.me/"]
+    posts = service.list_posts(project_key="BIG")
+    assert len(posts) >= 2
+    first = datetime.fromisoformat(posts[0]["scheduled_at"])
+    second = datetime.fromisoformat(posts[1]["scheduled_at"])
+    assert first.hour == 0 and first.minute == 0
+    assert (second - first) == timedelta(minutes=40)
+
+
+def test_posting_brief_keeps_queue_when_history_fills_limit(service):
+    history = [
+        {
+            "text": f"History line {i} for dedup",
+            "posted_at": "2026-01-01T00:00:00+00:00",
+            "post_id": f"h{i}",
+        }
+        for i in range(40)
+    ]
+    service.update_schedule(
+        "BIG",
+        "x",
+        {
+            "post_hour_utc": 0,
+            "weekdays_only": False,
+            "minutes_between_posts": 15,
+            "recent_posted_texts": history,
+            "ai_instructions": "Keep queue visible",
+        },
+    )
+    service.create_post(
+        project_key="BIG",
+        text="Upcoming scheduled must stay visible",
+        scheduled_at="2026-12-20T00:00:00+00:00",
+        status="scheduled",
+    )
+    service.create_post(
+        project_key="BIG",
+        text="Paused draft must stay visible",
+        scheduled_at="2026-12-21T00:00:00+00:00",
+        status="paused",
+    )
+    brief = service.posting_brief("BIG", limit=30)
+    assert brief["cadence"]["post_hour_utc"] == 0
+    assert brief["cadence"]["weekdays_only"] is False
+    assert brief["cadence"]["minutes_between_posts"] == 15
+    assert "UTC 0" in brief["guidance"]
+    texts = [row["text"] for row in brief["recent_texts"]]
+    assert len(texts) == 30
+    assert set(texts[:2]) == {
+        "Upcoming scheduled must stay visible",
+        "Paused draft must stay visible",
+    }
+    assert all(row["source"] == "queue" for row in brief["recent_texts"][:2])
+    assert any(text.startswith("History line") for text in texts[2:])
+
+
+def test_append_recent_posted_text_keeps_concurrent_entries(store):
+    store.put_schedule(
+        "BIG",
+        "x",
+        {
+            "ai_instructions": "original",
+            "post_hour_utc": 0,
+            "minutes_between_posts": 15,
+            "weekdays_only": False,
+            "source_urls": ["https://bigas.me/"],
+        },
+    )
+    barrier = threading.Barrier(8)
+
+    def worker(i):
+        barrier.wait()
+        store.append_recent_posted_text(
+            "BIG",
+            "x",
+            {
+                "text": f"concurrent post {i}",
+                "posted_at": "2026-06-01T00:00:00+00:00",
+                "post_id": f"c{i}",
+            },
+        )
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    sched = store.get_schedule("BIG", "x")
+    texts = {item["text"] for item in sched["recent_posted_texts"]}
+    assert texts == {f"concurrent post {i}" for i in range(8)}
+    assert sched["ai_instructions"] == "original"
+    assert sched["post_hour_utc"] == 0
+    assert sched["minutes_between_posts"] == 15
+    assert sched["weekdays_only"] is False
+    assert sched["source_urls"] == ["https://bigas.me/"]
+
+
+def test_append_recent_posted_text_skips_duplicate_post_id(service):
+    service.append_recent_posted_text(
+        "BIG",
+        text="Hello",
+        post_id="p1",
+        posted_at="2026-01-01T00:00:00+00:00",
+    )
+    service.append_recent_posted_text(
+        "BIG",
+        text="Hello again",
+        post_id="p1",
+        posted_at="2026-01-02T00:00:00+00:00",
+    )
+    service.append_recent_posted_text(
+        "BIG",
+        text="Other",
+        post_id="p2",
+        posted_at="2026-01-03T00:00:00+00:00",
+    )
+    hist = service.get_schedule("BIG", "x")["recent_posted_texts"]
+    assert [item["post_id"] for item in hist] == ["p1", "p2"]
+    assert hist[0]["text"] == "Hello"
+
+
+def test_firestore_append_skips_duplicate_post_id(monkeypatch):
+    from google.cloud import firestore as firestore_mod
+
+    from bigas.social_posts.store import FirestoreSocialPostStore
+
+    monkeypatch.setattr(firestore_mod, "transactional", lambda fn: fn)
+
+    class Snapshot:
+        def __init__(self, doc):
+            self._doc = doc
+            self.exists = doc.exists
+
+        def to_dict(self):
+            return dict(self._doc.data) if self._doc.data is not None else None
+
+    class Document:
+        def __init__(self, data, exists=True):
+            self.data = data
+            self.exists = exists
+
+        def get(self, transaction=None):
+            return Snapshot(self)
+
+        def set(self, *args, **kwargs):
+            raise AssertionError("schedule write must use a transaction")
+
+    class Transaction:
+        def __init__(self):
+            self.sets = []
+
+        def set(self, ref, payload, merge=False):
+            self.sets.append(payload)
+            ref.data = {**ref.data, **payload}
+            ref.exists = True
+
+    class Schedules:
+        def document(self, doc_id):
+            return doc
+
+    class Database:
+        def transaction(self):
+            return tx
+
+    doc = Document(
+        {
+            "project_key": "BIG",
+            "channel": "x",
+            "ai_instructions": "Keep",
+            "post_hour_utc": 0,
+            "recent_posted_texts": [
+                {"text": "First", "posted_at": "2026-01-01T00:00:00+00:00", "post_id": "p1"}
+            ],
+        }
+    )
+    tx = Transaction()
+    store = FirestoreSocialPostStore.__new__(FirestoreSocialPostStore)
+    store._client = Database()
+    store._schedules = Schedules()
+
+    store.append_recent_posted_text(
+        "BIG",
+        "x",
+        {"text": "Duplicate", "posted_at": "2026-01-02T00:00:00+00:00", "post_id": "p1"},
+    )
+    assert tx.sets == []
+    assert doc.data["ai_instructions"] == "Keep"
+    assert doc.data["recent_posted_texts"][0]["text"] == "First"
+
+    store.append_recent_posted_text(
+        "BIG",
+        "x",
+        {"text": "Second", "posted_at": "2026-01-03T00:00:00+00:00", "post_id": "p2"},
+    )
+    assert [item["post_id"] for item in doc.data["recent_posted_texts"]] == ["p1", "p2"]
+    assert doc.data["ai_instructions"] == "Keep"
+    assert doc.data["post_hour_utc"] == 0
+    assert len(tx.sets) == 1
+
+
+def test_schedule_patch_rejects_invalid_source_urls(monkeypatch):
+    client, store_mod, previous = _social_client(monkeypatch, mode="open")
+    headers = {
+        "Authorization": "Bearer test-dev-token",
+        "Content-Type": "application/json",
+    }
+    try:
+        store_mod._store.put_schedule(
+            "BIG",
+            "x",
+            {
+                "minutes_between_posts": 30,
+                "post_hour_utc": 0,
+                "weekdays_only": False,
+                "source_urls": ["https://bigas.me/"],
+                "ai_instructions": "keep",
+            },
+        )
+        bad = client.patch(
+            "/api/social-posts/schedule",
+            json={
+                "project_key": "BIG",
+                "channel": "x",
+                "cadence": {
+                    "post_hour_utc": 9,
+                    "weekdays_only": True,
+                    "ai_instructions": "keep",
+                    "source_urls": ["http://insecure.example", "https://bigas.me/ok"],
+                },
+            },
+            headers=headers,
+        )
+        assert bad.status_code == 400
+        assert "https" in bad.get_json()["error"]
+        sched = store_mod._store.get_schedule("BIG", "x")
+        assert sched["source_urls"] == ["https://bigas.me/"]
+        assert sched["minutes_between_posts"] == 30
+        assert sched["post_hour_utc"] == 0
+
+        too_many = client.patch(
+            "/api/social-posts/schedule",
+            json={
+                "project_key": "BIG",
+                "cadence": {
+                    "source_urls": [f"https://example.com/{i}" for i in range(21)],
+                },
+            },
+            headers=headers,
+        )
+        assert too_many.status_code == 400
+        assert "at most 20" in too_many.get_json()["error"]
+
+        comma_url = "https://bigas.me/q?x=1,2"
+        ok = client.patch(
+            "/api/social-posts/schedule",
+            json={
+                "project_key": "BIG",
+                "cadence": {
+                    "post_hour_utc": 9,
+                    "weekdays_only": True,
+                    "ai_instructions": "keep",
+                    "source_urls": ["https://bigas.me/a", comma_url],
+                },
+            },
+            headers=headers,
+        )
+        assert ok.status_code == 200
+        saved = ok.get_json()
+        assert saved["post_hour_utc"] == 9
+        assert saved["minutes_between_posts"] == 30
+        assert saved["source_urls"] == ["https://bigas.me/a", comma_url]
+    finally:
+        store_mod._store = previous

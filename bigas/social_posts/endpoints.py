@@ -15,7 +15,7 @@ from bigas.social_posts.gateway_auth import (
     validate_outside_status,
     validate_text_length,
 )
-from bigas.social_posts.models import SOCIAL_POST_STATUSES
+from bigas.social_posts.models import SOCIAL_POST_CHANNELS, SOCIAL_POST_STATUSES
 from bigas.social_posts.service import SocialPostsError, SocialPostsService, require_scheduled_at
 from bigas.tickets.claims import current_gateway_agent, is_outside_gateway_agent
 
@@ -107,7 +107,10 @@ def social_posts_schedule():
     if not project_key:
         return jsonify({"error": "project_key is required"}), 400
     cadence = body.get("cadence") if isinstance(body.get("cadence"), dict) else body
-    return jsonify(_service().update_schedule(project_key, channel, cadence))
+    try:
+        return jsonify(_service().update_schedule(project_key, channel, cadence))
+    except SocialPostsError as exc:
+        return jsonify({"error": str(exc)}), 400
 
 
 @social_posts_bp.route("/api/social-posts/seed", methods=["POST"])
@@ -297,6 +300,43 @@ def list_social_posts_tool():
         if limit is not None:
             posts = posts[:limit]
     return jsonify({"ok": True, "count": len(posts), "posts": posts})
+
+
+@social_posts_bp.route("/mcp/tools/get_social_posting_brief", methods=["POST"])
+def get_social_posting_brief_tool():
+    """Return AI posting instructions, source URLs, and recent texts for a project."""
+    denied = require_owner_mcp_or_outside_agent()
+    if denied is not None:
+        return denied
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        body = {}
+    agent = current_gateway_agent()
+    outside = is_outside_gateway_agent(agent)
+    project_key = str(body.get("project_key") or "").strip().upper()
+    if not project_key:
+        return jsonify({"ok": False, "error": "project_key is required"}), 400
+    channel = str(body.get("channel") or "x").strip().lower() or "x"
+    if channel not in SOCIAL_POST_CHANNELS:
+        allowed = ", ".join(sorted(SOCIAL_POST_CHANNELS))
+        return jsonify({"ok": False, "error": f"channel must be {allowed}"}), 400
+    if outside:
+        forbidden = deny_if_project_forbidden(agent, project_key, write=False)
+        if forbidden is not None:
+            return forbidden
+    try:
+        limit = int(body.get("limit", 30))
+    except (TypeError, ValueError):
+        limit = 30
+    try:
+        result = _service().posting_brief(
+            project_key,
+            channel=channel,
+            limit=limit,
+        )
+    except SocialPostsError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify(result)
 
 
 def _create_social_post_handler():
