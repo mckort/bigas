@@ -2030,7 +2030,7 @@ def get_manifest():
                     "properties": {
                         "project_key": {
                             "type": "string",
-                            "description": "Board project key (e.g. POF, BIG, VFA)",
+                            "description": "Board project key (e.g. BIG, ACME)",
                         },
                         "channel": {
                             "type": "string",
