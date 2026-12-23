@@ -648,6 +648,222 @@ def test_gateway_get_deploy_risk_report_advances_finished_poll_to_ready(monkeypa
     assert out.get("recommended_action") == "confirm_deploy"
 
 
+def test_gateway_prepare_deploy_placeholder_second_call_stays_in_progress(monkeypatch):
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    from bigas.chat.db import get_chat_store
+    from bigas.resources.devops import pipeline as pipe
+
+    agent_id = "placeholder-repeat"
+    thread_id = gateway_thread_id(agent_id)
+    get_chat_store().ensure_thread(thread_id, user_id="gateway", agent_id=agent_id)
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.pending_prepare_poll",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.run_prepare_deploy",
+        lambda **kwargs: {
+            "status": "complete",
+            "summary": "Release PR is open; prepare is still waiting for review/merge.",
+        },
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.gateway_release._open_release_prs",
+        lambda key, ver: [
+            {
+                "number": 38,
+                "html_url": "https://github.com/mckort/mylifesdeed/pull/38",
+                "head": {"ref": "staging-0.14.0"},
+                "base": {"ref": "main"},
+            }
+        ],
+    )
+
+    first = gateway_prepare_deploy(
+        agent_id=agent_id, project_key="MYL", version="0.14.0"
+    )
+    assert first["status"] == "in_progress"
+    pending = pipe._all_pendings(thread_id).get("MYL")
+    assert pending and pending.get("gateway_preparing") is True
+    assert pending.get("release_pr_number") == 38
+
+    second = gateway_prepare_deploy(
+        agent_id=agent_id, project_key="MYL", version="0.14.0"
+    )
+    assert second["status"] == "in_progress"
+    assert second["release_pr_number"] == 38
+    assert "risk report is missing" not in (second.get("summary") or "").lower()
+
+
+def test_gateway_prepare_deploy_failed_poll_with_placeholder_surfaces_summary(
+    monkeypatch,
+):
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    from bigas.chat.db import get_chat_store
+    from bigas.resources.devops import pipeline as pipe
+
+    agent_id = "placeholder-fail"
+    thread_id = gateway_thread_id(agent_id)
+    get_chat_store().ensure_thread(thread_id, user_id="gateway", agent_id=agent_id)
+    pipe._set_pending(
+        thread_id,
+        {
+            "kind": "prepare",
+            "project_key": "VFA",
+            "version": "0.2.0",
+            "release_pr_number": 9,
+            "gateway_preparing": True,
+        },
+        project_key="VFA",
+    )
+    monkeypatch.setattr("bigas.resources.devops.prepare.run_prepare_deploy", _refuse_restart)
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.pending_prepare_poll",
+        lambda *args, **kwargs: {"pr_number": 9, "project_key": "VFA"},
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.poll_prepare_followup",
+        lambda *args, **kwargs: {
+            "status": "complete",
+            "active": False,
+            "summary": "Autofix failed",
+        },
+    )
+    with pytest.raises(GatewayReleaseError, match="Autofix failed"):
+        gateway_prepare_deploy(agent_id=agent_id, project_key="VFA", version="0.2.0")
+    assert pipe._all_pendings(thread_id).get("VFA") is None
+
+
+def test_gateway_prepare_deploy_keeps_pr_url_from_prepare_result(monkeypatch):
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.pending_prepare_poll",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.run_prepare_deploy",
+        lambda **kwargs: {
+            "status": "polling",
+            "deploy_poll_active": True,
+            "pr_url": "https://github.com/mckort/mylifesdeed/pull/38",
+            "summary": "Prepare deploy is running (release PR review or merge).",
+        },
+    )
+    out = gateway_prepare_deploy(agent_id="pr-url", project_key="MYL", version="0.14.0")
+    assert out["status"] == "in_progress"
+    assert out["pr_url"] == "https://github.com/mckort/mylifesdeed/pull/38"
+
+
+def test_gateway_get_deploy_risk_report_pr_mismatch_does_not_clobber(monkeypatch):
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    from bigas.chat.db import get_chat_store
+    from bigas.resources.devops import pipeline as pipe
+
+    agent_id = "pr-mismatch"
+    thread_id = gateway_thread_id(agent_id)
+    get_chat_store().ensure_thread(thread_id, user_id="gateway", agent_id=agent_id)
+    pipe._set_pending(
+        thread_id,
+        {
+            "kind": "prepare",
+            "project_key": "MYL",
+            "version": "0.14.0",
+            "release_pr_number": 38,
+            "gateway_preparing": True,
+        },
+        project_key="MYL",
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.pending_prepare_poll",
+        lambda *args, **kwargs: {
+            "pr_number": 38,
+            "project_key": "MYL",
+            "version": "0.14.0",
+        },
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.poll_prepare_followup",
+        lambda *args, **kwargs: {"status": "in_progress", "active": True},
+    )
+    with pytest.raises(GatewayReleaseError, match="release PR #99"):
+        gateway_get_deploy_risk_report(
+            agent_id=agent_id, project_key="MYL", release_pr_number=99
+        )
+    pending = pipe._all_pendings(thread_id).get("MYL")
+    assert pending and pending.get("release_pr_number") == 38
+
+
+def test_gateway_get_deploy_risk_report_open_pr_placeholder_returns_pending(monkeypatch):
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    from bigas.chat.db import get_chat_store
+    from bigas.resources.devops import pipeline as pipe
+
+    agent_id = "open-pr-placeholder"
+    thread_id = gateway_thread_id(agent_id)
+    get_chat_store().ensure_thread(thread_id, user_id="gateway", agent_id=agent_id)
+    pipe._set_pending(
+        thread_id,
+        {
+            "kind": "prepare",
+            "project_key": "MYL",
+            "version": "0.14.0",
+            "release_pr_number": 38,
+            "gateway_preparing": True,
+        },
+        project_key="MYL",
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.pending_prepare_poll",
+        lambda *args, **kwargs: None,
+    )
+    out = gateway_get_deploy_risk_report(agent_id=agent_id, project_key="MYL")
+    assert out["status"] == "pending"
+    assert out["release_pr_number"] == 38
+
+
+def test_gateway_get_deploy_risk_report_timeout_clears_placeholder(monkeypatch):
+    monkeypatch.setenv("CHAT_STORAGE_MODE", "memory")
+    from bigas.chat.db import get_chat_store
+    from bigas.resources.devops import pipeline as pipe
+
+    agent_id = "poll-timeout"
+    thread_id = gateway_thread_id(agent_id)
+    get_chat_store().ensure_thread(thread_id, user_id="gateway", agent_id=agent_id)
+    pipe._set_pending(
+        thread_id,
+        {
+            "kind": "prepare",
+            "project_key": "MYL",
+            "version": "0.14.0",
+            "release_pr_number": 38,
+            "gateway_preparing": True,
+        },
+        project_key="MYL",
+    )
+    polls = {"active": True}
+
+    def _pending_poll(*args, **kwargs):
+        if polls["active"]:
+            return {"pr_number": 38, "project_key": "MYL", "version": "0.14.0"}
+        return None
+
+    def _followup(*args, **kwargs):
+        polls["active"] = False
+        return {"status": "complete", "active": False}
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.pending_prepare_poll", _pending_poll
+    )
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.poll_prepare_followup", _followup
+    )
+    with pytest.raises(
+        GatewayReleaseError, match="stopped before a risk report was ready"
+    ):
+        gateway_get_deploy_risk_report(agent_id=agent_id, project_key="MYL")
+    assert pipe._all_pendings(thread_id).get("MYL") is None
+
+
 def test_gateway_prepare_deploy_keeps_active_poll_version(monkeypatch):
     monkeypatch.setattr(
         "bigas.resources.devops.prepare.pending_prepare_poll",
