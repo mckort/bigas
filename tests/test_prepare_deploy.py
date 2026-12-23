@@ -2671,6 +2671,76 @@ def test_poll_prepare_keeps_pre_check_phase_active():
     assert poll and poll.get("phase") == "pre_check"
 
 
+def test_poll_prepare_does_not_resume_live_pre_check(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from bigas.resources.devops.prepare import set_prepare_poll
+
+    calls = []
+
+    def _resume(**kwargs):
+        calls.append(kwargs)
+        return {"status": "complete", "summary": "resumed"}
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.continue_after_main_ready", _resume
+    )
+    chat = get_chat_store()
+    thread = chat.create_thread("user-1", "devops")
+    started = datetime.now(timezone.utc) - timedelta(seconds=10)
+    set_prepare_poll(
+        thread["thread_id"],
+        {
+            "phase": "pre_check",
+            "project_key": "VFA",
+            "version": "0.153.0",
+            "started_at": started.isoformat(),
+            "pre_check_running_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    result = poll_prepare_followup(thread["thread_id"], project_key="VFA")
+    assert calls == []
+    assert result["active"] is True
+    assert result["status"] == "in_progress"
+
+
+def test_poll_prepare_resumes_orphaned_pre_check_once(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from bigas.resources.devops.prepare import set_prepare_poll
+
+    calls = []
+
+    def _resume(**kwargs):
+        calls.append(kwargs)
+        return {"status": "complete", "summary": "risk ready"}
+
+    monkeypatch.setattr(
+        "bigas.resources.devops.prepare.continue_after_main_ready", _resume
+    )
+    chat = get_chat_store()
+    thread = chat.create_thread("user-1", "devops")
+    started = datetime.now(timezone.utc) - timedelta(seconds=10)
+    set_prepare_poll(
+        thread["thread_id"],
+        {
+            "phase": "pre_check",
+            "project_key": "VFA",
+            "version": "0.153.0",
+            "started_at": started.isoformat(),
+        },
+    )
+    first = poll_prepare_followup(thread["thread_id"], project_key="VFA")
+    assert len(calls) == 1
+    assert first["status"] == "complete"
+    poll = chat.get_thread(thread["thread_id"]).get("pending_prepare_poll") or {}
+    assert poll.get("pre_check_resume_count") == 1
+    second = poll_prepare_followup(thread["thread_id"], project_key="VFA")
+    assert len(calls) == 1
+    assert second["active"] is True
+    assert second["status"] == "in_progress"
+
+
 def test_poll_prepare_keeps_preparing_phase_active():
     from datetime import datetime, timezone
 

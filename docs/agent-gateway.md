@@ -98,7 +98,7 @@ For portfolio projects that ship from `staging-x.y.z` onto `main`, Operate agent
 | Tool | What it does |
 |---|---|
 | `prepare_deploy` | Runs prepare deploy for `project_key` (optional `version`): release PR, review/merge onto `main`, production risk check; returns `awaiting_confirm` with the report when ready, or `in_progress` while review/merge continues (call again or wait). |
-| `get_deploy_risk_report` | Returns `risk_level`, `risk_report`, diff summary, and `release_pr_number` for the prepared deploy (optional `release_pr_number` when several are open). |
+| `get_deploy_risk_report` | Polls in-flight prepare work when needed; returns `ready` with `risk_level` and `risk_report`, or `pending` while the risk check is still running (optional `release_pr_number` when several are open). Low risk includes `recommended_action: confirm_deploy`. |
 | `confirm_deploy` | Triggers production deploy for the prepared release (same as replying **yes** in DevOps chat). |
 | `cancel_deploy` | Clears the prepared confirm or closes an in-flight release PR without deploying (`reason` and `version` optional; `release_pr_number` closes that PR without using the default release). |
 
