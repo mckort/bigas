@@ -74,12 +74,13 @@ def _risk_response(risk: Dict[str, Any], pending: Dict[str, Any]) -> Dict[str, A
     files_changed = risk.get("total_files_changed")
     if risk.get("compare_failed") or not isinstance(files_changed, int):
         files_changed = None
-    return {
+    level = (risk.get("risk_level") or "low").lower()
+    out: Dict[str, Any] = {
         "status": "ready",
         "project_key": pending.get("project_key"),
         "version": pending.get("version"),
         "release_pr_number": pending.get("release_pr_number"),
-        "risk_level": (risk.get("risk_level") or "low").lower(),
+        "risk_level": level,
         "diff_summary": risk.get("summary") or "",
         "breaking_changes": risk.get("findings") or {},
         "file_changes_count": files_changed,
@@ -87,6 +88,9 @@ def _risk_response(risk: Dict[str, Any], pending: Dict[str, Any]) -> Dict[str, A
         "head_ref": risk.get("head_ref") or pending.get("head_ref"),
         "repo": risk.get("repo") or pending.get("repo"),
     }
+    if level == "low":
+        out["recommended_action"] = "confirm_deploy"
+    return out
 
 
 def _pending_for_project(
@@ -126,6 +130,89 @@ def _pending_for_project(
     return candidates[0], None
 
 
+def _gateway_advance_prepare(thread_id: str, project_key: str) -> Dict[str, Any]:
+    """Tick async prepare work (release PR review, merge, risk check)."""
+    from bigas.resources.devops.prepare import pending_prepare_poll, poll_prepare_followup
+
+    if not pending_prepare_poll(thread_id, project_key):
+        return {}
+    return poll_prepare_followup(thread_id, project_key=project_key) or {}
+
+
+def _persist_gateway_prepare_placeholder(
+    thread_id: str,
+    *,
+    project_key: str,
+    version: str,
+    poll: Optional[Dict[str, Any]] = None,
+    release_pr_number: Optional[int] = None,
+) -> None:
+    """Keep gateway-visible prepare state while async prepare runs (BIG-379)."""
+    from bigas.resources.devops.pipeline import _pending, _set_pending
+
+    existing = _pending(thread_id, project_key)
+    if existing and isinstance(existing.get("risk"), dict) and existing.get("risk"):
+        return
+    poll = poll or {}
+    pr_num = release_pr_number
+    if pr_num is None:
+        raw = poll.get("pr_number")
+        if raw:
+            pr_num = int(raw)
+    ver = (poll.get("version") or version or "").strip() or version
+    payload: Dict[str, Any] = {
+        "kind": "prepare",
+        "project_key": project_key,
+        "version": ver,
+        "release_pr_number": pr_num,
+        "head_ref": poll.get("base_branch") or "main",
+        "gateway_preparing": True,
+    }
+    if existing and existing.get("kind") == "prepare":
+        payload = {**existing, **payload}
+    _set_pending(thread_id, payload)
+
+
+def _in_progress_prepare_response(
+    *,
+    project_key: str,
+    version: str,
+    poll: Dict[str, Any],
+    summary: str,
+    step: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    pr_url = poll.get("pr_url") or (step or {}).get("pr_url") or ""
+    return {
+        "status": "in_progress",
+        "summary": summary,
+        "release_pr_number": poll.get("pr_number"),
+        "pr_url": pr_url,
+        "head_branch": poll.get("head_branch"),
+        "base_branch": poll.get("base_branch") or "main",
+        "project_key": project_key,
+        "version": _version_from_poll(poll, version),
+    }
+
+
+def _pending_risk_not_ready_response(
+    pending: Dict[str, Any],
+    *,
+    summary: str,
+    poll: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    poll = poll or {}
+    out: Dict[str, Any] = {
+        "status": "pending",
+        "summary": summary,
+        "project_key": pending.get("project_key"),
+        "version": pending.get("version"),
+        "release_pr_number": pending.get("release_pr_number") or poll.get("pr_number"),
+    }
+    if poll.get("pr_url"):
+        out["pr_url"] = poll.get("pr_url")
+    return out
+
+
 def _open_release_prs(
     project_key: str, version: str
 ) -> List[Dict[str, Any]]:
@@ -162,17 +249,16 @@ def gateway_prepare_deploy(
         step = poll_prepare_followup(thread_id, project_key=key) or {}
         if step.get("active") or step.get("deploy_poll_active"):
             current = pending_prepare_poll(thread_id, key) or poll
-            pr_url = current.get("pr_url") or step.get("pr_url") or ""
-            return {
-                "status": "in_progress",
-                "summary": "Prepare deploy is still running (release PR review or merge).",
-                "release_pr_number": current.get("pr_number"),
-                "pr_url": pr_url,
-                "head_branch": current.get("head_branch"),
-                "base_branch": current.get("base_branch") or "main",
-                "project_key": key,
-                "version": _version_from_poll(current, _version_from_poll(poll, ver)),
-            }
+            _persist_gateway_prepare_placeholder(
+                thread_id, project_key=key, version=ver, poll=current
+            )
+            return _in_progress_prepare_response(
+                project_key=key,
+                version=_version_from_poll(poll, ver),
+                poll=current,
+                summary="Prepare deploy is still running (release PR review or merge).",
+                step=step,
+            )
         # A finished follow-up already stored the confirm, or it failed.
         # Return that result so a second prepare cannot clear release_pr_number.
         pending, pending_err = _pending_for_project(thread_id, key)
@@ -194,28 +280,34 @@ def gateway_prepare_deploy(
     poll = pending_prepare_poll(thread_id, key)
     if poll or result.get("deploy_poll_active"):
         poll = poll or {}
-        return {
-            "status": "in_progress",
-            "summary": result.get("summary")
+        _persist_gateway_prepare_placeholder(
+            thread_id, project_key=key, version=ver, poll=poll
+        )
+        return _in_progress_prepare_response(
+            project_key=key,
+            version=ver,
+            poll=poll,
+            summary=result.get("summary")
             or "Prepare deploy is running (release PR review or merge).",
-            "release_pr_number": poll.get("pr_number"),
-            "pr_url": poll.get("pr_url") or result.get("pr_url"),
-            "head_branch": poll.get("head_branch"),
-            "base_branch": poll.get("base_branch") or "main",
-            "project_key": key,
-            "version": ver,
-        }
+        )
     pending, err = _pending_for_project(thread_id, key)
     if pending:
         return _awaiting_confirm_response(pending, result.get("summary") or "")
     prs = _open_release_prs(key, ver)
     if prs:
         pr = prs[0]
+        pr_number = int(pr.get("number") or 0)
+        _persist_gateway_prepare_placeholder(
+            thread_id,
+            project_key=key,
+            version=ver,
+            release_pr_number=pr_number or None,
+        )
         return {
             "status": "in_progress",
             "summary": result.get("summary")
             or "Release PR is open; prepare is still waiting for review/merge.",
-            "release_pr_number": pr.get("number"),
+            "release_pr_number": pr_number or None,
             "pr_url": pr.get("html_url"),
             "head_branch": (pr.get("head") or {}).get("ref"),
             "base_branch": (pr.get("base") or {}).get("ref") or "main",
@@ -233,17 +325,45 @@ def gateway_get_deploy_risk_report(
     project_key: str,
     release_pr_number: Optional[int] = None,
 ) -> Dict[str, Any]:
+    from bigas.resources.devops.prepare import pending_prepare_poll
+
     key = normalize_project_key(project_key)
     thread_id = _ensure_thread(agent_id)
+    step = _gateway_advance_prepare(thread_id, key)
     pending, err = _pending_for_project(thread_id, key, release_pr_number)
+    poll = pending_prepare_poll(thread_id, key) or {}
+    if err and (poll or step.get("active") or step.get("deploy_poll_active")):
+        ver = (poll.get("version") or "").strip()
+        if not ver:
+            try:
+                ver = resolve_prepare_version(key)
+            except GatewayReleaseError:
+                ver = ""
+        _persist_gateway_prepare_placeholder(
+            thread_id,
+            project_key=key,
+            version=ver,
+            poll=poll,
+            release_pr_number=release_pr_number,
+        )
+        pending, err = _pending_for_project(thread_id, key, release_pr_number)
     if err:
+        summary = str(step.get("summary") or "").strip()
+        if summary and not step.get("active"):
+            raise GatewayReleaseError(summary)
         raise GatewayReleaseError(err)
     assert pending is not None
     risk = pending.get("risk") if isinstance(pending.get("risk"), dict) else None
     if not risk:
-        raise GatewayReleaseError(
-            "Risk report is not ready yet. Wait for prepare_deploy to finish merging onto main."
+        summary = (
+            str(step.get("summary") or "").strip()
+            or "Risk report is not ready yet. Wait for prepare deploy to finish."
         )
+        if step.get("active") or step.get("deploy_poll_active") or poll:
+            return _pending_risk_not_ready_response(
+                pending, summary=summary, poll=poll
+            )
+        raise GatewayReleaseError(summary)
     return _risk_response(risk, pending)
 
 

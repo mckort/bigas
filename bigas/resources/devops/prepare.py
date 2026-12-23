@@ -1740,6 +1740,17 @@ def _poll_prepare_followup_body(thread_id: str, poll: Dict[str, Any]) -> Dict[st
     # or while continue_after_main_ready runs the production risk check.
     # No repo/PR yet (or PR already merged) — keep AI working + Ship "running".
     if phase in ("preparing", "pre_check"):
+        if phase == "pre_check":
+            age_sec = (datetime.now(timezone.utc) - started_dt).total_seconds()
+            # Orphaned pre_check (gateway poll after a crashed prepare): resume risk.
+            if age_sec >= 5:
+                result = continue_after_main_ready(
+                    thread_id=thread_id,
+                    project_key=poll.get("project_key") or "",
+                    version=poll.get("version") or "",
+                    merge_status=(poll.get("merge_status") or "merged"),
+                )
+                return _prepare_result_to_poll(thread_id, result)
         return {"status": "in_progress", "active": True}
 
     repo = poll.get("repo") or ""
