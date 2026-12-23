@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
@@ -33,6 +34,13 @@ _POLL_TIMEOUT_SEC = 45 * 60
 # After a nits-only inline review, GitHub Actions may re-run review_and_comment_pr
 # and overwrite the marked comment moments later.
 _ACTIONS_REVIEW_WAIT_SEC = 90
+# Resume an orphaned pre_check only after the live risk check has had time to
+# stamp ``pre_check_running_at``. A stale stamp means the prior run crashed.
+_PRE_CHECK_RESUME_AFTER_SEC = 5
+_PRE_CHECK_RUNNING_STALE_SEC = 120
+_PRE_CHECK_RESUME_MAX = 3
+_pre_check_resume_locks: Dict[str, threading.Lock] = {}
+_pre_check_resume_locks_guard = threading.Lock()
 
 
 def _marked_review_body(
@@ -1741,16 +1749,9 @@ def _poll_prepare_followup_body(thread_id: str, poll: Dict[str, Any]) -> Dict[st
     # No repo/PR yet (or PR already merged) — keep AI working + Ship "running".
     if phase in ("preparing", "pre_check"):
         if phase == "pre_check":
-            age_sec = (datetime.now(timezone.utc) - started_dt).total_seconds()
-            # Orphaned pre_check (gateway poll after a crashed prepare): resume risk.
-            if age_sec >= 5:
-                result = continue_after_main_ready(
-                    thread_id=thread_id,
-                    project_key=poll.get("project_key") or "",
-                    version=poll.get("version") or "",
-                    merge_status=(poll.get("merge_status") or "merged"),
-                )
-                return _prepare_result_to_poll(thread_id, result)
+            resumed = _maybe_resume_orphaned_pre_check(thread_id, poll, started_dt)
+            if resumed is not None:
+                return resumed
         return {"status": "in_progress", "active": True}
 
     repo = poll.get("repo") or ""
@@ -2023,6 +2024,105 @@ def _prepare_result_to_poll(thread_id: str, result: Dict[str, Any]) -> Dict[str,
     return {"status": "complete", "active": False}
 
 
+def _parse_poll_datetime(raw: Any) -> Optional[datetime]:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _pre_check_resume_lock(thread_id: str, project_key: str) -> threading.Lock:
+    key = f"{thread_id}:{normalize_project_key(project_key)}"
+    with _pre_check_resume_locks_guard:
+        lock = _pre_check_resume_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _pre_check_resume_locks[key] = lock
+        return lock
+
+
+def _touch_pre_check_running(
+    thread_id: Optional[str], project_key: Optional[str]
+) -> None:
+    """Refresh the live pre-check stamp so polls do not start a second risk run."""
+    if not thread_id or not project_key:
+        return
+    existing = pending_prepare_poll(thread_id, project_key)
+    if not existing or (existing.get("phase") or "") != "pre_check":
+        return
+    set_prepare_poll(
+        thread_id,
+        {
+            **existing,
+            "pre_check_running_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+
+
+def _maybe_resume_orphaned_pre_check(
+    thread_id: str, poll: Dict[str, Any], started_dt: datetime
+) -> Optional[Dict[str, Any]]:
+    """Resume a crashed pre_check once, without overlapping a live risk check."""
+    now = datetime.now(timezone.utc)
+    age_sec = (now - started_dt).total_seconds()
+    if age_sec < _PRE_CHECK_RESUME_AFTER_SEC:
+        return None
+    running_dt = _parse_poll_datetime(poll.get("pre_check_running_at"))
+    if running_dt and (now - running_dt).total_seconds() < _PRE_CHECK_RUNNING_STALE_SEC:
+        return None
+    resume_count = int(poll.get("pre_check_resume_count") or 0)
+    if resume_count >= _PRE_CHECK_RESUME_MAX:
+        return None
+    project_key = poll.get("project_key") or ""
+    lock = _pre_check_resume_lock(thread_id, project_key)
+    if not lock.acquire(blocking=False):
+        return None
+    try:
+        current = pending_prepare_poll(thread_id, project_key) or poll
+        if (current.get("phase") or "") != "pre_check":
+            return None
+        current_running = _parse_poll_datetime(current.get("pre_check_running_at"))
+        now = datetime.now(timezone.utc)
+        if (
+            current_running
+            and (now - current_running).total_seconds() < _PRE_CHECK_RUNNING_STALE_SEC
+        ):
+            return None
+        resume_count = int(current.get("pre_check_resume_count") or 0)
+        if resume_count >= _PRE_CHECK_RESUME_MAX:
+            return None
+        stamped = now.isoformat()
+        set_prepare_poll(
+            thread_id,
+            {
+                **current,
+                "phase": "pre_check",
+                "started_at": stamped,
+                "pre_check_running_at": stamped,
+                "pre_check_resume_count": resume_count + 1,
+            },
+        )
+        try:
+            result = continue_after_main_ready(
+                thread_id=thread_id,
+                project_key=current.get("project_key") or project_key,
+                version=current.get("version") or "",
+                merge_status=(current.get("merge_status") or "merged"),
+            )
+        except Exception:
+            logger.exception("Could not resume orphaned prepare pre-check")
+            return {"status": "in_progress", "active": True}
+        return _prepare_result_to_poll(thread_id, result)
+    finally:
+        lock.release()
+
+
 def _keep_prepare_poll_for_pre_check(
     thread_id: Optional[str], *, project_key: str, version: str
 ) -> None:
@@ -2034,6 +2134,7 @@ def _keep_prepare_poll_for_pre_check(
     if not thread_id:
         return
     existing = pending_prepare_poll(thread_id, project_key) or {}
+    now = datetime.now(timezone.utc).isoformat()
     set_prepare_poll(
         thread_id,
         {
@@ -2042,7 +2143,8 @@ def _keep_prepare_poll_for_pre_check(
             "project_key": project_key,
             "version": version,
             # Fresh clock so a long release-PR wait does not instantly time out.
-            "started_at": datetime.now(timezone.utc).isoformat(),
+            "started_at": now,
+            "pre_check_running_at": now,
         },
     )
 
@@ -2112,6 +2214,7 @@ def continue_after_main_ready(
             )
 
         report, in_cut, open_tickets = format_version_ticket_report(key, ver)
+        _touch_pre_check_running(thread_id, key)
         _post(thread_id, report)
         try:
             repo = _project_repo(key)
@@ -2136,6 +2239,7 @@ def continue_after_main_ready(
             role="system",
             status="in_progress",
         )
+        _touch_pre_check_running(thread_id, key)
         try:
             risk = check_deployment_risk(project_key=key, head_ref=ship_ref)
         except DevOpsError as exc:
@@ -2165,6 +2269,7 @@ def continue_after_main_ready(
                 branch=ship_ref,
             ),
         )
+        _touch_pre_check_running(thread_id, key)
         _post(thread_id, _format_risk_for_chat(risk))
         risk_level = (risk.get("risk_level") or "low").lower()
         _complete_pipeline_progress(thread_id)
