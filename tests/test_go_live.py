@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -133,6 +134,104 @@ def test_plan_blocks_when_workflow_source_cannot_be_pinned(monkeypatch):
         out = go_live.plan("ACME", client=FakeGitHub())
         assert out["can_apply"] is False
         assert "BIGAS_WORKFLOW_SOURCE" in out["blocked"]
+    finally:
+        reset_core_config_for_tests()
+
+
+def _without_workflow_pin(monkeypatch):
+    from bigas.core.settings import reset_core_config_for_tests
+
+    monkeypatch.delenv("BIGAS_WORKFLOW_SOURCE", raising=False)
+    monkeypatch.delenv("DEPLOY_GIT_SHA", raising=False)
+    monkeypatch.setattr("bigas.git_utils.get_git_origin_url", lambda *a, **k: "")
+    monkeypatch.setattr("bigas.git_utils.get_current_commit_sha", lambda *a, **k: "")
+    reset_core_config_for_tests()
+
+
+def test_plan_allows_the_bigas_host_repo_without_a_caller_pin(monkeypatch):
+    from bigas.core.settings import reset_core_config_for_tests
+
+    monkeypatch.setenv("JIRA_PROJECT_KEYS", "ACME,BIG")
+    monkeypatch.setenv("BIGAS_JIRA_PROJECT_REPO_MAP", "ACME:acme/shop,BIG:mckort/bigas")
+    monkeypatch.setenv("BIGAS_JIRA_REPO_BASE_BRANCH_MAP", "acme/shop:main,mckort/bigas:main")
+    _without_workflow_pin(monkeypatch)
+    canonical = Path(".github/workflows/pr-review.yml").read_text(encoding="utf-8")
+    files = {
+        ".github/workflows/pr-review.yml": canonical,
+        ".github/workflows/cherry_pick.yml": "cherry\n",
+        ".github/workflows/rebase_release.yml": "rebase\n",
+    }
+    try:
+        out = go_live.plan("BIG", client=FakeGitHub(files=files))
+        assert out["can_apply"] is True
+        assert out["blocked"] == ""
+        assert {s["id"]: s["status"] for s in out["steps"]}["workflows"] == "done"
+        assert go_live._review_workflow_ready(canonical)
+    finally:
+        reset_core_config_for_tests()
+
+
+def test_apply_does_not_replace_the_host_reusable_review_workflow(monkeypatch):
+    from bigas.core.settings import reset_core_config_for_tests
+
+    monkeypatch.setenv("JIRA_PROJECT_KEYS", "ACME,BIG")
+    monkeypatch.setenv("BIGAS_JIRA_PROJECT_REPO_MAP", "ACME:acme/shop,BIG:mckort/bigas")
+    monkeypatch.setenv("BIGAS_JIRA_REPO_BASE_BRANCH_MAP", "acme/shop:main,mckort/bigas:main")
+    _without_workflow_pin(monkeypatch)
+    canonical = Path(".github/workflows/pr-review.yml").read_text(encoding="utf-8")
+    gh = FakeGitHub(
+        files={
+            ".github/workflows/pr-review.yml": canonical,
+            ".github/workflows/cherry_pick.yml": "cherry\n",
+            ".github/workflows/rebase_release.yml": "rebase\n",
+        }
+    )
+    try:
+        out = go_live.apply("BIG", client=gh)
+        assert out["in_production"] is True
+        assert not [c for c in gh.calls if c[0] in ("pr", "tree", "blob")]
+    finally:
+        reset_core_config_for_tests()
+
+
+class RepoFilesGitHub(FakeGitHub):
+    def __init__(self, files_by_repo, branches=("main",)):
+        super().__init__(branches=branches)
+        self.files_by_repo = files_by_repo
+
+    def get_file_text(self, owner, repo, path, ref):
+        return (self.files_by_repo.get(f"{owner}/{repo}") or {}).get(path)
+
+
+def test_plan_reuses_a_connected_caller_pin_when_env_is_unset(monkeypatch):
+    from bigas.core.settings import reset_core_config_for_tests
+
+    sha = "a" * 40
+    monkeypatch.setenv("JIRA_PROJECT_KEYS", "ACME,VFA")
+    monkeypatch.setenv(
+        "BIGAS_JIRA_PROJECT_REPO_MAP",
+        "ACME:acme/shop,VFA:mckort/vcfieldassistant",
+    )
+    monkeypatch.setenv(
+        "BIGAS_JIRA_REPO_BASE_BRANCH_MAP",
+        "acme/shop:main,mckort/vcfieldassistant:main",
+    )
+    _without_workflow_pin(monkeypatch)
+    gh = RepoFilesGitHub(
+        {
+            "mckort/vcfieldassistant": {
+                ".github/workflows/pr-review.yml": (
+                    "jobs:\n  bigas:\n"
+                    f"    uses: mckort/bigas/.github/workflows/pr-review.yml@{sha}\n"
+                )
+            }
+        }
+    )
+    try:
+        out = go_live.plan("ACME", client=gh)
+        assert out["can_apply"] is True
+        assert out["workflow_source"] == f"mckort/bigas@{sha}"
+        assert "pr-review.yml" in out["steps"][0]["detail"]
     finally:
         reset_core_config_for_tests()
 

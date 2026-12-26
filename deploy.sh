@@ -96,6 +96,54 @@ if [ -z "${IMAGE_TAG:-}" ] || [ "$IMAGE_TAG" = "latest" ]; then
     echo "🏷️  IMAGE_TAG=latest/empty → using git SHA $IMAGE_TAG"
 fi
 
+# Cloud Run has no .git. Go to production pins product-repo callers to this
+# commit when the deploy env profile omitted BIGAS_WORKFLOW_SOURCE.
+_github_slug_from_origin() {
+    local url="${1:-}"
+    url="${url%.git}"
+    case "$url" in
+        git@github.com:*) printf '%s\n' "${url#git@github.com:}" ;;
+        ssh://git@github.com/*) printf '%s\n' "${url#ssh://git@github.com/}" ;;
+        https://github.com/*) printf '%s\n' "${url#https://github.com/}" ;;
+        https://*@github.com/*) printf '%s\n' "${url#*@github.com/}" ;;
+        *) printf '\n' ;;
+    esac
+}
+
+_pin_workflow_source_for_deploy() {
+    local sha repo ref raw slug
+    sha="$(printf '%s' "${DEPLOY_GIT_SHA:-}" | tr '[:upper:]' '[:lower:]')"
+    printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$' || return 0
+
+    raw="$(printf '%s' "${BIGAS_WORKFLOW_SOURCE:-}" | tr -d '[:space:]')"
+    repo=""
+    ref=""
+    if [ -n "$raw" ]; then
+        repo="${raw%%@*}"
+        if [ "$raw" != "$repo" ]; then
+            ref="${raw#*@}"
+        fi
+    fi
+    if [ -z "$repo" ]; then
+        repo="${GITHUB_REPOSITORY:-}"
+    fi
+    if [ -z "$repo" ]; then
+        slug="$(_github_slug_from_origin "$(git remote get-url origin 2>/dev/null || true)")"
+        repo="$slug"
+    fi
+    [ -n "$repo" ] || return 0
+
+    if printf '%s' "$ref" | grep -Eq '^[0-9a-fA-F]{40}$'; then
+        BIGAS_WORKFLOW_SOURCE="${repo}@$(printf '%s' "$ref" | tr '[:upper:]' '[:lower:]')"
+    else
+        BIGAS_WORKFLOW_SOURCE="${repo}@${sha}"
+    fi
+    export BIGAS_WORKFLOW_SOURCE
+    echo "📌 BIGAS_WORKFLOW_SOURCE=$BIGAS_WORKFLOW_SOURCE"
+}
+
+_pin_workflow_source_for_deploy
+
 if [ ! -z "$LINKEDIN_AD_ACCOUNT_URN" ]; then
     echo "📌 LinkedIn Account URN: set (will be sent to Cloud Run)"
 else
