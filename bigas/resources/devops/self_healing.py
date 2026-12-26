@@ -8,7 +8,7 @@ import logging
 import os
 import re
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import requests
 
@@ -243,9 +243,9 @@ def _run_self_healing_agent(
                 return {"ok": False, "error": "files_to_change is required"}
             try:
                 pr_result = create_github_pr(
-                    repo=str(args.get("repo") or repo),
-                    base_branch=str(args.get("base_branch") or head_branch or "main"),
-                    new_branch_name=str(args.get("new_branch_name") or branch),
+                    repo=repo,
+                    base_branch=head_branch or "main",
+                    new_branch_name=branch,
                     title=str(args.get("title") or f"fix(ci): workflow run #{run_id}"),
                     body=str(args.get("body") or f"Automated hotfix for failed run {html_url}"),
                     files_to_change=files,
@@ -300,9 +300,6 @@ def _run_self_healing_agent(
             "create_github_pr",
             "Open a hotfix PR with the full new contents of each changed file.",
             {
-                "repo": {"type": "string"},
-                "base_branch": {"type": "string"},
-                "new_branch_name": {"type": "string"},
                 "title": {"type": "string"},
                 "body": {"type": "string"},
                 "files_to_change": {"type": "object"},
@@ -376,17 +373,8 @@ def run_self_healing_fix(
 
     from bigas.llm.factory import get_llm_client
 
-    prompt = build_self_healing_prompt(
-        repo=repo,
-        run_id=run_id,
-        head_sha=head_sha,
-        head_branch=head_branch or "main",
-        workflow_name=workflow_name,
-        html_url=html_url,
-        diff=(diff_result.get("diff") or "").strip(),
-        logs=(logs_result.get("logs") or "").strip(),
-    )
-
+    diff_text = (diff_result.get("diff") or "").strip()
+    logs_text = (logs_result.get("logs") or "").strip()
     llm, _ = get_llm_client(feature="chat")
     looped = _run_self_healing_agent(
         llm,
@@ -396,14 +384,25 @@ def run_self_healing_fix(
         head_branch=head_branch or "main",
         workflow_name=workflow_name,
         html_url=html_url,
-        diff=(diff_result.get("diff") or "").strip(),
-        logs=(logs_result.get("logs") or "").strip(),
+        diff=diff_text,
+        logs=logs_text,
         github_token=github_token,
     )
     if looped is not None:
         looped["logs_summary"] = logs_result.get("summary")
         looped["diff_files_changed"] = diff_result.get("files_changed")
         return looped
+
+    prompt = build_self_healing_prompt(
+        repo=repo,
+        run_id=run_id,
+        head_sha=head_sha,
+        head_branch=head_branch or "main",
+        workflow_name=workflow_name,
+        html_url=html_url,
+        diff=diff_text,
+        logs=logs_text,
+    )
 
     raw = llm.complete(
         [

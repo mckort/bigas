@@ -379,6 +379,7 @@ class QAAgentService:
             "Prefer read-only calls. If the diff maps to no tool, call done with no calls."
         )
         user = f"PR: {pr_url or '(none)'}\n\nDiff:\n{diff[:12000]}"
+        looped = None
         try:
             looped = run_write_loop(
                 llm,
@@ -391,14 +392,34 @@ class QAAgentService:
             )
         except Exception:
             logger.warning("QA agent loop failed", exc_info=True)
-            return None
-        if not looped.used_tools:
+            if not results:
+                return None
+        if looped is not None and not looped.used_tools and not results:
             return None
         # Allow a clean run with zero tools when the diff maps to nothing.
-        if not results and not looped.artifact:
+        if not results and not (looped and looped.artifact):
             return None
         if any(not item.get("evaluation") for item in results):
-            return None
+            # Tools already ran; finish evaluations here so fallback cannot call them again.
+            for item in results:
+                if item.get("evaluation"):
+                    continue
+                tool_name = str(item.get("tool_name") or "")
+                arguments = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
+                evaluation = self._evaluate_result(
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    diff=diff,
+                    tool_result=item.get("execution") or {},
+                    pr_url=pr_url,
+                )
+                item["evaluation"] = evaluation
+                item["routing"] = self._route_evaluation(
+                    evaluation=evaluation,
+                    tool_name=tool_name,
+                    pr_url=pr_url,
+                    public_url=public_url,
+                )
 
         summary = self._summarize_run(results)
         self._notify_qa_channel(summary, pr_url=pr_url)
