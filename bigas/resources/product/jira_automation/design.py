@@ -21,6 +21,7 @@ from bigas.resources.product.jira_automation.description import (
     extract_section,
     upsert_plan_section,
 )
+from bigas.resources.product.jira_automation.board_agent import run_design_agent
 from bigas.resources.product.jira_automation.github_context import GitHubRepoContext
 from bigas.resources.product.jira_automation.prompts import (
     design_prompts_for,
@@ -115,35 +116,51 @@ class DesignPlanHandler:
         hints.extend(str(l) for l in labels[:5])
         if research:
             hints.append(research[:80])
-        repo_context = "(skipped for external_publish)"
-        if not delivery.get("external"):
-            repo_context = self._github.fetch_context(repo, query_hints=hints)
-
-        user_prompt = build_user_prompt(
+        plan_body = run_design_agent(
+            self._llm,
+            github=self._github,
+            repo=repo,
             issue_key=issue_key,
             summary=summary,
             brief=brief,
             research=research,
-            linked_issues_text=linked_text,
-            repo_context=repo_context,
             comments_text=comments_text,
             attachments_text=attachments_text,
+            linked_issues_text=linked_text,
+            system_prompt=system_prompt,
             okr_context=okr_context,
+            repo_ok=not delivery.get("external"),
         )
-        try:
-            plan_body = self._llm.complete(
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                max_tokens=4000,
-                temperature=0.3,
-            )
-        except Exception as e:
-            logger.error("Design LLM failed for %s", issue_key, exc_info=True)
-            raise DesignHandlerError(f"LLM request failed: {e}") from e
+        if not plan_body:
+            repo_context = "(skipped for external_publish)"
+            if not delivery.get("external"):
+                repo_context = self._github.fetch_context(repo, query_hints=hints)
 
-        plan_body = (plan_body or "").strip()
+            user_prompt = build_user_prompt(
+                issue_key=issue_key,
+                summary=summary,
+                brief=brief,
+                research=research,
+                linked_issues_text=linked_text,
+                repo_context=repo_context,
+                comments_text=comments_text,
+                attachments_text=attachments_text,
+                okr_context=okr_context,
+            )
+            try:
+                plan_body = self._llm.complete(
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    max_tokens=4000,
+                    temperature=0.3,
+                )
+            except Exception as e:
+                logger.error("Design LLM failed for %s", issue_key, exc_info=True)
+                raise DesignHandlerError(f"LLM request failed: {e}") from e
+
+            plan_body = (plan_body or "").strip()
         if not plan_body:
             raise DesignHandlerError("LLM returned empty plan body")
 

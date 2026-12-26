@@ -9,8 +9,10 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode
 
+from bigas.agents.tool_loop import llm_supports_tools, run_write_loop, tool_fn
 from bigas.discord_webhook import post_long_to_discord, post_to_discord
 from bigas.llm.factory import get_llm_client
+from bigas.utils.mcp_client import DEFAULT_SLOW_TOOLS
 from bigas.resources.cto.qa_agent.drafts import (
     DEFAULT_TTL_HOURS,
     GcsQADraftStore,
@@ -36,6 +38,29 @@ from bigas.utils.mcp_client import MCPClient, MCPClientError
 logger = logging.getLogger(__name__)
 
 BIGAS_QA_MARKER = "[bigas-qa]"
+QA_MAX_CALLS = 5
+QA_BLOCKED_TOOLS = frozenset(
+    {
+        "autofix_pr",
+        "autofix_followup",
+        "trigger_deployment",
+        "confirm_deploy",
+        "cancel_deploy",
+        "create_github_pr",
+        "review_and_comment_pr",
+        "run_qa",
+        "prepare_deploy",
+        "ship_project_release",
+        "mark_project_release_released",
+        "cherry_pick_hotfix",
+        "heal_base_conflicts",
+        "fix_failed_deployment",
+        "update_cloudflare_crawler_policy",
+        "publish_external_channel",
+        "schedule_social_post",
+        "create_social_post",
+    }
+)
 
 
 class QAAgentError(RuntimeError):
@@ -154,6 +179,16 @@ class QAAgentService:
         except MCPClientError as e:
             raise QAAgentError(str(e)) from e
 
+        looped = self._run_qa_agent(
+            diff=diff,
+            tools=tools,
+            client=client,
+            pr_url=pr_url or "",
+            public_url=public_url,
+        )
+        if looped is not None:
+            return looped
+
         plan = self._plan_tests(diff=diff, tools=tools, pr_url=pr_url or "")
         planned = plan.get("tools") or []
         if not isinstance(planned, list):
@@ -202,6 +237,197 @@ class QAAgentService:
             "model": self._model,
             "tools_available": len(tools),
             "tools_planned": len(planned),
+            "tools_tested": len(results),
+            "summary": summary,
+            "results": results,
+        }
+
+    def _tool_allowed(self, name: str, catalog: List[Dict[str, Any]]) -> bool:
+        tool_name = (name or "").strip()
+        if not tool_name or tool_name in QA_BLOCKED_TOOLS:
+            return False
+        lowered = tool_name.lower()
+        if any(token.lower() in lowered for token in DEFAULT_SLOW_TOOLS):
+            return False
+        known = {(t.get("name") or "").strip() for t in catalog if isinstance(t, dict)}
+        return tool_name in known
+
+    def _run_qa_agent(
+        self,
+        *,
+        diff: str,
+        tools: List[Dict[str, Any]],
+        client: MCPClient,
+        pr_url: str,
+        public_url: Optional[str],
+    ) -> Optional[Dict[str, Any]]:
+        llm = self._llm_client()
+        if not llm_supports_tools(llm):
+            return None
+
+        catalog = [
+            {
+                "name": (t.get("name") or "").strip(),
+                "description": (t.get("description") or "")[:240],
+            }
+            for t in tools
+            if isinstance(t, dict) and (t.get("name") or "").strip()
+        ]
+        results: List[Dict[str, Any]] = []
+        calls_used = 0
+
+        def dispatch(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+            nonlocal calls_used
+            if name == "list_mcp_tools":
+                return {"ok": True, "tools": catalog}
+            if name == "call_mcp_tool":
+                tool_name = str(args.get("name") or "").strip()
+                arguments = args.get("arguments")
+                if not isinstance(arguments, dict):
+                    arguments = {}
+                if calls_used >= QA_MAX_CALLS:
+                    return {"ok": False, "error": f"call cap is {QA_MAX_CALLS}"}
+                if not self._tool_allowed(tool_name, tools):
+                    return {"ok": False, "error": f"tool not allowed: {tool_name}"}
+                calls_used += 1
+                execution = self._execute_tool(client, tool_name, arguments)
+                results.append(
+                    {
+                        "tool_name": tool_name,
+                        "arguments": arguments,
+                        "rationale": str(args.get("rationale") or ""),
+                        "execution": execution,
+                        "evaluation": {},
+                        "routing": {},
+                    }
+                )
+                text = str(execution.get("text") or "")[:4000]
+                return {
+                    "ok": not bool(execution.get("is_error")),
+                    "tool_name": tool_name,
+                    "result": text,
+                    "is_error": bool(execution.get("is_error")),
+                }
+            if name == "record_evaluation":
+                tool_name = str(args.get("tool_name") or "").strip()
+                status = str(args.get("status") or "improvement").strip().lower()
+                if status not in {"excellent", "improvement", "new_feature"}:
+                    status = "improvement"
+                evaluation = {
+                    "status": status,
+                    "title": str(args.get("title") or "").strip(),
+                    "proposal": str(args.get("proposal") or "").strip(),
+                    "summary": str(args.get("summary") or "").strip(),
+                }
+                target = None
+                for item in reversed(results):
+                    if item.get("tool_name") == tool_name and not item.get("evaluation"):
+                        target = item
+                        break
+                if target is None:
+                    return {"ok": False, "error": f"no unevaluated call for {tool_name}"}
+                target["evaluation"] = evaluation
+                target["routing"] = self._route_evaluation(
+                    evaluation=evaluation,
+                    tool_name=tool_name,
+                    pr_url=pr_url,
+                    public_url=public_url,
+                )
+                return {"ok": True, "recorded": tool_name, "status": status}
+            if name == "done":
+                uneval = [r["tool_name"] for r in results if not r.get("evaluation")]
+                if uneval:
+                    return {"ok": False, "error": f"evaluate first: {', '.join(uneval)}"}
+                return {
+                    "ok": True,
+                    "done": True,
+                    "artifact": "qa-complete",
+                    "extra": {"results": results},
+                }
+            return {"ok": False, "error": f"unknown tool {name}"}
+
+        qa_tools = [
+            tool_fn("list_mcp_tools", "List MCP tools available for this QA run.", {}),
+            tool_fn(
+                "call_mcp_tool",
+                "Call one allowed MCP tool with realistic arguments. At most 5 calls.",
+                {
+                    "name": {"type": "string"},
+                    "arguments": {"type": "object"},
+                    "rationale": {"type": "string"},
+                },
+                ["name"],
+            ),
+            tool_fn(
+                "record_evaluation",
+                "Judge the latest call of tool_name: excellent, improvement, or new_feature.",
+                {
+                    "tool_name": {"type": "string"},
+                    "status": {"type": "string"},
+                    "title": {"type": "string"},
+                    "proposal": {"type": "string"},
+                    "summary": {"type": "string"},
+                },
+                ["tool_name", "status", "summary"],
+            ),
+            tool_fn("done", "Finish after every call has a recorded evaluation.", {}),
+        ]
+        system = (
+            "You are a QA agent for AI-powered backend services. Read the git diff, "
+            "list MCP tools, call the tools the diff is likely to affect, evaluate each "
+            "result, then call done. Skip unrelated, destructive, or slow tools. "
+            "Prefer read-only calls. If the diff maps to no tool, call done with no calls."
+        )
+        user = f"PR: {pr_url or '(none)'}\n\nDiff:\n{diff[:12000]}"
+        looped = None
+        try:
+            looped = run_write_loop(
+                llm,
+                system=system,
+                user=user,
+                tools=qa_tools,
+                dispatch=dispatch,
+                write_tool="done",
+                nudge="Evaluate every call with record_evaluation, then call done.",
+            )
+        except Exception:
+            logger.warning("QA agent loop failed", exc_info=True)
+            if not results:
+                return None
+        if looped is not None and not looped.used_tools and not results:
+            return None
+        # Allow a clean run with zero tools when the diff maps to nothing.
+        if not results and not (looped and looped.artifact):
+            return None
+        if any(not item.get("evaluation") for item in results):
+            # Tools already ran; finish evaluations here so fallback cannot call them again.
+            for item in results:
+                if item.get("evaluation"):
+                    continue
+                tool_name = str(item.get("tool_name") or "")
+                arguments = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
+                evaluation = self._evaluate_result(
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    diff=diff,
+                    tool_result=item.get("execution") or {},
+                    pr_url=pr_url,
+                )
+                item["evaluation"] = evaluation
+                item["routing"] = self._route_evaluation(
+                    evaluation=evaluation,
+                    tool_name=tool_name,
+                    pr_url=pr_url,
+                    public_url=public_url,
+                )
+
+        summary = self._summarize_run(results)
+        self._notify_qa_channel(summary, pr_url=pr_url)
+        return {
+            "ok": True,
+            "model": self._model,
+            "tools_available": len(tools),
+            "tools_planned": len(results),
             "tools_tested": len(results),
             "summary": summary,
             "results": results,

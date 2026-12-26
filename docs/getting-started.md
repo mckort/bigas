@@ -9,9 +9,9 @@ The board at `/board` is Jira-like and built in. No Jira account needed. Each Gi
 | Column | Who | What happens |
 |---|---|---|
 | To Do | You | Write a title and a short brief. A screenshot helps. |
-| Research and describe (AI) | AI | Product researches and writes the description. |
+| Research and describe (AI) | AI | Product agent reads the repo and writes the description. |
 | Description approval (manual) | You | Approve, or send back with a comment. |
-| Design and plan (AI) | AI | CTO writes the implementation plan. |
+| Design and plan (AI) | AI | CTO agent reads the relevant files and writes the implementation plan. |
 | Design approval (manual) | You | Approve, or send back with a comment. |
 | In Progress (AI) | AI | A Cursor agent implements it and opens a pull request. Bigas reviews it and autofixes findings until it is ready to merge. You merge (or set `BIGAS_CTO_AUTO_MERGE=true` and Bigas merges clean PRs). |
 | Final approval (manual) | You | The PR is merged. Check it, then mark it done (or **Mark all done** in the cockpit). |

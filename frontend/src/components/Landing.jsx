@@ -130,12 +130,12 @@ const SPECIALISTS = [
   {
     name: 'Product',
     role: 'Product agent',
-    detail: 'Researches cards, writes release notes and the weekly update, and keeps the board moving.',
+    detail: 'Researches cards by reading the repo, writes release notes and the weekly update, and keeps the board moving.',
   },
   {
     name: 'CTO',
     role: 'CTO agent',
-    detail: 'Plans the work, reviews every pull request, and autofixes findings.',
+    detail: 'Plans and reviews by inspecting the code, and autofixes findings.',
   },
   {
     name: 'DevOps',

@@ -7,10 +7,10 @@ Endpoint: `POST /mcp/tools/jira_status_automation`
 ## Phases shipped
 
 ### Phase 1 — Research and describe (AI)
-Enrich description (keep human Brief) → **Description approval (manual)** → Discord **bigas-pm** and the Product Manager chat thread.
+A Product agent inspects the card and repo with tools, then writes the description (keep human Brief) → **Description approval (manual)** → Discord **bigas-pm** and the Product Manager chat thread. If the tool loop cannot finish, Bigas falls back to the previous one-shot write.
 
 ### Phase 2 — Design and plan (AI)
-Write **AI Plan (Bigas)** → **Design approval (manual)** → Discord **bigas-cto** and the CTO chat thread.
+A CTO agent inspects Research and the repo with tools, then writes **AI Plan (Bigas)** → **Design approval (manual)** → Discord **bigas-cto** and the CTO chat thread. If the tool loop cannot finish, Bigas falls back to the previous one-shot write.
 
 ### Phase 3 — In Progress (AI)
 Launch Cursor cloud agent on the mapped GitHub repo (`autoCreatePR=true`) → comment agent URL on the issue → **wait on the same HTTP request** (Cloud Run CPU) until the agent is terminal or the poll budget expires → leave in **In Progress (AI)** → Discord **bigas-cto** and the CTO chat thread. If Cursor pushes the branch but cannot open the PR (typical GitHub App permission error), Bigas opens it with `GITHUB_TOKEN` (`{issue_key}:` title and `Jira: {issue_key}` in the body). When the inline monitor times out, Bigas still polls Cursor once more, keeps the agent URL on the ticket, and opens that fallback PR if a branch was pushed without a PR. Do not rely on a background thread — Cloud Run stops those when the request returns. The implement prompt tells the agent to remove dead/unused code created by its own change before it opens the PR (not a repo-wide cleanup). For versioned production projects (`PROJECT_BRANCH_MAPPING=KEY:staging`), the prompt’s required PR base is `staging-x.y.z` and includes a short **Versioned production** section so the agent understands feature → release branch → prepare deploy → production; it must verify `baseRefName` and `gh pr edit --base` when Cursor’s autoCreatePR lands on production.
