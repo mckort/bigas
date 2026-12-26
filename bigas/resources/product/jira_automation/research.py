@@ -23,6 +23,7 @@ from bigas.resources.product.jira_automation.description import (
     extract_brief,
     upsert_research_section,
 )
+from bigas.resources.product.jira_automation.board_agent import run_research_agent
 from bigas.resources.product.jira_automation.github_context import GitHubRepoContext
 from bigas.resources.product.jira_automation.prompts import (
     research_prompts_for,
@@ -182,36 +183,54 @@ class ResearchDescribeHandler:
         labels = fields.get("labels") or []
         workstream = resolve_workstream(labels)
         system_prompt, build_user_prompt = research_prompts_for(workstream)
-        hints.extend(str(l) for l in labels[:5])
-        repo_context = self._github.fetch_context(repo, query_hints=hints)
-
-        web_query = f"{summary} {brief[:120]}".strip()
-        web_context = fetch_web_snippets(web_query)
-
-        user_prompt = build_user_prompt(
+        research_body = run_research_agent(
+            self._llm,
+            github=self._github,
+            repo=repo,
             issue_key=issue_key,
             summary=summary,
             brief=brief,
-            linked_issues_text=linked_text,
-            repo_context=repo_context,
-            web_context=web_context,
             comments_text=comments_text,
             attachments_text=attachments_text,
+            linked_issues_text=linked_text,
+            system_prompt=system_prompt,
+            required_sections=(
+                "### Delivery\n### What's going on\n### What we want\n"
+                "### What's out of scope\n### Suggested direction\n### Done when\n"
+                "### Extra ideas\n### Open questions\n### Where to look"
+            ),
         )
-        try:
-            research_body = self._llm.complete(
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                max_tokens=3500,
-                temperature=0.4,
-            )
-        except Exception as e:
-            logger.error("Research LLM failed for %s", issue_key, exc_info=True)
-            raise ResearchHandlerError(f"LLM request failed: {e}") from e
+        if not research_body:
+            hints.extend(str(l) for l in labels[:5])
+            repo_context = self._github.fetch_context(repo, query_hints=hints)
 
-        research_body = (research_body or "").strip()
+            web_query = f"{summary} {brief[:120]}".strip()
+            web_context = fetch_web_snippets(web_query)
+
+            user_prompt = build_user_prompt(
+                issue_key=issue_key,
+                summary=summary,
+                brief=brief,
+                linked_issues_text=linked_text,
+                repo_context=repo_context,
+                web_context=web_context,
+                comments_text=comments_text,
+                attachments_text=attachments_text,
+            )
+            try:
+                research_body = self._llm.complete(
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    max_tokens=3500,
+                    temperature=0.4,
+                )
+            except Exception as e:
+                logger.error("Research LLM failed for %s", issue_key, exc_info=True)
+                raise ResearchHandlerError(f"LLM request failed: {e}") from e
+
+            research_body = (research_body or "").strip()
         if not research_body:
             raise ResearchHandlerError("LLM returned empty research body")
 

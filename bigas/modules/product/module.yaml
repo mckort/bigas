@@ -38,6 +38,10 @@ env:
     example: ''
     help: ''
     where_to_get: ''
+  - name: BIGAS_PIPELINE_AGENT_MAX_TURNS
+    example: '8'
+    help: Max turns for research, design, PR review, QA, and CI-heal agent loops.
+    where_to_get: ''
   - name: BIGAS_OKR_IMPACT_REVIEW_DAYS
     example: ''
     help: ''

@@ -191,6 +191,7 @@ class PRReviewService:
         phase: ReviewPhase = "initial",
         previous_review: Optional[str] = None,
         repo: Optional[str] = None,
+        inspect: Optional[Any] = None,
     ) -> PRReviewResult:
         """
         Run AI review on the given diff. Returns markdown review text plus usage.
@@ -221,6 +222,26 @@ class PRReviewService:
         max_tokens = _max_review_tokens()
         max_continuations = _max_continuations()
         thinking_budget = _thinking_budget()
+
+        if inspect is not None and phase in {"initial", "post_autofix"}:
+            from bigas.resources.cto.pr_review.agent import run_review_agent
+
+            looped = run_review_agent(
+                self._llm,
+                inspect=inspect,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+            )
+            if looped:
+                content = strip_leaked_review_preamble(looped)
+                if truncated_note:
+                    content = truncated_note + content
+                return PRReviewResult(
+                    text=content,
+                    model=str(self._model),
+                    usage=TokenUsage(),
+                    attempts=1,
+                )
 
         messages: List[Dict[str, str]] = [
             {"role": "system", "content": system_prompt},

@@ -11,6 +11,19 @@ import requests
 
 logger = logging.getLogger(__name__)
 
+MAX_AGENT_FILE_CHARS = 24_000
+
+
+def safe_repo_path(path: str) -> str:
+    """Return a relative repo path, or empty when the path is unsafe."""
+    raw = (path or "").strip().lstrip("/")
+    if not raw or raw.startswith("~"):
+        return ""
+    parts = [part for part in raw.replace("\\", "/").split("/") if part and part != "."]
+    if not parts or any(part == ".." for part in parts):
+        return ""
+    return "/".join(parts)
+
 
 class GitHubContextError(RuntimeError):
     pass
@@ -69,6 +82,114 @@ class GitHubRepoContext:
                 "(GITHUB_TOKEN not set — private repos and code search may be unavailable.)"
             )
         return "\n\n".join(parts)
+
+    def search_code(self, repo: str, query: str) -> str:
+        """Code-search hits as markdown paths the agent can open with read_file."""
+        repo = (repo or "").strip().strip("/")
+        hint = (query or "").strip()
+        if not repo or "/" not in repo:
+            return "(No GitHub repo configured.)"
+        if not hint:
+            return "(empty search query)"
+        if not self._token:
+            return "(GITHUB_TOKEN not set — code search unavailable.)"
+        try:
+            hits = self._code_search(repo, [hint])
+        except Exception as e:
+            logger.warning("GitHub code search failed for %s: %s", repo, e)
+            return f"(code search failed: {e})"
+        if not hits:
+            return "(no code search hits)"
+        return "\n".join(hits)
+
+    def read_file(self, repo: str, path: str, *, ref: str = "") -> str:
+        """UTF-8 file text at ref (default branch when omitted), or a short error note."""
+        repo = (repo or "").strip().strip("/")
+        safe = safe_repo_path(path)
+        if not repo or "/" not in repo:
+            return "(No GitHub repo configured.)"
+        if not safe:
+            return "(invalid path)"
+        if not self._token:
+            return "(GITHUB_TOKEN not set — cannot read private files.)"
+        branch = (ref or "").strip() or self._get_default_branch(repo)
+        from urllib.parse import quote
+
+        url = f"https://api.github.com/repos/{repo}/contents/{quote(safe, safe='/')}"
+        try:
+            resp = self._session.get(url, params={"ref": branch}, timeout=self._timeout_s)
+        except Exception as e:
+            logger.warning("GitHub read_file failed for %s:%s: %s", repo, safe, e)
+            return f"(read failed: {e})"
+        if resp.status_code == 404:
+            return f"(file not found: {safe})"
+        if resp.status_code >= 400:
+            return f"(read failed HTTP {resp.status_code})"
+        data = resp.json() if resp.text else {}
+        if isinstance(data, list):
+            return f"(path is a directory: {safe})"
+        if not isinstance(data, dict):
+            return "(not a file)"
+        if data.get("type") == "dir":
+            return f"(path is a directory: {safe})"
+        encoding = (data.get("encoding") or "").lower()
+        content = data.get("content") or ""
+        try:
+            size = int(data.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        if size > 200_000:
+            return f"(file too large: {safe})"
+        if encoding == "base64":
+            try:
+                raw = base64.b64decode(content).decode("utf-8", errors="replace")
+            except Exception:
+                return f"(could not decode {safe})"
+        else:
+            raw = str(content)
+        text = raw if len(raw) <= MAX_AGENT_FILE_CHARS else raw[:MAX_AGENT_FILE_CHARS] + "\n…(truncated)"
+        return f"File: {safe} @ {branch}\n\n{text}"
+
+    def list_paths(self, repo: str, prefix: str = "") -> str:
+        """Top-level paths, or children of prefix when GitHub returns a directory listing."""
+        repo = (repo or "").strip().strip("/")
+        if not repo or "/" not in repo:
+            return "(No GitHub repo configured.)"
+        safe = safe_repo_path(prefix) if prefix else ""
+        if prefix and not safe:
+            return "(invalid path)"
+        if not safe:
+            try:
+                paths = self._get_top_level_paths(repo)
+            except Exception as e:
+                return f"(list failed: {e})"
+            return "\n".join(f"- {p}" for p in paths[:80]) or "(empty tree)"
+        if not self._token:
+            return "(GITHUB_TOKEN not set — cannot list private paths.)"
+        from urllib.parse import quote
+
+        branch = self._get_default_branch(repo)
+        url = f"https://api.github.com/repos/{repo}/contents/{quote(safe, safe='/')}"
+        try:
+            resp = self._session.get(url, params={"ref": branch}, timeout=self._timeout_s)
+        except Exception as e:
+            return f"(list failed: {e})"
+        if resp.status_code >= 400:
+            return f"(list failed HTTP {resp.status_code})"
+        data = resp.json() if resp.text else []
+        if isinstance(data, dict):
+            return f"(path is a file: {safe})"
+        if not isinstance(data, list):
+            return "(empty listing)"
+        lines = []
+        for item in data[:80]:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("path") or item.get("name") or ""
+            kind = item.get("type") or ""
+            if name:
+                lines.append(f"- {name}/" if kind == "dir" else f"- {name}")
+        return "\n".join(lines) or "(empty listing)"
 
     def _get_readme(self, repo: str) -> str:
         url = f"https://api.github.com/repos/{repo}/readme"

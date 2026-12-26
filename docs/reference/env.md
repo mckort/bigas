@@ -249,6 +249,7 @@ Declared in `bigas/modules/*/module.yaml`. Regenerate with `python scripts/gen_e
 | `BIGAS_GOAL_EPIC_STATUSES` | Optional |  | `` |  |
 | `BIGAS_GOAL_IN_PROGRESS_TASK_STATUSES` | Optional |  | `` |  |
 | `BIGAS_GOAL_LOOP_MAX_TURNS` | Optional |  | `` |  |
+| `BIGAS_PIPELINE_AGENT_MAX_TURNS` | Optional | Max turns for research, design, PR review, QA, and CI-heal agent loops (default 8). | `` |  |
 | `BIGAS_OKR_IMPACT_REVIEW_DAYS` | Optional |  | `` |  |
 | `BIGAS_OKR_PLAN_MODEL` | Optional | Optional model for OKR planning. Leave unset to use LLM_MODEL. | `` |  |
 | `BIGAS_OKR_PLAN_THINKING_BUDGET` | Optional |  | `` |  |

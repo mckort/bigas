@@ -1153,6 +1153,8 @@ def review_and_comment_pr():
 
     try:
         review_service = PRReviewService(openai_model=llm_model)
+        from bigas.resources.cto.pr_review.agent import inspect_for_pr
+
         review_result = review_service.review(
             diff=_with_nearby_declarations(
                 diff,
@@ -1165,6 +1167,12 @@ def review_and_comment_pr():
             phase=phase,  # type: ignore[arg-type]
             previous_review=previous_review,
             repo=repo,
+            inspect=inspect_for_pr(
+                github_token=github_token,
+                owner=owner,
+                repo_name=repo_name,
+                head_sha=head_sha,
+            ),
         )
         review_body = review_result.text
     except PRReviewError as e:
@@ -1954,6 +1962,8 @@ def autofix_followup():
         _post_cto_status(f"**CTO PR re-review after autofix started**\n{pr_ref}")
         try:
             review_service = PRReviewService()
+            from bigas.resources.cto.pr_review.agent import inspect_for_pr
+
             review_result = review_service.review(
                 diff=_with_nearby_declarations(
                     diff,
@@ -1965,6 +1975,12 @@ def autofix_followup():
                 phase="post_autofix",
                 previous_review=previous_review,
                 repo=repo,
+                inspect=inspect_for_pr(
+                    github_token=gh_token,
+                    owner=owner,
+                    repo_name=repo_name,
+                    head_sha=head_sha,
+                ),
             )
             review_body = review_result.text
         except PRReviewError as e:

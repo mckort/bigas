@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
+from bigas.agents.tool_loop import llm_supports_tools, run_write_loop, tool_fn
 from bigas.discord_webhook import post_to_discord
 from bigas.resources.devops.github_actions import HOTFIX_BRANCH_PREFIX
 from bigas.resources.devops.service import (
@@ -20,6 +21,7 @@ from bigas.resources.devops.service import (
     fetch_github_action_logs,
     get_commit_diff,
 )
+from bigas.resources.product.jira_automation.github_context import GitHubRepoContext
 
 logger = logging.getLogger(__name__)
 
@@ -189,6 +191,164 @@ def _parse_json_action(text: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _normalize_files_to_change(files: Any) -> Dict[str, str]:
+    if isinstance(files, list):
+        converted: Dict[str, str] = {}
+        for item in files:
+            if isinstance(item, dict):
+                path = (item.get("path") or item.get("filename") or "").strip()
+                content = item.get("content")
+                if path and isinstance(content, str):
+                    converted[path] = content
+        files = converted
+    if not isinstance(files, dict) or not files:
+        return {}
+    return {str(k): str(v) for k, v in files.items()}
+
+
+def _run_self_healing_agent(
+    llm: Any,
+    *,
+    repo: str,
+    run_id: int,
+    head_sha: str,
+    head_branch: str,
+    workflow_name: str,
+    html_url: str,
+    diff: str,
+    logs: str,
+    github_token: Optional[str],
+) -> Optional[Dict[str, Any]]:
+    if not llm_supports_tools(llm):
+        return None
+    github = GitHubRepoContext(token=github_token)
+    branch = f"{HOTFIX_BRANCH_PREFIX}run-{run_id}"
+    outcome: Dict[str, Any] = {}
+
+    def dispatch(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+        if name == "read_file":
+            return {
+                "ok": True,
+                "content": github.read_file(repo, str(args.get("path") or ""), ref=head_sha),
+            }
+        if name == "search_code":
+            return {"ok": True, "hits": github.search_code(repo, str(args.get("query") or ""))}
+        if name == "skip_fix":
+            reason = str(args.get("reason") or "").strip() or "Could not determine a fix."
+            outcome.update({"status": "skipped", "summary": reason, "repo": repo, "run_id": run_id})
+            return {"ok": True, "artifact": reason, "done": True, "extra": outcome}
+        if name == "create_github_pr":
+            files = _normalize_files_to_change(args.get("files_to_change"))
+            if not files:
+                return {"ok": False, "error": "files_to_change is required"}
+            try:
+                pr_result = create_github_pr(
+                    repo=str(args.get("repo") or repo),
+                    base_branch=str(args.get("base_branch") or head_branch or "main"),
+                    new_branch_name=str(args.get("new_branch_name") or branch),
+                    title=str(args.get("title") or f"fix(ci): workflow run #{run_id}"),
+                    body=str(args.get("body") or f"Automated hotfix for failed run {html_url}"),
+                    files_to_change=files,
+                    github_token=github_token,
+                    base_commit_sha=head_sha,
+                )
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+            _post_discord_devops(
+                f"**Self-healing CI hotfix opened**\n"
+                f"Repo: `{repo}`\n"
+                f"Run: #{run_id} ({workflow_name})\n"
+                f"PR: {pr_result.get('html_url') or pr_result.get('summary')}"
+            )
+            outcome.update(
+                {
+                    "status": "ok",
+                    "summary": pr_result.get("summary") or "Hotfix PR opened.",
+                    "repo": repo,
+                    "run_id": run_id,
+                    "head_sha": head_sha,
+                    "pr_number": pr_result.get("pr_number"),
+                    "html_url": pr_result.get("html_url"),
+                }
+            )
+            return {
+                "ok": True,
+                "artifact": str(pr_result.get("html_url") or "hotfix-pr"),
+                "done": True,
+                "extra": outcome,
+            }
+        if name == "done":
+            if not outcome:
+                return {"ok": False, "error": "call create_github_pr or skip_fix first"}
+            return {"ok": True, "done": True, "artifact": outcome.get("summary") or "done"}
+        return {"ok": False, "error": f"unknown tool {name}"}
+
+    tools = [
+        tool_fn(
+            "read_file",
+            "Read a UTF-8 file at the failing commit.",
+            {"path": {"type": "string"}},
+            ["path"],
+        ),
+        tool_fn(
+            "search_code",
+            "Search the repository for a symbol or error string.",
+            {"query": {"type": "string"}},
+            ["query"],
+        ),
+        tool_fn(
+            "create_github_pr",
+            "Open a hotfix PR with the full new contents of each changed file.",
+            {
+                "repo": {"type": "string"},
+                "base_branch": {"type": "string"},
+                "new_branch_name": {"type": "string"},
+                "title": {"type": "string"},
+                "body": {"type": "string"},
+                "files_to_change": {"type": "object"},
+            },
+            ["title", "files_to_change"],
+        ),
+        tool_fn(
+            "skip_fix",
+            "Skip opening a PR when the failure cannot be fixed safely.",
+            {"reason": {"type": "string"}},
+            ["reason"],
+        ),
+        tool_fn("done", "Finish after create_github_pr or skip_fix.", {}),
+    ]
+    system = (
+        "You are the Bigas DevOps agent fixing a failed GitHub Actions run. "
+        "Diagnose from the logs and diff, open the files you need, then either "
+        f"create_github_pr on branch `{branch}` or skip_fix. Do not merge. "
+        "Do not change unrelated files."
+    )
+    user = (
+        f"Repository: {repo}\nFailed workflow: {workflow_name}\n"
+        f"Run: #{run_id} — {html_url}\nTriggering commit: {head_sha} on `{head_branch}`\n\n"
+        f"## Commit diff\n{diff or '(no diff available)'}\n\n"
+        f"## Failed job logs\n{(logs or '(no logs available)')[:20000]}"
+    )
+    try:
+        looped = run_write_loop(
+            llm,
+            system=system,
+            user=user,
+            tools=tools,
+            dispatch=dispatch,
+            write_tool="create_github_pr",
+            nudge="Call create_github_pr with the fix, or skip_fix with the reason.",
+        )
+    except Exception:
+        logger.warning("Self-healing agent loop failed", exc_info=True)
+        return None
+    if outcome.get("status") in {"ok", "skipped"}:
+        return outcome
+    if looped.used_tools:
+        return None
+    return None
+
+
 def run_self_healing_fix(
     *,
     repo: str,
@@ -228,6 +388,23 @@ def run_self_healing_fix(
     )
 
     llm, _ = get_llm_client(feature="chat")
+    looped = _run_self_healing_agent(
+        llm,
+        repo=repo,
+        run_id=run_id,
+        head_sha=head_sha,
+        head_branch=head_branch or "main",
+        workflow_name=workflow_name,
+        html_url=html_url,
+        diff=(diff_result.get("diff") or "").strip(),
+        logs=(logs_result.get("logs") or "").strip(),
+        github_token=github_token,
+    )
+    if looped is not None:
+        looped["logs_summary"] = logs_result.get("summary")
+        looped["diff_files_changed"] = diff_result.get("files_changed")
+        return looped
+
     raw = llm.complete(
         [
             {
