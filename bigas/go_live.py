@@ -86,7 +86,7 @@ def _review_workflow_ready(text: str) -> bool:
         if not stripped or stripped.startswith("#"):
             continue
         code = stripped.split("#", 1)[0].strip()
-        if code == "workflow_call:" or code.startswith("workflow_call:"):
+        if code.startswith("workflow_call:"):
             return True
     return False
 
@@ -183,7 +183,7 @@ def _open_release(project_key: str) -> Optional[Dict[str, Any]]:
 
 def _missing_files(gh, owner: str, name: str, branch: str) -> List[str]:
     missing = []
-    for path in wanted_files():
+    for path in (PR_REVIEW_PATH, *(f".github/workflows/{n}" for n in VERSIONED_WORKFLOWS)):
         current = gh.get_file_text(owner, name, path, branch)
         if current is None:
             missing.append(path)
@@ -225,8 +225,11 @@ def plan(project_key: str, *, version: str = "", client=None) -> Dict[str, Any]:
         if not gh.branch_exists(owner, name, state["production_branch"]):
             raise GoLiveError(f"Branch {state['production_branch']} not found on {state['repo']}")
         missing = _missing_files(gh, owner, name, state["production_branch"])
-        pin = _resolve_workflow_pin(gh)
         open_pr = gh.find_open_pull_request(owner, name, head=SETUP_BRANCH, base=state["production_branch"])
+        if PR_REVIEW_PATH in missing and not open_pr:
+            pin = _resolve_workflow_pin(gh)
+        else:
+            pin = _pinned_workflow_source()
         branch_exists = gh.branch_exists(owner, name, branch)
     except Exception as exc:
         return {
@@ -238,7 +241,7 @@ def plan(project_key: str, *, version: str = "", client=None) -> Dict[str, Any]:
             "blocked": f"Could not read {state['repo']} on GitHub: {exc}",
         }
 
-    if PR_REVIEW_PATH in missing and not pin:
+    if PR_REVIEW_PATH in missing and not pin and not open_pr:
         return {
             **state,
             "version": wanted,
