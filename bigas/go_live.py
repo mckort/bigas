@@ -64,15 +64,62 @@ def _pinned_workflow_source() -> str:
     return ""
 
 
-def wanted_files() -> Dict[str, str]:
+def wanted_files(*, source: str = "") -> Dict[str, str]:
     from bigas.setup_repo import PR_REVIEW_CALLER_TEMPLATE, caller_workflow
 
-    source = _pinned_workflow_source() or _workflow_source()
-    files = {PR_REVIEW_PATH: caller_workflow(PR_REVIEW_CALLER_TEMPLATE, source)}
+    pin = (source or "").strip() or _pinned_workflow_source() or _workflow_source()
+    files = {PR_REVIEW_PATH: caller_workflow(PR_REVIEW_CALLER_TEMPLATE, pin)}
     for name in VERSIONED_WORKFLOWS:
         path = ROOT / ".github" / "workflows" / name
         files[f".github/workflows/{name}"] = path.read_text(encoding="utf-8")
     return files
+
+
+def _review_workflow_ready(text: str) -> bool:
+    """True when the repo already has a Bigas caller or the reusable host workflow."""
+    from bigas.git_utils import parse_pr_review_uses
+
+    if parse_pr_review_uses(text or ""):
+        return True
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        code = stripped.split("#", 1)[0].strip()
+        if code.startswith("workflow_call:"):
+            return True
+    return False
+
+
+def _discover_workflow_pin(gh) -> str:
+    """Reuse a pin already written into a connected product-repo caller."""
+    from bigas.git_utils import connected_product_repos, is_commit_sha, parse_pr_review_uses
+    from bigas.resources.product.jira_automation.config import JiraAutomationConfig
+
+    cfg = JiraAutomationConfig.from_env()
+    for repo in connected_product_repos(os.environ):
+        if "/" not in repo:
+            continue
+        owner, name = repo.split("/", 1)
+        branch = cfg.base_branch_for_repo(repo) or "main"
+        try:
+            text = gh.get_file_text(owner, name, PR_REVIEW_PATH, branch) or ""
+        except Exception:
+            logger.warning("Go to production: could not read %s caller pin", repo, exc_info=True)
+            continue
+        parsed = parse_pr_review_uses(text)
+        if parsed and is_commit_sha(parsed[1]):
+            return f"{parsed[0]}@{parsed[1].lower()}"
+    return ""
+
+
+def _resolve_workflow_pin(gh=None) -> str:
+    pinned = _pinned_workflow_source()
+    if pinned:
+        return pinned
+    if gh is None:
+        return ""
+    return _discover_workflow_pin(gh)
 
 
 def release_state(project_key: str) -> Dict[str, Any]:
@@ -136,11 +183,11 @@ def _open_release(project_key: str) -> Optional[Dict[str, Any]]:
 
 def _missing_files(gh, owner: str, name: str, branch: str) -> List[str]:
     missing = []
-    for path, content in wanted_files().items():
+    for path in (PR_REVIEW_PATH, *(f".github/workflows/{n}" for n in VERSIONED_WORKFLOWS)):
         current = gh.get_file_text(owner, name, path, branch)
         if current is None:
             missing.append(path)
-        elif path == PR_REVIEW_PATH and "/.github/workflows/pr-review.yml@" not in current:
+        elif path == PR_REVIEW_PATH and not _review_workflow_ready(current):
             missing.append(path)  # a different review workflow: replace with the Bigas caller
     return missing
 
@@ -160,12 +207,6 @@ def plan(project_key: str, *, version: str = "", client=None) -> Dict[str, Any]:
         }[state["source"]]
     elif not state["repo"]:
         blocked = f"{key} has no GitHub repo. Map it first (scripts/connect_repo.py)."
-    elif not _pinned_workflow_source():
-        blocked = (
-            "Set BIGAS_WORKFLOW_SOURCE to owner/repo@<40-character commit SHA> "
-            "so Go to production can add the PR review workflow. "
-            "This deployment has no git checkout to read a pin from."
-        )
 
     try:
         release = _open_release(key)
@@ -185,6 +226,10 @@ def plan(project_key: str, *, version: str = "", client=None) -> Dict[str, Any]:
             raise GoLiveError(f"Branch {state['production_branch']} not found on {state['repo']}")
         missing = _missing_files(gh, owner, name, state["production_branch"])
         open_pr = gh.find_open_pull_request(owner, name, head=SETUP_BRANCH, base=state["production_branch"])
+        if PR_REVIEW_PATH in missing and not open_pr:
+            pin = _resolve_workflow_pin(gh)
+        else:
+            pin = _pinned_workflow_source()
         branch_exists = gh.branch_exists(owner, name, branch)
     except Exception as exc:
         return {
@@ -194,6 +239,20 @@ def plan(project_key: str, *, version: str = "", client=None) -> Dict[str, Any]:
             "steps": [],
             "can_apply": False,
             "blocked": f"Could not read {state['repo']} on GitHub: {exc}",
+        }
+
+    if PR_REVIEW_PATH in missing and not pin and not open_pr:
+        return {
+            **state,
+            "version": wanted,
+            "release_branch": branch,
+            "steps": [],
+            "can_apply": False,
+            "blocked": (
+                "Set BIGAS_WORKFLOW_SOURCE to owner/repo@<40-character commit SHA> "
+                "so Go to production can add the PR review workflow. "
+                "This deployment has no git checkout to read a pin from."
+            ),
         }
 
     if not missing:
@@ -230,10 +289,18 @@ def plan(project_key: str, *, version: str = "", client=None) -> Dict[str, Any]:
             ),
         }
     )
-    return {**state, "version": wanted, "release_branch": branch, "steps": steps, "can_apply": True, "blocked": ""}
+    return {
+        **state,
+        "version": wanted,
+        "release_branch": branch,
+        "steps": steps,
+        "can_apply": True,
+        "blocked": "",
+        "workflow_source": pin,
+    }
 
 
-def _open_workflow_pr(gh, state: Dict[str, Any], missing: List[str]) -> str:
+def _open_workflow_pr(gh, state: Dict[str, Any], missing: List[str], *, source: str = "") -> str:
     owner, name = state["repo"].split("/", 1)
     base = state["production_branch"]
     existing = gh.find_open_pull_request(owner, name, head=SETUP_BRANCH, base=base)
@@ -244,7 +311,7 @@ def _open_workflow_pr(gh, state: Dict[str, Any], missing: List[str]) -> str:
     else:
         gh.create_branch_ref(owner, name, SETUP_BRANCH, base_sha)
     head_sha = gh.get_ref_sha(owner, name, SETUP_BRANCH)
-    files = wanted_files()
+    files = wanted_files(source=source)
     entries = [
         {"path": path, "mode": "100644", "type": "blob", "sha": gh.create_blob(owner, name, files[path])}
         for path in missing
@@ -301,7 +368,12 @@ def apply(project_key: str, *, version: str = "", by: str = "", client=None) -> 
             return False
 
     def workflows() -> str:
-        url = _open_workflow_pr(gh, state, _missing_files(gh, owner, name, state["production_branch"]))
+        url = _open_workflow_pr(
+            gh,
+            state,
+            _missing_files(gh, owner, name, state["production_branch"]),
+            source=current.get("workflow_source") or "",
+        )
         return f"Pull request opened: {url}" if url else "Pull request opened"
 
     def release() -> str:

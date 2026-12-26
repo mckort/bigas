@@ -195,7 +195,7 @@ Product repos call **your** Bigas fork’s reusable `pr-review.yml`, pinned to a
 
 | Variable / tool | Purpose |
 |---|---|
-| `BIGAS_WORKFLOW_SOURCE` | `owner/bigas@<40-char-sha>`. Written when you run `connect_repo.py` or `setup.py` from a clone (origin + `HEAD`). Cloud Run images without `.git` must set this in `.env` / Secret Manager. |
+| `BIGAS_WORKFLOW_SOURCE` | `owner/bigas@<40-char-sha>`. Written when you run `connect_repo.py` or `setup.py` from a clone (origin + `HEAD`). `deploy.sh` pins it to the deployed commit when the env profile omits it, so Cloud Run images without `.git` still get a SHA. |
 | `python scripts/bump_workflows.py --check` | Report connected repos whose pin is behind the target |
 | `python scripts/bump_workflows.py --apply` | Open bump PRs in product repos (needs `GITHUB_TOKEN` + `gh`) |
 
