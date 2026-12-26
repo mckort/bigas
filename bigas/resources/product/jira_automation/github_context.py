@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import logging
 import os
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 
 import requests
 
@@ -112,20 +112,20 @@ class GitHubRepoContext:
             return "(invalid path)"
         if not self._token:
             return "(GITHUB_TOKEN not set — cannot read private files.)"
-        branch = (ref or "").strip() or self._get_default_branch(repo)
         from urllib.parse import quote
 
         url = f"https://api.github.com/repos/{repo}/contents/{quote(safe, safe='/')}"
         try:
+            branch = (ref or "").strip() or self._get_default_branch(repo)
             resp = self._session.get(url, params={"ref": branch}, timeout=self._timeout_s)
+            if resp.status_code == 404:
+                return f"(file not found: {safe})"
+            if resp.status_code >= 400:
+                return f"(read failed HTTP {resp.status_code})"
+            data = resp.json() if resp.text else {}
         except Exception as e:
             logger.warning("GitHub read_file failed for %s:%s: %s", repo, safe, e)
             return f"(read failed: {e})"
-        if resp.status_code == 404:
-            return f"(file not found: {safe})"
-        if resp.status_code >= 400:
-            return f"(read failed HTTP {resp.status_code})"
-        data = resp.json() if resp.text else {}
         if isinstance(data, list):
             return f"(path is a directory: {safe})"
         if not isinstance(data, dict):
@@ -168,15 +168,15 @@ class GitHubRepoContext:
             return "(GITHUB_TOKEN not set — cannot list private paths.)"
         from urllib.parse import quote
 
-        branch = self._get_default_branch(repo)
         url = f"https://api.github.com/repos/{repo}/contents/{quote(safe, safe='/')}"
         try:
+            branch = self._get_default_branch(repo)
             resp = self._session.get(url, params={"ref": branch}, timeout=self._timeout_s)
+            if resp.status_code >= 400:
+                return f"(list failed HTTP {resp.status_code})"
+            data = resp.json() if resp.text else []
         except Exception as e:
             return f"(list failed: {e})"
-        if resp.status_code >= 400:
-            return f"(list failed HTTP {resp.status_code})"
-        data = resp.json() if resp.text else []
         if isinstance(data, dict):
             return f"(path is a file: {safe})"
         if not isinstance(data, list):
@@ -209,10 +209,16 @@ class GitHubRepoContext:
 
     def _get_default_branch(self, repo: str) -> str:
         url = f"https://api.github.com/repos/{repo}"
-        resp = self._session.get(url, timeout=self._timeout_s)
-        if resp.status_code >= 400:
+        try:
+            resp = self._session.get(url, timeout=self._timeout_s)
+            if resp.status_code >= 400:
+                return "main"
+            data = resp.json() if resp.text else {}
+        except Exception:
             return "main"
-        return (resp.json().get("default_branch") or "main").strip() or "main"
+        if not isinstance(data, dict):
+            return "main"
+        return (data.get("default_branch") or "main").strip() or "main"
 
     def _get_top_level_paths(self, repo: str) -> List[str]:
         branch = self._get_default_branch(repo)

@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 from bigas.agents.tool_loop import llm_supports_tools, run_write_loop, tool_fn
+from bigas.llm.completion import LLMCompletion
+from bigas.llm.usage import TokenUsage
 from bigas.resources.product.jira_automation.github_context import GitHubRepoContext, safe_repo_path
 
 logger = logging.getLogger(__name__)
 
 WRITE_REVIEW = "write_review"
 INSPECT_PHASES = frozenset({"initial", "post_autofix"})
+_CONTINUE_PROMPT = (
+    "Continue the PR review exactly where you left off. "
+    "Do not repeat any prior text. Finish all remaining sections "
+    "(Blockers, Important, Minor) and end cleanly."
+)
 
 
 @dataclass(frozen=True)
@@ -44,7 +51,11 @@ def inspect_for_pr(
             return "(invalid path)"
         if not sha:
             return searcher.read_file(repo, safe)
-        text = client.get_text_file(owner, repo_name, safe, sha)
+        try:
+            text = client.get_text_file(owner, repo_name, safe, sha)
+        except Exception as e:
+            logger.warning("PR review read_file failed for %s: %s", safe, e)
+            return f"(read failed: {e})"
         if text is None:
             return f"(file not found at PR head: {safe})"
         if len(text) > 24_000:
@@ -86,6 +97,14 @@ def _looks_like_review(text: str) -> bool:
     return "### Blockers" in body and "### Important" in body and "### Minor" in body
 
 
+@dataclass
+class ReviewAgentResult:
+    text: str = ""
+    usage: TokenUsage = field(default_factory=TokenUsage)
+    attempts: int = 0
+    truncated: bool = False
+
+
 class _ReviewSession:
     def __init__(self, inspect: ReviewInspect) -> None:
         self.inspect = inspect
@@ -118,9 +137,14 @@ def run_review_agent(
     inspect: ReviewInspect,
     system_prompt: str,
     user_prompt: str,
-) -> str:
+    max_tokens: int = 8000,
+    temperature: float = 0.1,
+    thinking_budget: Optional[int] = None,
+    max_continuations: int = 3,
+) -> ReviewAgentResult:
+    empty = ReviewAgentResult()
     if not llm_supports_tools(llm):
-        return ""
+        return empty
     session = _ReviewSession(inspect)
     system = (
         f"{system_prompt.rstrip()}\n\n"
@@ -140,11 +164,56 @@ def run_review_agent(
             tools=_review_tools(),
             dispatch=session.dispatch,
             write_tool=WRITE_REVIEW,
-            max_tokens=8000,
-            temperature=0.1,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            thinking_budget=thinking_budget,
             accept_text=_looks_like_review,
         )
     except Exception:
         logger.warning("PR review agent loop failed", exc_info=True)
-        return ""
-    return (result.artifact or session.artifact or "").strip()
+        return empty
+    from bigas.resources.cto.pr_review.service import _looks_incomplete
+
+    text = (result.artifact or session.artifact or "").strip()
+    usage = result.usage
+    attempts = max(1, result.turns) if text or result.used_llm else 0
+    truncated = bool(result.truncated or (text and _looks_incomplete(text)))
+    continuations = 0
+    while text and truncated and continuations < max(0, max_continuations):
+        continuations += 1
+        call_kwargs: Dict[str, Any] = {
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+                {"role": "assistant", "content": text},
+                {"role": "user", "content": _CONTINUE_PROMPT},
+            ],
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+        }
+        if thinking_budget is not None:
+            call_kwargs["thinking_budget"] = thinking_budget
+        try:
+            detailed = getattr(llm, "complete_detailed", None)
+            if callable(detailed):
+                completion = detailed(**call_kwargs)
+            else:
+                completion_text = llm.complete(**call_kwargs)
+                completion = LLMCompletion(text=(completion_text or "").strip())
+        except Exception:
+            logger.warning("PR review agent continuation failed", exc_info=True)
+            break
+        attempts += 1
+        if completion.usage.has_counts:
+            usage = usage.merge(completion.usage)
+        piece = (completion.text or "").strip()
+        if not piece:
+            break
+        text = f"{text}\n{piece}".strip()
+        truncated = bool(completion.truncated or _looks_incomplete(piece))
+    return ReviewAgentResult(
+        text=text,
+        usage=usage,
+        attempts=attempts,
+        truncated=truncated,
+    )

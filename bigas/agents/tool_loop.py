@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from bigas.llm.completion import LLMCompletion, ToolCall
+from bigas.llm.usage import TokenUsage
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +117,11 @@ def _invoke(
     tools: List[Dict[str, Any]],
     max_tokens: int,
     temperature: float,
+    thinking_budget: Optional[int] = None,
 ) -> LLMCompletion:
+    extra: Dict[str, Any] = {}
+    if thinking_budget is not None:
+        extra["thinking_budget"] = thinking_budget
     detailed = getattr(llm, "complete_detailed", None)
     if callable(detailed):
         return detailed(
@@ -124,6 +129,7 @@ def _invoke(
             tools=tools,
             max_tokens=max_tokens,
             temperature=temperature,
+            **extra,
         )
     text = llm.complete(messages=messages, max_tokens=max_tokens, temperature=temperature)
     return LLMCompletion(text=text or "")
@@ -135,8 +141,10 @@ class WriteLoopResult:
     used_tools: bool = False
     used_llm: bool = False
     turns: int = 0
+    truncated: bool = False
     trace: List[str] = field(default_factory=list)
     extra: Dict[str, Any] = field(default_factory=dict)
+    usage: TokenUsage = field(default_factory=TokenUsage)
 
 
 def run_write_loop(
@@ -151,6 +159,7 @@ def run_write_loop(
     max_turns: Optional[int] = None,
     max_tokens: int = 4096,
     temperature: float = 0.2,
+    thinking_budget: Optional[int] = None,
     nudge: str = "",
     accept_text: Optional[Callable[[str], bool]] = None,
 ) -> WriteLoopResult:
@@ -178,6 +187,7 @@ def run_write_loop(
                 tools=tools,
                 max_tokens=max_tokens,
                 temperature=temperature,
+                thinking_budget=thinking_budget,
             )
         except Exception:
             logger.warning("Pipeline agent loop failed on turn %s", turn, exc_info=True)
@@ -188,6 +198,9 @@ def run_write_loop(
                 continue
             break
         result.used_llm = True
+        if completion.usage.has_counts:
+            result.usage = result.usage.merge(completion.usage)
+        result.truncated = bool(completion.truncated)
         calls: Sequence[ToolCall] = completion.tool_calls or ()
         if not calls:
             text = (completion.text or "").strip()
@@ -209,7 +222,11 @@ def run_write_loop(
         for call in calls:
             name = (call.name or "").strip()
             args = parse_tool_arguments(call.arguments)
-            payload = dispatch(name, args)
+            try:
+                payload = dispatch(name, args)
+            except Exception as exc:
+                logger.warning("Pipeline agent tool %s failed", name, exc_info=True)
+                payload = {"ok": False, "error": str(exc)}
             result.trace.append(name)
             if isinstance(payload, dict):
                 written = str(payload.get("artifact") or "").strip()
@@ -217,7 +234,7 @@ def run_write_loop(
                     name == write_tool or payload.get("done")
                 ):
                     artifact = written
-                if payload.get("done"):
+                if payload.get("done") and payload.get("ok"):
                     done = True
                 extra = payload.get("extra")
                 if isinstance(extra, dict):
@@ -230,7 +247,7 @@ def run_write_loop(
                     "content": json.dumps(json_ready(payload), ensure_ascii=False),
                 }
             )
-            if name == done_tool:
+            if name == done_tool and isinstance(payload, dict) and payload.get("ok"):
                 done = True
         if done and artifact:
             break

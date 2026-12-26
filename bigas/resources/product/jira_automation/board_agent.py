@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from bigas.agents.tool_loop import llm_supports_tools, run_write_loop, tool_fn
 from bigas.resources.product.jira_automation.github_context import GitHubRepoContext
@@ -38,7 +38,6 @@ _INSPECT_TOOLS = [
         {"query": {"type": "string"}},
         ["query"],
     ),
-    tool_fn("done", "Finish after the write tool succeeded.", {}),
 ]
 
 
@@ -51,6 +50,7 @@ def _research_tools() -> List[Dict[str, Any]]:
             {"markdown": {"type": "string"}},
             ["markdown"],
         ),
+        tool_fn("done", "Finish after the write tool succeeded.", {}),
     ]
 
 
