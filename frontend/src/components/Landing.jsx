@@ -16,7 +16,7 @@ const NAV_LINKS = [
   { href: '#ai-readiness', label: 'AI readiness' },
   { href: '#modes', label: 'Dev → prod' },
   { href: '#surfaces', label: 'Surfaces' },
-  { href: '#team', label: 'Team' },
+  { href: '#team', label: 'AI team' },
   { href: '#outside-agents', label: 'Outside agents' },
   { href: '#quickstart', label: 'Quickstart' },
   { href: '#faq', label: 'FAQ' },
@@ -61,12 +61,12 @@ const HOW_IT_WORKS = [
     body: 'On the built-in, Jira-like board: a title, a short brief, maybe a screenshot. One board per GitHub repo.',
   },
   {
-    title: 'The AI researches and plans; you approve',
-    body: 'Product writes the description, the CTO writes the plan. Each waits in the cockpit for your approve or send back.',
+    title: 'The AI agents research and plan; you approve',
+    body: 'The Product agent writes the description. The CTO agent writes the plan. Each waits in the cockpit for your approve or send back.',
   },
   {
-    title: 'The AI implements; Bigas reviews the pull request',
-    body: 'Most cards get a Cursor PR that Bigas reviews and autofixes. External posts (Dev.to, HN, X) get a draft on the card instead — Discord Approve when keys exist, or you paste.',
+    title: 'A Cursor agent implements; Bigas reviews the pull request',
+    body: 'Most cards get a Cursor PR that the CTO agent reviews and autofixes. External posts (Dev.to, HN, X) get a draft on the card instead — Discord Approve when keys exist, or you paste.',
   },
   {
     title: 'You ship',
@@ -116,8 +116,8 @@ const SURFACES = [
     id: 'chat',
     title: 'Chat',
     path: '/chat',
-    summary: 'Ask the team.',
-    body: 'Chief of Staff or any specialist. Agents use tools and take action — file a card, review a PR, run a deploy — instead of handing you a checklist.',
+    summary: 'Ask the AI agent team.',
+    body: 'Chief of Staff or any specialist agent. They use tools and take action — file a card, review a PR, run a deploy — instead of handing you a checklist.',
   },
 ]
 
@@ -129,32 +129,36 @@ const SPECIALISTS = [
   },
   {
     name: 'Product',
-    role: 'Product Manager',
+    role: 'Product agent',
     detail: 'Researches cards by reading the repo, writes release notes and the weekly update, and keeps the board moving.',
   },
   {
     name: 'CTO',
-    role: 'Engineering lead',
+    role: 'CTO agent',
     detail: 'Plans and reviews by inspecting the code, and autofixes findings.',
   },
   {
     name: 'DevOps',
-    role: 'Operations',
+    role: 'DevOps agent',
     detail: 'Deploys, prepares versioned releases, watches site health, and opens a fix when CI fails.',
   },
   {
     name: 'CFO',
-    role: 'Cost and books',
+    role: 'CFO agent',
     detail: 'AI and cloud spend charts plus month-to-date books, with anything unusual flagged.',
   },
   {
     name: 'Marketing',
-    role: 'Optional',
+    role: 'Optional marketing agent',
     detail: 'GA4 and paid ads (Google, Meta, LinkedIn, Reddit) when you switch it on.',
   },
 ]
 
 const FAQ = [
+  {
+    q: 'Who is on the AI agent team?',
+    a: 'Chief of Staff plus Product, CTO, DevOps, CFO, and optional Marketing. They reason with tools in chat and run the board loop. A Cursor coding agent implements the card. Outside agents (Grok, Claude Code, Cursor) are separate: you connect them with a limited token. You still approve research, design, merge, and deploy.',
+  },
   {
     q: 'Is bigas.me a signup page?',
     a: 'No. This host is a private running instance, not a public account. Only the operator can sign in. The product is open source on GitHub — fork it and run your own.',
@@ -272,12 +276,12 @@ export default function Landing({ onSignIn }) {
             <div className="max-w-3xl">
               <p className="text-sm font-medium text-accent mb-3">Open source · fork and run</p>
               <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-balance leading-tight">
-                From a card on the board to production, with an AI team
+                From a card on the board to production, with an AI agent team
               </h1>
               <p className="mt-4 text-base sm:text-lg text-muted leading-relaxed max-w-2xl">
                 <strong className="font-semibold text-text">Bigas</strong> (Latin for{' '}
                 <em>team</em>) is a virtual HQ for solo founders. Write a card on the built-in board; the
-                AI researches, plans and opens a reviewed pull request; you approve each step and ship.
+                AI agent team researches, plans and opens a reviewed pull request; you approve each step and ship.
                 Straight from main while you build, as versioned releases once you have users.
               </p>
               <p className="mt-3 text-sm text-muted max-w-2xl">
@@ -526,14 +530,14 @@ export default function Landing({ onSignIn }) {
           </div>
         </section>
 
-        {/* Specialist team */}
+        {/* AI agent team */}
         <section className="py-12 sm:py-16 border-b border-border bg-surface/40">
           <div className="max-w-6xl mx-auto px-4 sm:px-6">
             <SectionHeading
               id="team"
-              eyebrow="Specialist team"
-              title="A small staff that ships"
-              lead="Each specialist keeps a thread so you can jump in without reconstructing context. Chief of Staff sees what you have connected."
+              eyebrow="AI agent team"
+              title="Your in-house AI agents"
+              lead="Chief of Staff plus Product, CTO, DevOps, CFO, and optional Marketing. Each agent reasons with tools and keeps a chat thread so you can jump in. A Cursor agent implements the card. You still approve the gates."
             />
             <ul className="mt-10 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {SPECIALISTS.map(({ name, role, detail }) => (
