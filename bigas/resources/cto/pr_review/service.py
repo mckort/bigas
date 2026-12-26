@@ -231,16 +231,25 @@ class PRReviewService:
                 inspect=inspect,
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                thinking_budget=(
+                    thinking_budget
+                    if thinking_budget is not None
+                    and str(self._model).lower().startswith("gemini")
+                    else None
+                ),
+                max_continuations=max_continuations,
             )
-            if looped:
-                content = strip_leaked_review_preamble(looped)
+            if looped.text:
+                content = strip_leaked_review_preamble(looped.text)
                 if truncated_note:
                     content = truncated_note + content
                 return PRReviewResult(
                     text=content,
                     model=str(self._model),
-                    usage=TokenUsage(),
-                    attempts=1,
+                    usage=looped.usage,
+                    attempts=max(1, looped.attempts),
                 )
 
         messages: List[Dict[str, str]] = [
