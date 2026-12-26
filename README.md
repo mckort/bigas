@@ -2,7 +2,7 @@
   <img src="assets/images/bigas-ready-to-serve.png" width="160" alt="Bigas logo"/>
   <h1>Bigas</h1>
   <p><strong>Open-source virtual HQ for solo founders.</strong><br/>
-  AI turns board cards into reviewed pull requests and releases. Outside agents work inside limits you set.</p>
+  An AI agent team turns board cards into reviewed pull requests and releases. Outside agents work inside limits you set.</p>
 
   <a href="LICENSE"><img src="https://img.shields.io/github/license/mckort/bigas" alt="License: AGPL-3.0"/></a>
   <a href="https://github.com/mckort/bigas/stargazers"><img src="https://img.shields.io/github/stars/mckort/bigas?style=social" alt="GitHub stars"/></a>
@@ -13,7 +13,7 @@
   <a href="https://github.com/mckort/bigas/fork"><img src="https://img.shields.io/badge/Fork%20%26%20Run%20Locally-Start%20building-73cdfb?style=for-the-badge&logo=github&logoColor=black" alt="Fork & Run Locally"/></a>
 </div>
 
-**Bigas** (Latin for *team*) gives a solo founder one place to run several products: drop a card on the built-in board, the AI researches, plans and opens a reviewed pull request, and you approve each step and ship. Live instance: **[bigas.me](https://bigas.me)** · [Product walkthrough video](https://youtu.be/8PfE5r0wRM8)
+**Bigas** (Latin for *team*) gives a solo founder one place to run several products: drop a card on the built-in board, the AI agent team researches, plans and opens a reviewed pull request, and you approve each step and ship. Live instance: **[bigas.me](https://bigas.me)** · [Product walkthrough video](https://youtu.be/8PfE5r0wRM8)
 
 ## AI readiness — how close is each product to running itself?
 
@@ -45,10 +45,28 @@ Four surfaces, one loop ([docs/getting-started.md](docs/getting-started.md)):
 |---|---|---|
 | **Cockpit** | `/` | Needs you, AI working, Ship cards, weekly summary (Cards shipped, [Agents / AI readiness](https://bigas.me/cockpit/agents), and AI spend dashboards) |
 | **Board** | `/board` | Kanban + AI columns (research → plan → implement → PR) |
-| **Chat** | `/chat` | Chief of Staff + specialists (Product, CTO, CFO, DevOps, Marketing) |
+| **Chat** | `/chat` | Chief of Staff + specialist AI agents (Product, CTO, CFO, DevOps, Marketing) |
 | **Objectives** | `/objectives` | Optional OKRs ([optional areas](docs/reference/optional-areas.md)) |
 
-Specialists reason step by step and use tools (file cards, review PRs, draft reports). Humans drag cards and approve gates; nothing auto-advances without you.
+Chat agents reason step by step and use tools (file cards, review PRs, draft reports). Humans drag cards and approve gates; nothing auto-advances without you.
+
+## AI agents in today's solution
+
+A Bigas agent has a goal, picks the next step, reads with tools, and acts until the job is done.
+
+| Agent | Where you meet them | What they do |
+|---|---|---|
+| **Chief of Staff** | Chat | Default chat agent. Coordinates the others and takes action. |
+| **Product** | Chat and board | Researches cards, writes release notes and the weekly update, keeps the board moving. |
+| **CTO** | Chat and pull requests | Plans the work, reviews pull requests, autofixes findings. |
+| **DevOps** | Chat and cockpit | Deploys, prepares versioned releases, watches site health, opens a fix when CI fails. |
+| **CFO** | Chat and spend | AI and cloud spend, books, and anything unusual. |
+| **Marketing** | Chat and reports | Optional. GA4 and paid ads when the marketing module is on. |
+| **OKR goal loop** | Objectives | Chief of Staff researches Key Results, plans work, and proposes cards. You approve the OKRs. |
+| **Cursor coding agents** | Board implement and autofix | Bigas launches a Cursor agent to implement a card and open the PR, and another to apply review fixes. |
+| **Outside agents** | MCP gateway | Grok, Claude Code, Cursor, or any MCP client you connect with a limited token. They are not on the in-house team. See [Let your agent in, safely](#let-your-agent-in-safely). |
+
+Board research, design, PR review, QA, and CI heal are jobs those specialists run, with a human approval gate after research and design. Weekly reports, X drafts, release notes, email triage, deploy-risk classification, and the Up next gate stay scheduled or one-shot jobs. Architecture detail: [docs/architecture.md](docs/architecture.md).
 
 ## Let your agent in, safely
 
