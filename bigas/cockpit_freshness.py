@@ -421,7 +421,7 @@ def _app_ahead(client: Any, spec: Dict[str, Any]) -> tuple:
         )
         if cut_ahead is True:
             return True, target.repo, cut_pending, cut_count
-        if deploy_ahead is False:
+        if deploy_ahead is False and cut_ahead is False:
             return False, target.repo, [], 0
         return None, target.repo, [], 0
     return deploy_ahead, target.repo, deploy_pending, deploy_count
