@@ -2330,6 +2330,7 @@ def test_deploy_freshness_compares_the_production_branch_to_the_last_success(mon
     ]
     assert moved["pending_count"] == 1
 
+    git.branch = "sha-now"
     cut = fetch_deploy_freshness(
         git,
         {
@@ -2344,6 +2345,166 @@ def test_deploy_freshness_compares_the_production_branch_to_the_last_success(mon
     assert cut["ahead"] is True
     assert [item["title"] for item in cut["pending"]] == ["VFA-9: newest change", "older change"]
     assert cut["pending_count"] == 2
+
+
+def test_versioned_production_lists_master_commits_not_yet_deployed(monkeypatch):
+    """Direct master commits stay visible when the version branch is not ahead."""
+    from types import SimpleNamespace
+
+    from bigas.cockpit_freshness import fetch_deploy_freshness, reset_cache_for_tests
+    from bigas.deploy_baseline_store import reset_deploy_baseline_store_for_tests
+
+    reset_cache_for_tests()
+    reset_deploy_baseline_store_for_tests()
+
+    class Git:
+        def __init__(self):
+            self.bases = []
+
+        def latest_release_with_prefix(self, owner, name, prefix):
+            assert prefix == "deploy-app-"
+            return None
+
+        def list_releases(self, owner, name, limit=20):
+            return []
+
+        def list_commits(self, owner, name, sha=None, limit=20):
+            return [
+                {
+                    "sha": "fb77fa9",
+                    "html_url": "https://github.com/mckort/fulfillyourdreamadventure/commit/fb77fa9",
+                    "commit": {"message": "Uppdaterat kap 5-7"},
+                },
+                {
+                    "sha": "50d154b",
+                    "html_url": "https://github.com/mckort/fulfillyourdreamadventure/commit/50d154b",
+                    "commit": {"message": "Updated chapters"},
+                },
+            ]
+
+        def branch_exists(self, owner, name, branch):
+            return branch == "staging-0.2.0"
+
+        def compare_refs(self, owner, name, base, head):
+            self.bases.append((base, head))
+            return {"ahead_by": 0, "commits": []}
+
+    target = SimpleNamespace(
+        repo="mckort/fulfillyourdreamadventure",
+        dispatch_repo="mckort/gcp-single-vm-webstack",
+        workflows=["deploy.yml"],
+    )
+    monkeypatch.setattr("bigas.resources.devops.config.resolve_deploy_target", lambda **kwargs: target)
+
+    class Cfg:
+        def base_branch_for_repo(self, repo):
+            return "master"
+
+    monkeypatch.setattr(
+        "bigas.resources.product.jira_automation.config.JiraAutomationConfig.from_env",
+        lambda: Cfg(),
+    )
+
+    git = Git()
+    result = fetch_deploy_freshness(
+        git,
+        {
+            "key": "FYDA",
+            "mode": "versioned",
+            "release_mode": "production",
+            "version": "0.2.0",
+            "release_prefix": "staging",
+            "need_latest": False,
+        },
+    )
+    assert result["ahead"] is True
+    assert [item["title"] for item in result["pending"]] == [
+        "Uppdaterat kap 5-7",
+        "Updated chapters",
+    ]
+    assert result["pending_count"] == 2
+    reset_cache_for_tests()
+
+
+def test_versioned_production_prefers_undeployed_main_over_staging(monkeypatch):
+    from types import SimpleNamespace
+
+    from bigas.cockpit_freshness import fetch_deploy_freshness, reset_cache_for_tests
+    from bigas.deploy_baseline_store import (
+        record_deploy_baseline,
+        reset_deploy_baseline_store_for_tests,
+    )
+
+    reset_cache_for_tests()
+    reset_deploy_baseline_store_for_tests()
+    record_deploy_baseline("VFA", "sha-deployed", repo="mckort/vcfieldassistant")
+
+    class Git:
+        def get_ref_sha(self, owner, name, ref):
+            return "sha-main"
+
+        def compare_refs(self, owner, name, base, head):
+            if base == "sha-deployed" and head == "main":
+                return {
+                    "ahead_by": 1,
+                    "commits": [
+                        {
+                            "sha": "merged",
+                            "html_url": "https://github.com/mckort/vcfieldassistant/commit/merged",
+                            "commit": {"message": "VFA-406: reuse the saved website"},
+                        }
+                    ],
+                }
+            if head == "staging-0.160.0":
+                return {
+                    "ahead_by": 1,
+                    "commits": [
+                        {
+                            "sha": "cut",
+                            "html_url": "https://github.com/mckort/vcfieldassistant/commit/cut",
+                            "commit": {"message": "VFA-500: still on staging"},
+                        }
+                    ],
+                }
+            return {"ahead_by": 0, "commits": []}
+
+        def branch_exists(self, owner, name, branch):
+            return branch == "staging-0.160.0"
+
+        def list_workflow_runs(self, owner, name, workflow, branch=None, limit=10):
+            raise AssertionError("stored baseline should be enough")
+
+    target = SimpleNamespace(
+        repo="mckort/vcfieldassistant",
+        dispatch_repo="mckort/vcfieldassistant",
+        workflows=["deploy-web.yml"],
+    )
+    monkeypatch.setattr("bigas.resources.devops.config.resolve_deploy_target", lambda **kwargs: target)
+
+    class Cfg:
+        def base_branch_for_repo(self, repo):
+            return "main"
+
+    monkeypatch.setattr(
+        "bigas.resources.product.jira_automation.config.JiraAutomationConfig.from_env",
+        lambda: Cfg(),
+    )
+
+    result = fetch_deploy_freshness(
+        Git(),
+        {
+            "key": "VFA",
+            "mode": "versioned",
+            "release_mode": "production",
+            "version": "0.160.0",
+            "release_prefix": "staging",
+            "need_latest": False,
+        },
+    )
+    assert result["ahead"] is True
+    assert [item["title"] for item in result["pending"]] == ["VFA-406: reuse the saved website"]
+    reset_cache_for_tests()
+    reset_deploy_baseline_store_for_tests()
 
 
 def test_newest_successful_sha_keeps_the_successful_run_timestamp():

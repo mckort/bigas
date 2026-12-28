@@ -15,6 +15,12 @@ commits fill ``pending`` so the first deploy is still visible. A cross-repo
 commit list that fails leaves ``ahead`` unset; a branch with no commits is
 not ahead.
 
+A versioned production card uses that same deploy baseline first. Commits
+already on ``main``/``master`` but not deployed are what the next deploy
+ships, including work that landed without a version branch. Only when
+production matches the last deploy does the card fall back to commits on
+``staging-<version>`` that still need Prepare deploy.
+
 Same-repo projects prefer the SHA saved when a Bigas production deploy
 finishes. A deploy started in GitHub Actions (``workflow_dispatch`` or a
 push to the production branch) does not move that SHA, so Next deploy stays
@@ -392,8 +398,20 @@ def _app_ahead(client: Any, spec: Dict[str, Any]) -> tuple:
         logger.warning("Could not read the production branch for %s", key, exc_info=True)
         production = "main"
     version = str(spec.get("version") or "").strip()
+    deploy_ahead, deploy_pending, deploy_count = _production_ahead(
+        client,
+        target,
+        owner,
+        name,
+        production,
+        project_key=key,
+    )
     if (spec.get("release_mode") or "production") != "development" and version:
-        ahead, pending, count = _version_branch_ahead(
+        # Merged work waiting for a terminal or Bigas deploy is the next ship.
+        # Staging commits matter only after production already matches deploy.
+        if deploy_ahead is True:
+            return True, target.repo, deploy_pending, deploy_count
+        cut_ahead, cut_pending, cut_count = _version_branch_ahead(
             client,
             owner,
             name,
@@ -401,19 +419,34 @@ def _app_ahead(client: Any, spec: Dict[str, Any]) -> tuple:
             str(spec.get("release_prefix") or "staging"),
             version,
         )
-        return ahead, target.repo, pending, count
+        if cut_ahead is True:
+            return True, target.repo, cut_pending, cut_count
+        if deploy_ahead is False:
+            return False, target.repo, [], 0
+        return None, target.repo, [], 0
+    return deploy_ahead, target.repo, deploy_pending, deploy_count
+
+
+def _production_ahead(
+    client: Any,
+    target: Any,
+    owner: str,
+    name: str,
+    production: str,
+    *,
+    project_key: str,
+) -> Tuple[Optional[bool], List[Dict[str, str]], int]:
+    """Whether the production branch is ahead of the last deploy."""
     if (target.dispatch_repo or target.repo).lower() != target.repo.lower():
-        ahead, pending, count = _tag_ahead(client, owner, name, production)
-        return ahead, target.repo, pending, count
-    ahead, pending, count = _workflow_ahead(
+        return _tag_ahead(client, owner, name, production)
+    return _workflow_ahead(
         client,
         owner,
         name,
         list(target.workflows or []),
         production,
-        project_key=key,
+        project_key=project_key,
     )
-    return ahead, target.repo, pending, count
 
 
 def _version_branch_ahead(
