@@ -2423,7 +2423,9 @@ def test_versioned_production_lists_master_commits_not_yet_deployed(monkeypatch)
         "Updated chapters",
     ]
     assert result["pending_count"] == 2
+    assert git.bases == []
     reset_cache_for_tests()
+    reset_deploy_baseline_store_for_tests()
 
 
 def test_versioned_production_prefers_undeployed_main_over_staging(monkeypatch):
