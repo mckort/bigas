@@ -1,0 +1,153 @@
+import { healthLabel } from './okr.js'
+
+export const HEALTH_ORDER = ['on_track', 'at_risk', 'off_track', 'unmeasured']
+
+export const HEALTH_CHART_COLOR = {
+  on_track: '#059669',
+  at_risk: '#d97706',
+  off_track: '#dc2626',
+  unmeasured: '#64748b',
+}
+
+function asRatio(value) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return null
+  return Math.max(0, Math.min(1, num))
+}
+
+export function cycleOptions(objectives) {
+  const seen = new Set()
+  const cycles = []
+  for (const objective of objectives || []) {
+    const cycle = String(objective?.cycle || '').trim()
+    if (!cycle || seen.has(cycle)) continue
+    seen.add(cycle)
+    cycles.push(cycle)
+  }
+  return cycles.sort((a, b) => a.localeCompare(b))
+}
+
+export function filterObjectivesByCycle(objectives, cycle) {
+  const wanted = String(cycle || '').trim()
+  if (!wanted || wanted === 'all') return [...(objectives || [])]
+  return (objectives || []).filter((objective) => String(objective?.cycle || '').trim() === wanted)
+}
+
+export function healthCountsFromObjectives(objectives) {
+  const counts = {
+    objectives: (objectives || []).length,
+    key_results: 0,
+    on_track: 0,
+    at_risk: 0,
+    off_track: 0,
+    unmeasured: 0,
+    activity_without_outcome: 0,
+  }
+  for (const objective of objectives || []) {
+    for (const kr of objective.key_results || []) {
+      counts.key_results += 1
+      const health = kr.health || 'unmeasured'
+      if (health in counts) counts[health] += 1
+      else counts.unmeasured += 1
+      if (kr.activity_without_outcome) counts.activity_without_outcome += 1
+    }
+  }
+  return counts
+}
+
+export function healthChartRows(counts) {
+  return HEALTH_ORDER.map((health) => ({
+    name: health,
+    label: healthLabel(health),
+    amount: Number(counts?.[health] || 0),
+    color: HEALTH_CHART_COLOR[health],
+  })).filter((row) => row.amount > 0)
+}
+
+export function objectivePaceRows(objectives) {
+  return (objectives || []).map((objective) => {
+    const actual = asRatio(objective.progress)
+    const expected = asRatio(objective.expected_progress)
+    return {
+      key: objective.key,
+      label: objective.key,
+      title: objective.title || objective.key,
+      actual: actual == null ? 0 : actual,
+      expected: expected == null ? 0 : expected,
+      measurable: actual != null,
+    }
+  })
+}
+
+function measurableKrsFromGoal(goal) {
+  const rows = []
+  if (goal?.primary_kr) rows.push(goal.primary_kr)
+  for (const kr of goal?.secondary_krs || []) rows.push(kr)
+  return rows.filter((kr) => kr && kr.measurable && asRatio(kr.progress) != null)
+}
+
+export function goalPaceRows(goals) {
+  return (goals || []).map((goal) => {
+    const krs = measurableKrsFromGoal(goal)
+    const actual =
+      asRatio(goal.progress) ??
+      (krs.length ? krs.reduce((sum, kr) => sum + asRatio(kr.progress), 0) / krs.length : 0)
+    const expected =
+      asRatio(goal.expected_progress) ??
+      (krs.length
+        ? krs.reduce((sum, kr) => sum + (asRatio(kr.expected_progress) || 0), 0) / krs.length
+        : 0)
+    return {
+      key: goal.key,
+      label: goal.key,
+      title: goal.title || goal.key,
+      actual: actual || 0,
+      expected: expected || 0,
+      measurable: krs.length > 0 || asRatio(goal.progress) != null,
+    }
+  })
+}
+
+export function krPaceRows(objectives) {
+  const rows = []
+  for (const objective of objectives || []) {
+    for (const kr of objective.key_results || []) {
+      if (!kr?.measurable) continue
+      const actual = asRatio(kr.progress)
+      if (actual == null) continue
+      rows.push({
+        key: `${objective.key}:${kr.id || kr.title}`,
+        objectiveKey: objective.key,
+        label: `${objective.key} · ${kr.title}`,
+        title: kr.title,
+        actual,
+        expected: asRatio(kr.expected_progress) ?? asRatio(objective.expected_progress) ?? 0,
+        health: kr.health || 'unmeasured',
+      })
+    }
+  }
+  rows.sort((a, b) => a.actual - a.expected - (b.actual - b.expected))
+  return rows
+}
+
+export function briefingHeadlineFromStats(stats) {
+  const parts = []
+  if (stats?.off_track) parts.push(`${stats.off_track} KR(s) off track`)
+  if (stats?.unmeasured) parts.push(`${stats.unmeasured} still unmeasured`)
+  if (stats?.activity_without_outcome) parts.push('work is shipping without moving outcomes')
+  if (!parts.length) parts.push('Cycle is roughly on the expected path')
+  const text = parts.join(' · ')
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`
+}
+
+export function briefingLinesForCycle(lines, objectives) {
+  const keys = new Set((objectives || []).map((objective) => objective.key).filter(Boolean))
+  if (!keys.size) return []
+  return (lines || []).filter((line) => {
+    const text = String(line || '')
+    for (const key of keys) {
+      if (text.includes(key)) return true
+    }
+    return false
+  })
+}

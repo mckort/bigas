@@ -45,6 +45,7 @@ import AuditLogPanel from './AuditLogPanel'
 import OutsideAgents, { GatewayApprovals, useGateway } from './OutsideAgents'
 import TicketAgentRuns from './TicketAgentRuns'
 import GoalsStrip from './cockpit/GoalsStrip'
+import { CockpitGoalPaceChart } from './okr/OkrOverviewCharts'
 import HeartbeatsPanel from './cockpit/HeartbeatsPanel'
 import ActorBadge from './ActorBadge'
 
@@ -3175,7 +3176,10 @@ export default function CockpitLayout({
 
         <div className="grid gap-4">
           {featureEnabled('objectives') && data?.goals?.length > 0 && (
-            <GoalsStrip goals={data.goals} onSwitchView={onSwitchView} />
+            <>
+              <CockpitGoalPaceChart goals={data.goals} />
+              <GoalsStrip goals={data.goals} onSwitchView={onSwitchView} />
+            </>
           )}
           <Section
             id="week"
