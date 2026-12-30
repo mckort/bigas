@@ -28,7 +28,7 @@ function GroupedPaceChart({ rows, empty, ariaLabel }) {
     return <p className="text-sm text-muted py-6 text-center">{empty}</p>
   }
   return (
-    <div role="img" aria-label={ariaLabel} className="space-y-3">
+    <div role="group" aria-label={ariaLabel} className="space-y-3">
       {rows.map((row) => {
         const actualPct = Math.round((row.actual || 0) * 100)
         const expectedPct = Math.round((row.expected || 0) * 100)

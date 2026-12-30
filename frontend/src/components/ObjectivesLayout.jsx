@@ -653,21 +653,22 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
   const briefing = data?.briefing || {}
   const allObjectives = data?.objectives || []
   const cycles = cycleOptions(allObjectives)
-  const objectives = filterObjectivesByCycle(allObjectives, cycleFilter)
-  const stats = cycleFilter === 'all' ? data?.stats || {} : healthCountsFromObjectives(objectives)
+  const activeCycle = cycles.length > 1 && cycles.includes(cycleFilter) ? cycleFilter : 'all'
+  const objectives = filterObjectivesByCycle(allObjectives, activeCycle)
+  const stats = activeCycle === 'all' ? data?.stats || {} : healthCountsFromObjectives(objectives)
   const thisWeek =
-    cycleFilter === 'all' ? briefing.this_week || [] : briefingLinesForCycle(briefing.this_week, objectives)
+    activeCycle === 'all' ? briefing.this_week || [] : briefingLinesForCycle(briefing.this_week, objectives)
   const risks =
-    cycleFilter === 'all' ? briefing.risks || [] : briefingLinesForCycle(briefing.risks, objectives)
+    activeCycle === 'all' ? briefing.risks || [] : briefingLinesForCycle(briefing.risks, objectives)
   const unmeasured =
-    cycleFilter === 'all' ? briefing.unmeasured || [] : briefingLinesForCycle(briefing.unmeasured, objectives)
+    activeCycle === 'all' ? briefing.unmeasured || [] : briefingLinesForCycle(briefing.unmeasured, objectives)
   const theater =
-    cycleFilter === 'all'
+    activeCycle === 'all'
       ? briefing.activity_without_outcome || []
       : briefingLinesForCycle(briefing.activity_without_outcome, objectives)
-  const cycleLabel = cycleFilter === 'all' ? data?.cycle || 'Current cycle' : cycleFilter
+  const cycleLabel = activeCycle === 'all' ? data?.cycle || 'Current cycle' : activeCycle
   const headline =
-    cycleFilter === 'all' ? briefing.headline || 'No objectives yet.' : briefingHeadlineFromStats(stats)
+    activeCycle === 'all' ? briefing.headline || 'No objectives yet.' : briefingHeadlineFromStats(stats)
 
   return (
     <div className="min-h-screen-safe bg-bg text-text flex flex-col mobile-nav-offset">
@@ -724,14 +725,13 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
               <p className="text-sm text-muted mt-2 max-w-2xl">{briefing.principle}</p>
             </div>
             {cycles.length > 1 && (
-              <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter by cycle">
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by cycle">
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={cycleFilter === 'all'}
+                  aria-pressed={activeCycle === 'all'}
                   onClick={() => setCycleFilter('all')}
                   className={`text-xs px-3 py-2 rounded-lg border min-h-[36px] ${
-                    cycleFilter === 'all' ? 'btn-accent' : 'btn-secondary'
+                    activeCycle === 'all' ? 'btn-accent' : 'btn-secondary'
                   }`}
                 >
                   All cycles
@@ -740,11 +740,10 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
                   <button
                     key={cycle}
                     type="button"
-                    role="tab"
-                    aria-selected={cycleFilter === cycle}
+                    aria-pressed={activeCycle === cycle}
                     onClick={() => setCycleFilter(cycle)}
                     className={`text-xs px-3 py-2 rounded-lg border min-h-[36px] ${
-                      cycleFilter === cycle ? 'btn-accent' : 'btn-secondary'
+                      activeCycle === cycle ? 'btn-accent' : 'btn-secondary'
                     }`}
                   >
                     {cycle}
@@ -767,8 +766,8 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
                   <p className="text-xs font-medium mb-2">This week</p>
                   <ul className="space-y-1.5 text-sm">
                     {thisWeek.length === 0 && <li className="text-muted">No next steps in this cycle.</li>}
-                    {thisWeek.map((item) => (
-                      <li key={item} className="leading-snug">
+                    {thisWeek.map((item, index) => (
+                      <li key={`week-${index}-${item}`} className="leading-snug">
                         {item}
                       </li>
                     ))}
@@ -777,14 +776,14 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
                 <div className="card p-4">
                   <p className="text-xs font-medium mb-2">Watch</p>
                   <ul className="space-y-1.5 text-sm text-muted">
-                    {risks.slice(0, 4).map((item) => (
-                      <li key={item}>{item}</li>
+                    {risks.slice(0, 4).map((item, index) => (
+                      <li key={`r-${index}-${item}`}>{item}</li>
                     ))}
-                    {unmeasured.slice(0, 2).map((item) => (
-                      <li key={`u-${item}`}>Unmeasured · {item}</li>
+                    {unmeasured.slice(0, 2).map((item, index) => (
+                      <li key={`u-${index}-${item}`}>Unmeasured · {item}</li>
                     ))}
-                    {theater.map((item) => (
-                      <li key={`a-${item}`}>Activity without outcome · {item}</li>
+                    {theater.map((item, index) => (
+                      <li key={`a-${index}-${item}`}>Activity without outcome · {item}</li>
                     ))}
                     {!risks.length && !unmeasured.length && !theater.length && (
                       <li>No active risks in this snapshot.</li>
