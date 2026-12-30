@@ -6,6 +6,7 @@ import {
   cycleOptions,
   filterObjectivesByCycle,
   goalPaceRows,
+  healthChartRows,
   healthCountsFromObjectives,
   krPaceRows,
   objectivePaceRows,
@@ -56,6 +57,26 @@ test('healthCountsFromObjectives counts KR health and theater', () => {
   assert.equal(counts.on_track, 1)
   assert.equal(counts.unmeasured, 1)
   assert.equal(counts.activity_without_outcome, 1)
+})
+
+test('healthChartRows keeps health order and drops empty buckets', () => {
+  const rows = healthChartRows({ on_track: 1, at_risk: 0, off_track: 2, unmeasured: 1 })
+  assert.deepEqual(
+    rows.map((row) => row.name),
+    ['on_track', 'off_track', 'unmeasured'],
+  )
+  assert.equal(rows[0].label, 'On track')
+  assert.equal(rows[0].amount, 1)
+  assert.equal(rows[1].label, 'Off track')
+  assert.equal(rows[1].amount, 2)
+  assert.equal(rows[2].label, 'Unmeasured')
+  assert.equal(rows[2].amount, 1)
+  assert.ok(rows.every((row) => row.color))
+})
+
+test('healthChartRows returns no rows when counts are empty', () => {
+  assert.deepEqual(healthChartRows({}), [])
+  assert.deepEqual(healthChartRows(null), [])
 })
 
 test('objectivePaceRows uses mean progress and expected pace', () => {
