@@ -62,7 +62,17 @@ test('objectivePaceRows uses mean progress and expected pace', () => {
   const rows = objectivePaceRows(objectives)
   assert.equal(rows[0].actual, 0)
   assert.equal(rows[0].expected, 0.99)
+  assert.equal(rows[0].label, 'BIG-44 · Open source')
   assert.equal(rows[1].actual, 0.34)
+})
+
+test('objectivePaceRows treats null progress as unmeasured', () => {
+  const rows = objectivePaceRows([
+    { key: 'BIG-1', title: 'Unmeasured', progress: null, expected_progress: 0.5 },
+    { key: 'BIG-2', title: 'Empty', progress: '', expected_progress: '' },
+  ])
+  assert.equal(rows[0].measurable, false)
+  assert.equal(rows[1].measurable, false)
 })
 
 test('krPaceRows skips unmeasured KRs and sorts by gap to expected', () => {
@@ -70,6 +80,22 @@ test('krPaceRows skips unmeasured KRs and sorts by gap to expected', () => {
   assert.equal(rows.length, 3)
   assert.equal(rows[0].title, 'Stars')
   assert.ok(rows[0].actual - rows[0].expected < rows[2].actual - rows[2].expected)
+})
+
+test('krPaceRows skips measurable KRs with null progress and falls back expected pace', () => {
+  const rows = krPaceRows([
+    {
+      key: 'BIG-1',
+      expected_progress: 0.5,
+      key_results: [
+        { id: 'missing', title: 'Missing', measurable: true, progress: null, expected_progress: null },
+        { id: 'live', title: 'Live', measurable: true, progress: 0.2, expected_progress: null },
+      ],
+    },
+  ])
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].title, 'Live')
+  assert.equal(rows[0].expected, 0.5)
 })
 
 test('goalPaceRows averages measurable cockpit KRs when mean is missing', () => {
@@ -85,6 +111,22 @@ test('goalPaceRows averages measurable cockpit KRs when mean is missing', () => 
   assert.equal(rows[0].expected, 0.29)
 })
 
+test('goalPaceRows falls back to KR mean when goal progress is null', () => {
+  const rows = goalPaceRows([
+    {
+      key: 'VFA-367',
+      title: 'System of record',
+      progress: null,
+      expected_progress: null,
+      primary_kr: { measurable: true, progress: 0.4, expected_progress: 0.2 },
+      secondary_krs: [{ measurable: true, progress: null, expected_progress: 0.2 }],
+    },
+  ])
+  assert.equal(rows[0].actual, 0.4)
+  assert.equal(rows[0].expected, 0.2)
+  assert.equal(rows[0].measurable, true)
+})
+
 test('briefingHeadlineFromStats matches the dashboard headline shape', () => {
   assert.equal(
     briefingHeadlineFromStats({ off_track: 5, unmeasured: 4 }),
@@ -97,5 +139,13 @@ test('briefingLinesForCycle keeps lines for visible objectives', () => {
   const lines = ['BIG-44: Share on X', 'MYL-23: Directories', 'Unrelated']
   assert.deepEqual(briefingLinesForCycle(lines, filterObjectivesByCycle(objectives, '2026-Q4')), [
     'BIG-44: Share on X',
+  ])
+})
+
+test('briefingLinesForCycle does not match prefix ticket keys', () => {
+  const lines = ['BIG-44: Share on X', 'BIG-4: Old item', 'BIG-10: Ten', 'BIG-1: One']
+  assert.deepEqual(briefingLinesForCycle(lines, [{ key: 'BIG-4' }, { key: 'BIG-1' }]), [
+    'BIG-4: Old item',
+    'BIG-1: One',
   ])
 })

@@ -10,9 +10,28 @@ export const HEALTH_CHART_COLOR = {
 }
 
 function asRatio(value) {
+  if (value == null || value === '' || typeof value === 'boolean') return null
   const num = Number(value)
   if (!Number.isFinite(num)) return null
   return Math.max(0, Math.min(1, num))
+}
+
+function isKeyChar(ch) {
+  return Boolean(ch) && /[0-9A-Za-z]/.test(ch)
+}
+
+function textMentionsKey(text, key) {
+  if (!key) return false
+  let start = 0
+  while (start <= text.length - key.length) {
+    const index = text.indexOf(key, start)
+    if (index === -1) return false
+    const before = index > 0 ? text[index - 1] : ''
+    const after = index + key.length < text.length ? text[index + key.length] : ''
+    if (!isKeyChar(before) && !isKeyChar(after)) return true
+    start = index + 1
+  }
+  return false
 }
 
 export function cycleOptions(objectives) {
@@ -68,10 +87,11 @@ export function objectivePaceRows(objectives) {
   return (objectives || []).map((objective) => {
     const actual = asRatio(objective.progress)
     const expected = asRatio(objective.expected_progress)
+    const title = objective.title || objective.key
     return {
       key: objective.key,
-      label: objective.key,
-      title: objective.title || objective.key,
+      label: title && title !== objective.key ? `${objective.key} · ${title}` : objective.key,
+      title,
       actual: actual == null ? 0 : actual,
       expected: expected == null ? 0 : expected,
       measurable: actual != null,
@@ -146,7 +166,7 @@ export function briefingLinesForCycle(lines, objectives) {
   return (lines || []).filter((line) => {
     const text = String(line || '')
     for (const key of keys) {
-      if (text.includes(key)) return true
+      if (textMentionsKey(text, key)) return true
     }
     return false
   })
