@@ -30,6 +30,7 @@ function GroupedPaceChart({ rows, empty, ariaLabel }) {
   return (
     <div role="group" aria-label={ariaLabel} className="space-y-3">
       {rows.map((row) => {
+        const unmeasured = row.measurable === false
         const actualPct = Math.round((row.actual || 0) * 100)
         const expectedPct = Math.round((row.expected || 0) * 100)
         return (
@@ -39,24 +40,31 @@ function GroupedPaceChart({ rows, empty, ariaLabel }) {
                 {row.label}
               </span>
               <span className="tabular-nums flex-none text-muted">
-                {percentLabel(row.actual)}
-                {row.measurable === false ? '' : ` · expected ${percentLabel(row.expected)}`}
+                {unmeasured ? 'Unmeasured' : percentLabel(row.actual)}
+                {unmeasured ? '' : ` · expected ${percentLabel(row.expected)}`}
               </span>
             </div>
-            <div className="space-y-1">
-              <div className="h-2 rounded-full bg-surface-muted overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-accent"
-                  style={{ width: `${Math.max(row.actual > 0 ? 2 : 0, actualPct)}%` }}
-                />
+            {unmeasured ? (
+              <div className="space-y-1" aria-hidden>
+                <div className="h-2 rounded-full bg-surface-muted overflow-hidden" />
+                <div className="h-1.5 rounded-full bg-surface-muted overflow-hidden" />
               </div>
-              <div className="h-1.5 rounded-full bg-surface-muted overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-slate-400 dark:bg-slate-500"
-                  style={{ width: `${Math.max(row.expected > 0 ? 2 : 0, expectedPct)}%` }}
-                />
+            ) : (
+              <div className="space-y-1">
+                <div className="h-2 rounded-full bg-surface-muted overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-accent"
+                    style={{ width: `${Math.max(row.actual > 0 ? 2 : 0, actualPct)}%` }}
+                  />
+                </div>
+                <div className="h-1.5 rounded-full bg-surface-muted overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-slate-400 dark:bg-slate-500"
+                    style={{ width: `${Math.max(row.expected > 0 ? 2 : 0, expectedPct)}%` }}
+                  />
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )
       })}
@@ -183,8 +191,7 @@ export function OkrOverviewCharts({ objectives, compact = false }) {
 }
 
 export function CockpitGoalPaceChart({ goals }) {
-  const rows = goalPaceRows(goals)
-  if (!rows.length) return null
+  const rows = goalPaceRows(goals).filter((row) => row.measurable)
   return (
     <section className="card p-3 sm:p-4 min-w-0" aria-label="Objective mean progress vs expected pace">
       <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">

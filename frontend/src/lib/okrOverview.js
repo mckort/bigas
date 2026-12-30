@@ -92,7 +92,7 @@ export function objectivePaceRows(objectives) {
       key: objective.key,
       label: title && title !== objective.key ? `${objective.key} · ${title}` : objective.key,
       title,
-      actual: actual == null ? 0 : actual,
+      actual,
       expected: expected == null ? 0 : expected,
       measurable: actual != null,
     }
@@ -109,21 +109,24 @@ function measurableKrsFromGoal(goal) {
 export function goalPaceRows(goals) {
   return (goals || []).map((goal) => {
     const krs = measurableKrsFromGoal(goal)
+    const goalProgress = asRatio(goal.progress)
+    const measurable = krs.length > 0 || goalProgress != null
     const actual =
-      asRatio(goal.progress) ??
-      (krs.length ? krs.reduce((sum, kr) => sum + asRatio(kr.progress), 0) / krs.length : 0)
+      goalProgress ??
+      (krs.length ? krs.reduce((sum, kr) => sum + asRatio(kr.progress), 0) / krs.length : null)
+    const expectedKrs = krs.filter((kr) => asRatio(kr.expected_progress) != null)
     const expected =
       asRatio(goal.expected_progress) ??
-      (krs.length
-        ? krs.reduce((sum, kr) => sum + (asRatio(kr.expected_progress) || 0), 0) / krs.length
+      (expectedKrs.length
+        ? expectedKrs.reduce((sum, kr) => sum + asRatio(kr.expected_progress), 0) / expectedKrs.length
         : 0)
     return {
       key: goal.key,
       label: goal.key,
       title: goal.title || goal.key,
-      actual: actual || 0,
+      actual: measurable ? actual : null,
       expected: expected || 0,
-      measurable: krs.length > 0 || asRatio(goal.progress) != null,
+      measurable,
     }
   })
 }
@@ -131,12 +134,12 @@ export function goalPaceRows(goals) {
 export function krPaceRows(objectives) {
   const rows = []
   for (const objective of objectives || []) {
-    for (const kr of objective.key_results || []) {
+    for (const [krIndex, kr] of (objective.key_results || []).entries()) {
       if (!kr?.measurable) continue
       const actual = asRatio(kr.progress)
       if (actual == null) continue
       rows.push({
-        key: `${objective.key}:${kr.id || kr.title}`,
+        key: `${objective.key}:${kr.id || kr.title || 'kr'}:${krIndex}`,
         objectiveKey: objective.key,
         label: `${objective.key} · ${kr.title}`,
         title: kr.title,

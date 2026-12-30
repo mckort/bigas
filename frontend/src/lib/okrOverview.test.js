@@ -73,6 +73,8 @@ test('objectivePaceRows treats null progress as unmeasured', () => {
   ])
   assert.equal(rows[0].measurable, false)
   assert.equal(rows[1].measurable, false)
+  assert.equal(rows[0].actual, null)
+  assert.equal(rows[1].actual, null)
 })
 
 test('krPaceRows skips unmeasured KRs and sorts by gap to expected', () => {
@@ -80,6 +82,21 @@ test('krPaceRows skips unmeasured KRs and sorts by gap to expected', () => {
   assert.equal(rows.length, 3)
   assert.equal(rows[0].title, 'Stars')
   assert.ok(rows[0].actual - rows[0].expected < rows[2].actual - rows[2].expected)
+})
+
+test('krPaceRows keys stay unique when KRs share a title and lack ids', () => {
+  const rows = krPaceRows([
+    {
+      key: 'BIG-1',
+      expected_progress: 0.5,
+      key_results: [
+        { title: 'Shared', measurable: true, progress: 0.1, expected_progress: 0.5 },
+        { title: 'Shared', measurable: true, progress: 0.2, expected_progress: 0.5 },
+      ],
+    },
+  ])
+  assert.equal(rows.length, 2)
+  assert.notEqual(rows[0].key, rows[1].key)
 })
 
 test('krPaceRows skips measurable KRs with null progress and falls back expected pace', () => {
@@ -124,6 +141,36 @@ test('goalPaceRows falls back to KR mean when goal progress is null', () => {
   ])
   assert.equal(rows[0].actual, 0.4)
   assert.equal(rows[0].expected, 0.2)
+  assert.equal(rows[0].measurable, true)
+})
+
+test('goalPaceRows marks goals without measurable progress as unmeasured', () => {
+  const rows = goalPaceRows([
+    {
+      key: 'VFA-1',
+      title: 'No score yet',
+      progress: null,
+      expected_progress: 0.4,
+      primary_kr: { measurable: false, progress: null, expected_progress: 0.4 },
+    },
+  ])
+  assert.equal(rows[0].measurable, false)
+  assert.equal(rows[0].actual, null)
+})
+
+test('goalPaceRows averages expected pace only across KRs that have it', () => {
+  const rows = goalPaceRows([
+    {
+      key: 'VFA-367',
+      title: 'System of record',
+      progress: null,
+      expected_progress: null,
+      primary_kr: { measurable: true, progress: 0.4, expected_progress: 0.4 },
+      secondary_krs: [{ measurable: true, progress: 0.2, expected_progress: null }],
+    },
+  ])
+  assert.ok(Math.abs(rows[0].actual - 0.3) < 1e-9)
+  assert.equal(rows[0].expected, 0.4)
   assert.equal(rows[0].measurable, true)
 })
 
