@@ -10,7 +10,15 @@ import {
 import { SettingsButton } from './AgentSettings'
 import ThemeToggle from './ThemeToggle'
 import { healthLabel, openTicketsForKr, percentLabel } from '../lib/okr'
+import {
+  briefingHeadlineFromStats,
+  briefingLinesForCycle,
+  cycleOptions,
+  filterObjectivesByCycle,
+  healthCountsFromObjectives,
+} from '../lib/okrOverview'
 import ProgressTrack from './okr/ProgressTrack'
+import { OkrOverviewCharts } from './okr/OkrOverviewCharts'
 
 function healthClass(health) {
   if (health === 'on_track') return 'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800'
@@ -519,6 +527,7 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
   const [deleting, setDeleting] = useState(false)
   const [evaluatingId, setEvaluatingId] = useState('')
   const [evaluateNotes, setEvaluateNotes] = useState({})
+  const [cycleFilter, setCycleFilter] = useState('all')
   const mountedRef = useRef(true)
   const evaluatingRef = useRef('')
 
@@ -641,9 +650,25 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
     )
   }
 
-  const stats = data?.stats || {}
   const briefing = data?.briefing || {}
-  const objectives = data?.objectives || []
+  const allObjectives = data?.objectives || []
+  const cycles = cycleOptions(allObjectives)
+  const activeCycle = cycles.length > 1 && cycles.includes(cycleFilter) ? cycleFilter : 'all'
+  const objectives = filterObjectivesByCycle(allObjectives, activeCycle)
+  const stats = activeCycle === 'all' ? data?.stats || {} : healthCountsFromObjectives(objectives)
+  const thisWeek =
+    activeCycle === 'all' ? briefing.this_week || [] : briefingLinesForCycle(briefing.this_week, objectives)
+  const risks =
+    activeCycle === 'all' ? briefing.risks || [] : briefingLinesForCycle(briefing.risks, objectives)
+  const unmeasured =
+    activeCycle === 'all' ? briefing.unmeasured || [] : briefingLinesForCycle(briefing.unmeasured, objectives)
+  const theater =
+    activeCycle === 'all'
+      ? briefing.activity_without_outcome || []
+      : briefingLinesForCycle(briefing.activity_without_outcome, objectives)
+  const cycleLabel = activeCycle === 'all' ? data?.cycle || 'Current cycle' : activeCycle
+  const headline =
+    activeCycle === 'all' ? briefing.headline || 'No objectives yet.' : briefingHeadlineFromStats(stats)
 
   return (
     <div className="min-h-screen-safe bg-bg text-text flex flex-col mobile-nav-offset">
@@ -652,7 +677,7 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
         <ThemeToggle />
         <div className="flex-1 min-w-0">
           <p className="text-[11px] uppercase tracking-wide text-muted">OKR prototype</p>
-          <h1 className="font-bold truncate">Objectives · {data?.cycle || 'Current cycle'}</h1>
+          <h1 className="font-bold truncate">Objectives · {cycleLabel}</h1>
         </div>
         <button
           type="button"
@@ -696,9 +721,37 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
               <p className="text-xs text-muted mb-1">
                 Chief of Staff briefing · {user?.email || 'local'}
               </p>
-              <h2 className="text-xl font-semibold leading-snug">{briefing.headline || 'No objectives yet.'}</h2>
+              <h2 className="text-xl font-semibold leading-snug">{headline}</h2>
               <p className="text-sm text-muted mt-2 max-w-2xl">{briefing.principle}</p>
             </div>
+            {cycles.length > 1 && (
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by cycle">
+                <button
+                  type="button"
+                  aria-pressed={activeCycle === 'all'}
+                  onClick={() => setCycleFilter('all')}
+                  className={`text-xs px-3 py-2 rounded-lg border min-h-[36px] ${
+                    activeCycle === 'all' ? 'btn-accent' : 'btn-secondary'
+                  }`}
+                >
+                  All cycles
+                </button>
+                {cycles.map((cycle) => (
+                  <button
+                    key={cycle}
+                    type="button"
+                    aria-pressed={activeCycle === cycle}
+                    onClick={() => setCycleFilter(cycle)}
+                    className={`text-xs px-3 py-2 rounded-lg border min-h-[36px] ${
+                      activeCycle === cycle ? 'btn-accent' : 'btn-secondary'
+                    }`}
+                  >
+                    {cycle}
+                  </button>
+                ))}
+              </div>
+            )}
+            {objectives.length > 0 && <OkrOverviewCharts objectives={objectives} />}
             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
               <StatusCard label="Objectives" value={stats.objectives || 0} />
               <StatusCard label="On track" value={stats.on_track || 0} tone="good" />
@@ -707,13 +760,14 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
               <StatusCard label="Unmeasured" value={stats.unmeasured || 0} tone="muted" />
               <StatusCard label="Busy but stuck" value={stats.activity_without_outcome || 0} tone="warn" />
             </div>
-            {(briefing.this_week || []).length > 0 && (
+            {(thisWeek.length > 0 || risks.length > 0 || unmeasured.length > 0 || theater.length > 0) && (
               <div className="grid md:grid-cols-2 gap-4">
                 <div className="card p-4">
                   <p className="text-xs font-medium mb-2">This week</p>
                   <ul className="space-y-1.5 text-sm">
-                    {briefing.this_week.map((item) => (
-                      <li key={item} className="leading-snug">
+                    {thisWeek.length === 0 && <li className="text-muted">No next steps in this cycle.</li>}
+                    {thisWeek.map((item, index) => (
+                      <li key={`week-${index}-${item}`} className="leading-snug">
                         {item}
                       </li>
                     ))}
@@ -722,16 +776,16 @@ export default function ObjectivesLayout({ user, onLogout, onSwitchView, onDiscu
                 <div className="card p-4">
                   <p className="text-xs font-medium mb-2">Watch</p>
                   <ul className="space-y-1.5 text-sm text-muted">
-                    {(briefing.risks || []).slice(0, 4).map((item) => (
-                      <li key={item}>{item}</li>
+                    {risks.slice(0, 4).map((item, index) => (
+                      <li key={`r-${index}-${item}`}>{item}</li>
                     ))}
-                    {(briefing.unmeasured || []).slice(0, 2).map((item) => (
-                      <li key={`u-${item}`}>Unmeasured · {item}</li>
+                    {unmeasured.slice(0, 2).map((item, index) => (
+                      <li key={`u-${index}-${item}`}>Unmeasured · {item}</li>
                     ))}
-                    {(briefing.activity_without_outcome || []).map((item) => (
-                      <li key={`a-${item}`}>Activity without outcome · {item}</li>
+                    {theater.map((item, index) => (
+                      <li key={`a-${index}-${item}`}>Activity without outcome · {item}</li>
                     ))}
-                    {!briefing.risks?.length && !briefing.unmeasured?.length && (
+                    {!risks.length && !unmeasured.length && !theater.length && (
                       <li>No active risks in this snapshot.</li>
                     )}
                   </ul>

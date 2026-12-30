@@ -46,7 +46,7 @@ Four surfaces, one loop ([docs/getting-started.md](docs/getting-started.md)):
 | **Cockpit** | `/` | Needs you, AI working, Ship cards, weekly summary (Cards shipped, [Agents / AI readiness](https://bigas.me/cockpit/agents), and AI spend dashboards) |
 | **Board** | `/board` | Kanban + AI columns (research → plan → implement → PR) |
 | **Chat** | `/chat` | Chief of Staff + specialist AI agents (Product, CTO, CFO, DevOps, Marketing) |
-| **Objectives** | `/objectives` | Optional OKRs ([optional areas](docs/reference/optional-areas.md)) |
+| **Objectives** | `/objectives` | Optional OKRs with progress-vs-pace graphs ([optional areas](docs/reference/optional-areas.md)) |
 
 Chat agents reason step by step and use tools (file cards, review PRs, draft reports). Humans drag cards and approve gates; nothing auto-advances without you.
 
