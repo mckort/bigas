@@ -124,7 +124,7 @@ function HealthDonut({ counts }) {
           <span className="text-[10px] uppercase tracking-wider text-muted">key results</span>
         </div>
       </div>
-      <ul className="space-y-1.5 min-w-0">
+      <ul className="space-y-1.5 min-w-0 flex-1">
         {slices.map((slice) => (
           <li key={slice.name} className="flex items-center gap-2 text-xs min-w-0">
             <span className="w-2.5 h-2.5 rounded-sm flex-none" style={{ background: slice.color }} aria-hidden />
@@ -192,6 +192,7 @@ export function OkrOverviewCharts({ objectives, compact = false }) {
 
 export function CockpitGoalPaceChart({ goals }) {
   const rows = goalPaceRows(goals).filter((row) => row.measurable)
+  if (!rows.length) return null
   return (
     <section className="card p-3 sm:p-4 min-w-0" aria-label="Objective mean progress vs expected pace">
       <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
