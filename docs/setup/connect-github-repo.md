@@ -5,9 +5,9 @@ Each product repo becomes a board project with a short key (`ACME` → cards `AC
 Add the YAML row first (`bigas.portfolio.yaml`, gitignored), including `sites` and `aliases`. `connect_repo.py` writes env maps and GitHub wiring. Set `MONITOR_URLS` and GA4 maps separately when the site has them.
 
 ```bash
-python scripts/connect_repo.py --key ACME --repo acme/shop --name "Acme Shop" --deploy deploy.yml --webhook          # plan
-python scripts/connect_repo.py --key ACME --repo acme/shop --name "Acme Shop" --deploy deploy.yml --webhook --apply  # do it
-python scripts/bigas_doctor.py                                                                                      # verify
+python scripts/connect_repo.py --key ACME --repo acme/shop --branch main --name "Acme Shop" --deploy deploy.yml --webhook          # plan
+python scripts/connect_repo.py --key ACME --repo acme/shop --branch main --name "Acme Shop" --deploy deploy.yml --webhook --apply  # do it
+python scripts/bigas_doctor.py                                                                                                    # verify
 ```
 
 | Where | What | Gives you |
