@@ -173,24 +173,24 @@ The board is created from the project key. After the key is on the live instance
    - Start in **development**. Versioned production comes later with **Go to production**
 2. Add a row to `bigas.portfolio.yaml` (gitignored). Cloud Run reads `BIGAS_PORTFOLIO_CONFIG`. Keep this YAML edit separate from `connect_repo.py`, which writes env maps and GitHub wiring. Include `sites` and `aliases` so chat, monitoring, and deploy targeting can resolve the hostname.
 
-```yaml
-- key: ACME
-  repo: acme/shop
-  branch: main
-  name: Acme Shop
-  aliases: [acme, acme shop]
-  sites: [acme.example]
-  deploy: [deploy.yml]
-  # deploy_repo: owner/infra-repo   # when Ship dispatches another repo
-```
+   ```yaml
+   - key: ACME
+     repo: acme/shop
+     branch: main
+     name: Acme Shop
+     aliases: [acme, acme shop]
+     sites: [acme.example]
+     deploy: [deploy.yml]
+     # deploy_repo: owner/infra-repo   # when Ship dispatches another repo
+   ```
 
 3. Dry-run `connect_repo.py`, show the owner the plan, then `--apply`. Pass `--branch` as the GitHub default. Pass `--deploy-repo` when Ship must dispatch a different repo. Pass `--bigas-url` when `BIGAS_PUBLIC_URL` is unset (`SERVER_URL` is not read).
 
-```bash
-python scripts/connect_repo.py --key ACME --repo acme/shop --branch main \
-  --name "Acme Shop" --deploy deploy.yml --webhook --bigas-url https://bigas.example
-# after owner approval, same flags plus --apply
-```
+   ```bash
+   python scripts/connect_repo.py --key ACME --repo acme/shop --branch main \
+     --name "Acme Shop" --deploy deploy.yml --webhook --bigas-url https://bigas.example
+   # after owner approval, same flags plus --apply
+   ```
 
    Apply writes env maps (`JIRA_PROJECT_KEY`, `BIGAS_JIRA_AUTOMATION_ALLOWED_PROJECTS` when that list is set, repo map, base branch, deploy maps, `PROJECT_BRANCH_MAPPING` when the branch is not `main`), sets Actions `BIGAS_URL` + `BIGAS_API_KEY`, and opens the product-repo `bigas-setup` PR with the pinned `pr-review.yml` caller.
 4. Set the maps `connect_repo.py` leaves alone, when they apply:
