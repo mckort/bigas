@@ -6,10 +6,53 @@ set -e
 ENV_FILE="${ENV_FILE:-.env}"
 if [ -f "$ENV_FILE" ]; then
     echo "Loading environment variables from $ENV_FILE..."
+    # source treats unquoted | and ; as shell syntax (BIGAS_DEPLOY_WORKFLOW_MAP
+    # uses |). Sanitize a temp copy so the original profile, often a symlink,
+    # is left unchanged.
+    SANITIZED_ENV_FILE="$(mktemp)"
+    python3 - "$ENV_FILE" "$SANITIZED_ENV_FILE" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+assign = re.compile(
+    r"^(?P<indent>\s*)(?P<export>export\s+)?(?P<key>[A-Za-z_][A-Za-z0-9_]*)=(?P<val>.*)$"
+)
+
+def already_quoted(val: str) -> bool:
+    return len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'"
+
+def single_quote(val: str) -> str:
+    return "'" + val.replace("'", "'\\''") + "'"
+
+src = Path(sys.argv[1])
+dst = Path(sys.argv[2])
+text = src.read_text(encoding="utf-8")
+ended_with_newline = text.endswith("\n")
+out_lines = []
+for raw in text.splitlines():
+    match = assign.match(raw)
+    if not match:
+        out_lines.append(raw)
+        continue
+    val = match.group("val")
+    if already_quoted(val) or not any(ch in val for ch in "|;"):
+        out_lines.append(raw)
+        continue
+    export = match.group("export") or ""
+    out_lines.append(
+        f"{match.group('indent')}{export}{match.group('key')}={single_quote(val)}"
+    )
+out = "\n".join(out_lines)
+if ended_with_newline or out_lines:
+    out += "\n"
+dst.write_text(out, encoding="utf-8")
+PY
     set -a
     # shellcheck disable=SC1090
-    source "$ENV_FILE"
+    source "$SANITIZED_ENV_FILE"
     set +a
+    rm -f "$SANITIZED_ENV_FILE"
 else
     echo "❌ Error: env file not found: $ENV_FILE"
     echo "Create a profile (e.g. .env.bigas-503008) and either:"
