@@ -691,7 +691,7 @@ export default function Landing({ onSignIn }) {
         </section>
 
         {/* Quickstart */}
-        <section className="py-12 sm:py-16 border-b border-border bg-surface/40">
+        <section className="py-12 sm:py-16 border-b border-border">
           <div className="max-w-6xl mx-auto px-4 sm:px-6">
             <SectionHeading
               id="quickstart"
