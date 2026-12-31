@@ -1,5 +1,7 @@
 # Friman investments board (FRI)
 
+Live keys, sites, and deploy maps live in `bigas.portfolio.yaml` / `BIGAS_PORTFOLIO_CONFIG`. To add another project, follow [PLAYBOOK → Add a project](setup/PLAYBOOK.md#add-a-project-checklist). This page is the FRI snapshot.
+
 Bigas treats **Friman investments** as portfolio project **`FRI`**, with the internal board named **FRI Board** at `/board` (project switcher), matching other portfolio boards (VFA Board, BIG Board, …).
 
 ## What you get

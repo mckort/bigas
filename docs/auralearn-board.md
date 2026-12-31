@@ -1,5 +1,7 @@
 # AuraLearn board (AURA)
 
+Live keys, sites, and deploy maps live in `bigas.portfolio.yaml` / `BIGAS_PORTFOLIO_CONFIG`. To add another project, follow [PLAYBOOK → Add a project](setup/PLAYBOOK.md#add-a-project-checklist). This page is the AURA snapshot.
+
 Bigas treats **AuraLearn** as portfolio project **`AURA`**, with the internal board named **AURA Board** at `/board` (project switcher). Existing cards already use keys such as `AURA-10`.
 
 ## What you get
