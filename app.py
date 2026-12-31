@@ -34,7 +34,7 @@ def _mcp_server_card(app: Flask):
     restricted = app.config.get("BIGAS_ACCESS_MODE") == "restricted"
     return {
         "name": "Bigas Modular AI Agent",
-        "description": "Open-source virtual HQ for solo founders: board to reviewed PRs and releases, analytics, ads and DevOps tools; outside agents get Look, Propose or Operate access.",
+        "description": "Open-source control tower for founders. AI agents take board cards to reviewed pull requests and releases across all your products; outside agents get Look, Propose or Operate access.",
         "schemaVersion": "1.0",
         "transport": {
             "type": "http",
