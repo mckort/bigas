@@ -1,5 +1,7 @@
 # Pass or Fund board (POF)
 
+Live keys, sites, and deploy maps live in `bigas.portfolio.yaml` / `BIGAS_PORTFOLIO_CONFIG`. To add another project, follow [PLAYBOOK → Add a project](setup/PLAYBOOK.md#add-a-project-checklist). This page is the POF snapshot.
+
 Bigas treats **Pass or Fund** as portfolio project **`POF`**, with the internal board named **POF Board** at `/board` (project switcher). There is no Jira project.
 
 ## What you get

@@ -14,9 +14,9 @@ Follow **[docs/setup/PLAYBOOK.md](docs/setup/PLAYBOOK.md)**. Begin with:
 python -m bigas setup status --json
 ```
 
-Never print or commit secrets. The human pastes keys. For one more project after Bigas is live: [PLAYBOOK → Add a project](docs/setup/PLAYBOOK.md#add-a-project-checklist).
+Never print or commit secrets. The human pastes keys. For one more project after Bigas is live: [PLAYBOOK → Add a project](docs/setup/PLAYBOOK.md#add-a-project-checklist). Write the `bigas.portfolio.yaml` row (sites and aliases included), then `connect_repo.py`. The **KEY Board** appears from the key on the next `/board` load. Tickets about adding a portfolio project belong on the BIG board.
 
-Portfolio drafts: sibling clones under one parent → `python scripts/discover_portfolio.py`. Pass `--branch` from `gh repo view owner/repo --json defaultBranchRef`; write `PROJECT_BRANCH_MAPPING=KEY:branch` when not `main`.
+Portfolio drafts: sibling clones under one parent → `python scripts/discover_portfolio.py`. `apply_portfolio.py` / `connect_repo.py` do not write `sites` or `aliases` — add those on the YAML row. Pass `--branch` from `gh repo view owner/repo --json defaultBranchRef`; write `PROJECT_BRANCH_MAPPING=KEY:branch` when not `main`.
 
 Keep git worktrees and archive folders **outside** this repo directory.
 
