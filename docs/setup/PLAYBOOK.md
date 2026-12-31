@@ -159,16 +159,58 @@ Pass `--branch` as the repo default. `DEFAULT:main` does not substitute `master`
 
 ## Add a project (checklist)
 
-When the owner says "add repo X":
+When the owner says "add repo X", "add this site", or "put this product on the board":
 
-1. Key + display name; `owner/repo`; default branch; deploy workflow or none; development vs production.
-2. `connect_repo.py` plan → human approves → `--apply`.
-3. Merge `bigas-setup` PR; redeploy Bigas; `bigas_doctor.py --json`.
-4. Production later: **Go to production** on Ship card (not hand-edited env) unless explicitly using `--versioned`.
+The board is created from the project key. After the key is on the live instance, `/board` shows **KEY Board** on the next load. Tickets about Bigas portfolio setup belong on the **BIG** board.
+
+1. Collect:
+   - Key: uppercase letters and digits, e.g. `ACME` (cards become `ACME-1`)
+   - Display name
+   - `owner/repo`
+   - Default branch: `gh repo view owner/repo --json defaultBranchRef`
+   - Public hostname(s), if any
+   - Deploy: a `workflow_dispatch` workflow on the product repo, or `deploy.yml` on a shared infra repo (`deploy_repo`)
+   - Start in **development**. Versioned production comes later with **Go to production**
+2. Add a row to `bigas.portfolio.yaml` (gitignored). Cloud Run reads `BIGAS_PORTFOLIO_CONFIG`. Keep this YAML edit separate from `connect_repo.py`, which writes env maps and GitHub wiring. Include `sites` and `aliases` so chat, monitoring, and deploy targeting can resolve the hostname.
+
+```yaml
+- key: ACME
+  repo: acme/shop
+  branch: main
+  name: Acme Shop
+  aliases: [acme, acme shop]
+  sites: [acme.example]
+  deploy: [deploy.yml]
+  # deploy_repo: owner/infra-repo   # when Ship dispatches another repo
+```
+
+3. Dry-run `connect_repo.py`, show the owner the plan, then `--apply`. Pass `--branch` as the GitHub default. Pass `--deploy-repo` when Ship must dispatch a different repo. Pass `--bigas-url` when `BIGAS_PUBLIC_URL` is unset (`SERVER_URL` is not read).
+
+```bash
+python scripts/connect_repo.py --key ACME --repo acme/shop --branch main \
+  --name "Acme Shop" --deploy deploy.yml --webhook --bigas-url https://bigas.example
+# after owner approval, same flags plus --apply
+```
+
+   Apply writes env maps (`JIRA_PROJECT_KEY`, `BIGAS_JIRA_AUTOMATION_ALLOWED_PROJECTS` when that list is set, repo map, base branch, deploy maps, `PROJECT_BRANCH_MAPPING` when the branch is not `main`), sets Actions `BIGAS_URL` + `BIGAS_API_KEY`, and opens the product-repo `bigas-setup` PR with the pinned `pr-review.yml` caller.
+4. Set the maps `connect_repo.py` leaves alone, when they apply:
+   - `MONITOR_URLS` — public `https://` URL
+   - `BIGAS_GA4_PROPERTY_MAP` — numeric GA4 property id
+   - `BIGAS_PROJECT_LOCAL_PATH_MAP` — laptop checkout only
+   - `cloudflare.zone_id` on the YAML row when crawler policy should work
+5. Keep live keys out of `bigas/` and `eval/` (`python scripts/check_portfolio_leak.py`).
+6. Merge the product `bigas-setup` PR. Put the board ticket key on that PR title and first body line when a ticket exists.
+7. Restart local Bigas. Cloud Run: sync secrets and redeploy only when the owner asks. Then `python scripts/bigas_doctor.py --json`.
+8. Confirm **ACME Board** on `/board`. Create tickets with `project_key=ACME`.
+9. If coding-agent rules map repos to keys, add `owner/repo → ACME` to that table.
+10. Production later: **Go to production** on the Ship card. Use `--versioned` only when the owner asks for that env-only path.
+
+Skip a new per-project board markdown file unless the deploy path is unusual. The YAML row plus this checklist is the source of truth. Older `docs/*-board.md` pages can lag the live maps.
 
 | Where | Development | Production adds |
 |---|---|---|
-| Bigas env | `GITHUB_TOKEN`, `CURSOR_API_KEY`, `BIGAS_ACCESS_KEYS`, `BIGAS_PUBLIC_URL`, maps | Same; mode stored in app |
+| Portfolio YAML | key, repo, branch, name, aliases, sites, deploy | Same |
+| Bigas env | `GITHUB_TOKEN`, `CURSOR_API_KEY`, `BIGAS_ACCESS_KEYS`, public URL, maps | Same; mode stored in app |
 | Repo | `pr-review.yml`, optional deploy workflow | `cherry_pick.yml`, `rebase_release.yml` |
 
 ## Portfolio
