@@ -10,16 +10,77 @@ const DEMO_VIDEO_ID = '8PfE5r0wRM8'
 const DEMO_VIDEO_EMBED_URL = `https://www.youtube.com/embed/${DEMO_VIDEO_ID}`
 const DEMO_VIDEO_WATCH_URL = `https://youtu.be/${DEMO_VIDEO_ID}`
 
+const DOCUMENT_TITLE = 'Bigas: the control tower for founders building with AI agents'
+
 const NAV_LINKS = [
+  { href: '#problem', label: 'Problem' },
+  { href: '#tower', label: 'Tower' },
   { href: '#how-it-works', label: 'How it works' },
   { href: '#demo', label: 'Demo' },
-  { href: '#ai-readiness', label: 'AI readiness' },
   { href: '#modes', label: 'Dev → prod' },
+  { href: '#outside-agents', label: 'Outside agents' },
   { href: '#surfaces', label: 'Surfaces' },
   { href: '#team', label: 'AI team' },
-  { href: '#outside-agents', label: 'Outside agents' },
   { href: '#quickstart', label: 'Quickstart' },
+  { href: '#ai-readiness', label: 'AI readiness' },
   { href: '#faq', label: 'FAQ' },
+]
+
+// The desktop header only has room for the main sections; the full list shows as pills below it.
+const HEADER_LINKS = NAV_LINKS.filter(({ href }) =>
+  ['#tower', '#how-it-works', '#demo', '#outside-agents', '#quickstart', '#faq'].includes(href),
+)
+
+const TOWER_CAPABILITIES = [
+  {
+    title: 'See all the traffic',
+    body: 'Every product, card, agent and deploy in one cockpit, on desktop and phone.',
+  },
+  {
+    title: 'Clear what matters',
+    body: 'Approvals land in Needs you. Approve, send back, or let routine work continue.',
+  },
+  {
+    title: 'Bring it to production',
+    body: 'Reviewed pull requests, versioned releases, deploys and hotfixes. Not just generated code.',
+  },
+  {
+    title: 'Control who gets in',
+    body: 'Look, Propose or Operate: each outside agent gets a level per project, and you can pause it at any time.',
+  },
+]
+
+const INSIGHT_SCREENSHOTS = [
+  {
+    src: '/marketing/insight-agents.png',
+    width: 912,
+    height: 648,
+    alt: 'Agents page: autonomy score and remaining gaps for each project',
+    caption: 'See what agents can handle in each product, and where they still need you.',
+    fullWidth: true,
+  },
+  {
+    src: '/marketing/insight-shipped.png',
+    width: 912,
+    height: 438,
+    alt: 'Chart of cards shipped per day, stacked by project',
+    caption: 'What shipped, across every product.',
+    tall: true,
+  },
+  {
+    src: '/marketing/insight-ai-spend.png',
+    width: 912,
+    height: 228,
+    alt: 'AI costs split by project and by area',
+    caption: 'What the AI work costs, and where the money goes.',
+  },
+  {
+    src: '/marketing/insight-key-results.png',
+    width: 370,
+    height: 214,
+    alt: 'Key result health: on track, at risk, off track and unmeasured',
+    caption: 'Whether the work moves your goals.',
+  },
 ]
 
 const AI_READINESS = [
@@ -32,8 +93,8 @@ const AI_READINESS = [
     body: 'The Agents cockpit shows one card per board: autonomy %, gaps (daily plan, deploy, marketing…), and who drove the work. Missing steps count as 0% — not “100% AI” just because tickets moved.',
   },
   {
-    title: 'Close the gaps to 100%',
-    body: 'Wire deploy, heal conflicts, post on X, run the daily plan. When a project can execute end-to-end after OKRs without you, autonomy hits 100%. Observed AI work stays a separate check so manual deploys never inflate the headline.',
+    title: 'Close the gaps',
+    body: 'Wire deploy, heal conflicts, post on X, run the daily plan. Autonomy scores reflect what agents can run after OKRs — gaps stay visible until the loop is wired. Observed AI work is separate so manual deploys never inflate the score.',
   },
 ]
 
@@ -144,20 +205,20 @@ const SPECIALISTS = [
   },
   {
     name: 'CFO',
-    role: 'CFO agent',
+    role: 'CFO agent (optional)',
     detail: 'AI and cloud spend charts plus month-to-date books, with anything unusual flagged.',
   },
   {
     name: 'Marketing',
-    role: 'Optional marketing agent',
-    detail: 'GA4 and paid ads (Google, Meta, LinkedIn, Reddit) when you switch it on.',
+    role: 'Marketing agent (optional)',
+    detail: 'GA4 and paid ads (Google, Meta, LinkedIn, Reddit) when you switch the marketing module on.',
   },
 ]
 
 const FAQ = [
   {
     q: 'Who is on the AI agent team?',
-    a: 'Chief of Staff plus Product, CTO, DevOps, CFO, and optional Marketing. They reason with tools in chat and run the board loop. A Cursor coding agent implements the card. Outside agents (Grok, Claude Code, Cursor) are separate: you connect them with a limited token. You still approve research, design, merge, and deploy.',
+    a: 'Chief of Staff plus Product, CTO, DevOps, CFO, and optional Marketing. They reason with tools in chat and run the board loop. A Cursor coding agent implements the card. Outside agents (Grok, Claude Code, Cursor) are separate: you connect them with a limited token. You choose which gates need you.',
   },
   {
     q: 'Is bigas.me a signup page?',
@@ -169,7 +230,7 @@ const FAQ = [
   },
   {
     q: 'What does it take to connect a repo?',
-    a: 'A GitHub token, a Cursor API key, and Bigas running where GitHub can reach it (Cloud Run). One script adds the review workflow to your repo. A coding agent can do the whole setup with you: the repo has instructions for it.',
+    a: 'A GitHub token, a Cursor API key, and Bigas running on a URL GitHub can reach (Docker/VPS, Fly.io, or Cloud Run). One script adds the review workflow to your repo. A coding agent can do the whole setup with you: the repo has instructions for it.',
   },
   {
     q: 'How do I move a project from development to production?',
@@ -177,11 +238,11 @@ const FAQ = [
   },
   {
     q: 'Do I need Jira or Google Cloud?',
-    a: 'Not for local use: the board is built in. Production runs on Google Cloud Run. Jira is optional.',
+    a: 'Not for local use: the board is built in. Production can run on Docker/VPS, Fly.io, or Google Cloud Run. Jira is optional.',
   },
   {
     q: 'Do agents auto-start work?',
-    a: 'Only what you put in front of them. Drag a card, or mark it Up next so the queue starts research. You still approve the gates that need a human, and nothing reaches production without your yes.',
+    a: 'Only what you put in front of them. Drag a card, or mark it Up next so the queue starts research. You choose which gates need you. Nothing reaches production unless you approve it or have given an agent Operate on that project.',
   },
   {
     q: 'What is AI readiness?',
@@ -225,7 +286,7 @@ function SectionHeading({ id, headingId, eyebrow, title, lead }) {
 export default function Landing({ onSignIn }) {
   useEffect(() => {
     const previousTitle = document.title
-    document.title = 'Bigas — Virtual HQ for Solo Founders'
+    document.title = DOCUMENT_TITLE
     return () => {
       document.title = previousTitle
     }
@@ -252,8 +313,8 @@ export default function Landing({ onSignIn }) {
             />
             <span className="font-semibold tracking-tight truncate">Bigas</span>
           </a>
-          <nav className="hidden md:flex items-center gap-1 text-sm" aria-label="Page sections">
-            {NAV_LINKS.map(({ href, label }) => (
+          <nav className="hidden lg:flex items-center gap-1 text-sm whitespace-nowrap" aria-label="Page sections">
+            {HEADER_LINKS.map(({ href, label }) => (
               <a key={href} href={href} className="btn-ghost px-3 py-2 min-h-0 text-sm">
                 {label}
               </a>
@@ -274,15 +335,18 @@ export default function Landing({ onSignIn }) {
         <section className="border-b border-border bg-gradient-to-b from-[var(--bigas-blue-soft)] to-transparent">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12 sm:py-20">
             <div className="max-w-3xl">
-              <p className="text-sm font-medium text-accent mb-3">Open source · fork and run</p>
-              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-balance leading-tight">
-                From a card on the board to production, with an AI agent team
+              <p className="text-sm font-medium text-accent mb-3">Open source · self-hosted</p>
+              <h1 className="text-2xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-balance leading-tight">
+                The control tower for founders building with AI agents
               </h1>
               <p className="mt-4 text-base sm:text-lg text-muted leading-relaxed max-w-2xl">
-                <strong className="font-semibold text-text">Bigas</strong> (Latin for{' '}
-                <em>team</em>) is a virtual HQ for solo founders. Write a card on the built-in board; the
-                AI agent team researches, plans and opens a reviewed pull request; you approve each step and ship.
-                Straight from main while you build, as versioned releases once you have users.
+                Run all your products from one place. Agents plan, build and review the work. You decide what
+                gets cleared for production.
+              </p>
+              <p className="mt-3 text-base sm:text-lg text-muted leading-relaxed max-w-2xl">
+                <strong className="font-semibold text-text">Bigas</strong> (Latin for <em>team</em>) takes a
+                card from idea to pull request to release, across every repo you run. Bring your own agents
+                too, with limits you set.
               </p>
               <p className="mt-3 text-sm text-muted max-w-2xl">
                 <strong className="font-medium text-text/90">bigas.me</strong> is one running instance,
@@ -295,7 +359,7 @@ export default function Landing({ onSignIn }) {
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  Fork &amp; run in 5 minutes
+                  Try it locally in 5 minutes
                 </a>
                 <a
                   href={GITHUB_REPO_URL}
@@ -310,8 +374,12 @@ export default function Landing({ onSignIn }) {
                   Sign in to this instance
                 </a>
               </div>
+              <p className="mt-4 text-xs sm:text-sm text-muted max-w-2xl leading-relaxed">
+                The local trial needs only an LLM key. Connecting a repo also needs a server GitHub can reach,
+                a GitHub token and a Cursor API key.
+              </p>
               <nav
-                className="mt-8 flex flex-wrap gap-2 md:hidden"
+                className="mt-8 flex flex-wrap gap-2 lg:hidden"
                 aria-label="Jump to section"
               >
                 {NAV_LINKS.map(({ href, label }) => (
@@ -340,24 +408,59 @@ export default function Landing({ onSignIn }) {
         </section>
 
         {/* Problem */}
-        <section className="py-12 sm:py-16 border-b border-border">
+        <section id="problem" className="py-12 sm:py-16 border-b border-border scroll-mt-24">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 grid lg:grid-cols-2 gap-10 lg:gap-16 items-start">
             <SectionHeading
               eyebrow="The problem"
-              title="You are product, marketing, and engineering at once"
-              lead="Bigas is for the person running a product alone or across a portfolio — without a bench of specialists to delegate to."
+              title="Your agents are fast. Keeping track of them is the hard part."
+              lead="One agent on one repo is easy. Several agents across several products is air traffic."
             />
             <ul className="space-y-4 text-sm sm:text-base text-text/90 leading-relaxed">
               <li className="card p-4 sm:p-5">
-                Context lives in ten tabs: GitHub, the issue tracker, deploys, costs, and the roadmap in your head.
+                Work is spread across editors, pull requests, deploys and chat threads, and nobody sees all of it.
               </li>
               <li className="card p-4 sm:p-5">
-                Coding agents write code, but nobody reviews it, versions it, or ships it safely for you.
+                Coding agents stop at the pull request. Reviewing, versioning, releasing and hotfixing is still
+                on you.
               </li>
               <li className="card p-4 sm:p-5">
-                You need one place where every card goes from idea to production — with you approving every move.
+                Giving an outside agent access usually means giving it far more than it needs.
               </li>
             </ul>
+          </div>
+        </section>
+
+        {/* What the tower does */}
+        <section id="tower" className="py-12 sm:py-16 border-b border-border bg-surface/40 scroll-mt-24" aria-labelledby="tower-heading">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <SectionHeading headingId="tower-heading" title="What the tower does" />
+            <ul className="mt-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {TOWER_CAPABILITIES.map(({ title, body }) => (
+                <li key={title} className="card p-5 flex flex-col gap-3">
+                  <h3 className="font-semibold">{title}</h3>
+                  <p className="text-sm text-muted leading-relaxed">{body}</p>
+                </li>
+              ))}
+            </ul>
+            <h3 className="mt-12 text-lg sm:text-xl font-semibold tracking-tight">
+              Insight into the work. Control over what happens next.
+            </h3>
+            <div className="mt-6 grid lg:grid-cols-2 gap-8 items-start">
+              {INSIGHT_SCREENSHOTS.map(({ src, width, height, alt, caption, fullWidth, tall }) => (
+                <figure key={src} className={fullWidth ? 'lg:col-span-2' : tall ? 'lg:row-span-2' : ''} style={{ maxWidth: fullWidth ? undefined : width }}>
+                  <img
+                    src={src}
+                    alt={alt}
+                    width={width}
+                    height={height}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-auto rounded-xl border border-border shadow-soft"
+                  />
+                  <figcaption className="mt-2 text-xs sm:text-sm text-muted">{caption}</figcaption>
+                </figure>
+              ))}
+            </div>
           </div>
         </section>
 
@@ -368,7 +471,7 @@ export default function Landing({ onSignIn }) {
               id="how-it-works"
               eyebrow="How it works"
               title="One loop for every card"
-              lead="Humans decide. Agents do the work you put in front of them. Cards never move on their own."
+              lead="Humans decide. Agents do the work you put in front of them. You choose which gates need you."
             />
             <ol className="mt-10 grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {HOW_IT_WORKS.map(({ title, body }, index) => (
@@ -395,7 +498,7 @@ export default function Landing({ onSignIn }) {
               headingId="demo-heading"
               eyebrow="Watch it"
               title="From a board card to a live deploy"
-              lead="A short walkthrough of researching, planning, implementing, reviewing, and shipping — with you approving each step."
+              lead="A short walkthrough of researching, planning, implementing, reviewing, and shipping — with you deciding what gets cleared."
             />
             <div className="mt-8 max-w-4xl">
               <div className="relative w-full overflow-hidden rounded-xl border border-border shadow-soft bg-elevated aspect-video">
@@ -422,41 +525,6 @@ export default function Landing({ onSignIn }) {
                 .
               </p>
             </div>
-          </div>
-        </section>
-
-        {/* AI readiness */}
-        <section className="py-12 sm:py-16 border-b border-border bg-surface/40" aria-labelledby="ai-readiness-heading">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6">
-            <SectionHeading
-              id="ai-readiness"
-              headingId="ai-readiness-heading"
-              eyebrow="AI readiness"
-              title="See how close each product is to running itself"
-              lead="After you approve OKRs, Bigas scores every board: can agents create work, ship PRs, heal CI, deploy, and report — without you in the loop? Gaps stay visible until autonomy is honestly 100%."
-            />
-            <ol className="mt-10 grid sm:grid-cols-3 gap-4">
-              {AI_READINESS.map(({ title, body }, index) => (
-                <li key={title} className="card p-5 flex flex-col gap-3">
-                  <span
-                    className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-muted text-accent text-sm font-semibold border border-accent/20"
-                    aria-hidden="true"
-                  >
-                    {index + 1}
-                  </span>
-                  <h3 className="font-semibold">{title}</h3>
-                  <p className="text-sm text-muted leading-relaxed">{body}</p>
-                </li>
-              ))}
-            </ol>
-            <p className="mt-8 text-sm text-muted max-w-3xl leading-relaxed">
-              Open{' '}
-              <a href="/cockpit/agents" className="underline hover:text-text font-medium text-text">
-                /cockpit/agents
-              </a>{' '}
-              on your instance: one card per project, step gaps called out, agent breakdown underneath. OKR
-              approval is the permanent human gate — readiness is everything after that.
-            </p>
           </div>
         </section>
 
@@ -502,52 +570,6 @@ export default function Landing({ onSignIn }) {
               release branch, and sends new work there. Prepare deploy merges that branch to main. It shows
               every step before it runs.
             </p>
-          </div>
-        </section>
-
-        {/* Three surfaces */}
-        <section className="py-12 sm:py-16 border-b border-border" aria-labelledby="surfaces-heading">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6">
-            <SectionHeading
-              id="surfaces"
-              headingId="surfaces-heading"
-              eyebrow="Three surfaces"
-              title="Cockpit, board and chat"
-              lead="After you sign in, these are the places work lives. Objectives (OKRs) and marketing reports are optional."
-            />
-            <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-              {SURFACES.map(({ id, title, path, summary, body }) => (
-                <article key={id} className="card p-5 sm:p-6 flex flex-col h-full">
-                  <p className="text-xs font-mono text-muted">{path}</p>
-                  <h3 className="mt-2 text-xl font-semibold">
-                    {title}
-                  </h3>
-                  <p className="text-sm font-medium text-accent mt-1">{summary}</p>
-                  <p className="mt-3 text-sm text-muted leading-relaxed flex-1">{body}</p>
-                </article>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* AI agent team */}
-        <section className="py-12 sm:py-16 border-b border-border bg-surface/40">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6">
-            <SectionHeading
-              id="team"
-              eyebrow="AI agent team"
-              title="Your in-house AI agents"
-              lead="Chief of Staff plus Product, CTO, DevOps, CFO, and optional Marketing. Each agent reasons with tools and keeps a chat thread so you can jump in. A Cursor agent implements the card. You still approve the gates."
-            />
-            <ul className="mt-10 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {SPECIALISTS.map(({ name, role, detail }) => (
-                <li key={name} className="card p-5">
-                  <h3 className="font-semibold">{name}</h3>
-                  <p className="text-xs text-accent mt-0.5">{role}</p>
-                  <p className="mt-2 text-sm text-muted leading-relaxed">{detail}</p>
-                </li>
-              ))}
-            </ul>
           </div>
         </section>
 
@@ -622,6 +644,52 @@ export default function Landing({ onSignIn }) {
           </div>
         </section>
 
+        {/* Three surfaces */}
+        <section className="py-12 sm:py-16 border-b border-border" aria-labelledby="surfaces-heading">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <SectionHeading
+              id="surfaces"
+              headingId="surfaces-heading"
+              eyebrow="Three surfaces"
+              title="Cockpit, board and chat"
+              lead="After you sign in, these are the places work lives. Objectives (OKRs) and marketing reports are optional."
+            />
+            <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+              {SURFACES.map(({ id, title, path, summary, body }) => (
+                <article key={id} className="card p-5 sm:p-6 flex flex-col h-full">
+                  <p className="text-xs font-mono text-muted">{path}</p>
+                  <h3 className="mt-2 text-xl font-semibold">
+                    {title}
+                  </h3>
+                  <p className="text-sm font-medium text-accent mt-1">{summary}</p>
+                  <p className="mt-3 text-sm text-muted leading-relaxed flex-1">{body}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* AI agent team */}
+        <section className="py-12 sm:py-16 border-b border-border bg-surface/40">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <SectionHeading
+              id="team"
+              eyebrow="AI agent team"
+              title="Your in-house AI agents"
+              lead="Built-in agents for planning, review and releases. Finance and marketing are optional."
+            />
+            <ul className="mt-10 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {SPECIALISTS.map(({ name, role, detail }) => (
+                <li key={name} className="card p-5">
+                  <h3 className="font-semibold">{name}</h3>
+                  <p className="text-xs text-accent mt-0.5">{role}</p>
+                  <p className="mt-2 text-sm text-muted leading-relaxed">{detail}</p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+
         {/* Quickstart */}
         <section className="py-12 sm:py-16 border-b border-border bg-surface/40">
           <div className="max-w-6xl mx-auto px-4 sm:px-6">
@@ -667,6 +735,41 @@ docker compose up --build        # or: pip install -r requirements.txt && python
           </div>
         </section>
 
+        {/* AI readiness */}
+        <section className="py-12 sm:py-16 border-b border-border" aria-labelledby="ai-readiness-heading">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <SectionHeading
+              id="ai-readiness"
+              headingId="ai-readiness-heading"
+              eyebrow="AI readiness"
+              title="See what your agents can handle, and what still needs you"
+              lead="After you approve OKRs, Bigas scores every board: which post-OKR steps agents can run, where gaps remain, and how much observed work they drove this week."
+            />
+            <ol className="mt-10 grid sm:grid-cols-3 gap-4">
+              {AI_READINESS.map(({ title, body }, index) => (
+                <li key={title} className="card p-5 flex flex-col gap-3">
+                  <span
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-muted text-accent text-sm font-semibold border border-accent/20"
+                    aria-hidden="true"
+                  >
+                    {index + 1}
+                  </span>
+                  <h3 className="font-semibold">{title}</h3>
+                  <p className="text-sm text-muted leading-relaxed">{body}</p>
+                </li>
+              ))}
+            </ol>
+            <p className="mt-8 text-sm text-muted max-w-3xl leading-relaxed">
+              Open{' '}
+              <a href="/cockpit/agents" className="underline hover:text-text font-medium text-text">
+                /cockpit/agents
+              </a>{' '}
+              on your instance: one card per project, step gaps called out, agent breakdown underneath. OKR
+              approval is the permanent human gate — readiness is everything after that.
+            </p>
+          </div>
+        </section>
+
         {/* FAQ */}
         <section className="py-12 sm:py-16">
           <div className="max-w-6xl mx-auto px-4 sm:px-6">
@@ -699,7 +802,7 @@ docker compose up --build        # or: pip install -r requirements.txt && python
             <img src="/bigas-logo.png" alt="" className="h-8 w-8 rounded-md object-cover" width={32} height={32} />
             <div>
               <p className="font-semibold text-sm">Bigas</p>
-              <p className="text-xs text-muted">Virtual HQ for solo founders</p>
+              <p className="text-xs text-muted">The control tower for founders building with AI agents</p>
             </div>
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-muted">

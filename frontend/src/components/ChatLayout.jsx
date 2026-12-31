@@ -975,7 +975,7 @@ function latestThreadByAgent(threads) {
   return byAgent
 }
 
-const CHAT_DEFAULT_DOCUMENT_TITLE = 'Bigas — Virtual HQ for Solo Founders'
+const CHAT_DEFAULT_DOCUMENT_TITLE = 'Bigas: the control tower for founders building with AI agents'
 
 function resolveChatDocumentTitle(threads, threadId) {
   const thread = (threads || []).find((t) => t.thread_id === threadId)

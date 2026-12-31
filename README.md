@@ -1,8 +1,8 @@
 <div align="center">
   <img src="assets/images/bigas-ready-to-serve.png" width="160" alt="Bigas logo"/>
   <h1>Bigas</h1>
-  <p><strong>Open-source virtual HQ for solo founders.</strong><br/>
-  An AI agent team turns board cards into reviewed pull requests and releases. Outside agents work inside limits you set.</p>
+  <p><strong>The open-source control tower for founders building with AI agents.</strong><br/>
+  Run all your products from one place. Agents plan, build and review the work. You decide what gets cleared for production.</p>
 
   <a href="LICENSE"><img src="https://img.shields.io/github/license/mckort/bigas" alt="License: AGPL-3.0"/></a>
   <a href="https://github.com/mckort/bigas/stargazers"><img src="https://img.shields.io/github/stars/mckort/bigas?style=social" alt="GitHub stars"/></a>
@@ -13,19 +13,13 @@
   <a href="https://github.com/mckort/bigas/fork"><img src="https://img.shields.io/badge/Fork%20%26%20Run%20Locally-Start%20building-73cdfb?style=for-the-badge&logo=github&logoColor=black" alt="Fork & Run Locally"/></a>
 </div>
 
-**Bigas** (Latin for *team*) gives a solo founder one place to run several products: drop a card on the built-in board, the AI agent team researches, plans and opens a reviewed pull request, and you approve each step and ship. Live instance: **[bigas.me](https://bigas.me)** · [Product walkthrough video](https://youtu.be/8PfE5r0wRM8)
+**Bigas** (Latin for *team*) is the control tower for founders running several products with AI agents: board cards become reviewed pull requests and versioned releases, with outside agents on limits you set. Live instance: **[bigas.me](https://bigas.me)** · [Product walkthrough video](https://youtu.be/8PfE5r0wRM8)
 
-## AI readiness — how close is each product to running itself?
-
-You approve the OKRs. After that, Bigas scores every board on the cockpit **[Agents](https://bigas.me/cockpit/agents)** page:
-
-| Signal | What it means |
-|---|---|
-| **Autonomy %** | Share of the post-OKR loop agents *can* run (create tickets → implement → review → heal → deploy → marketing → reports). **Missing steps count as 0%** — a manual deploy keeps the project honest. |
-| **Observed work by AI** | Of the events that already ran this week, how much agents drove. Secondary only — empty deploy traffic must not look like “100% autonomous.” |
-| **Per-project cards** | One card per board with gaps listed; expand for step detail and which agent did the work. |
-
-OKR approval stays a human gate. Closing gaps (wire deploy, daily plan, X, conflict heal) is the path to **100% autonomy** for a project — without pretending you are already there.
+<p align="center">
+  <a href="https://bigas.me/cockpit/agents">
+    <img src="frontend/public/marketing/insight-agents.png" width="720" height="511" alt="Agents page: autonomy score and remaining gaps for each project" loading="lazy"/>
+  </a>
+</p>
 
 ## Try it in 5 minutes (only an LLM key)
 
@@ -48,7 +42,7 @@ Four surfaces, one loop ([docs/getting-started.md](docs/getting-started.md)):
 | **Chat** | `/chat` | Chief of Staff + specialist AI agents (Product, CTO, CFO, DevOps, Marketing) |
 | **Objectives** | `/objectives` | Optional OKRs with progress-vs-pace graphs ([optional areas](docs/reference/optional-areas.md)) |
 
-Chat agents reason step by step and use tools (file cards, review PRs, draft reports). Humans drag cards and approve gates; nothing auto-advances without you.
+Chat agents reason step by step and use tools (file cards, review PRs, draft reports). Humans drag cards and approve gates; you choose which gates need you.
 
 ## AI agents in today's solution
 
@@ -76,7 +70,7 @@ Turn on the agent gateway (`BIGAS_AGENT_GATEWAY=on` with `BIGAS_ACCESS_MODE=rest
 |---|---|---|
 | **Look** | Read reports, analytics, tickets, deploy status | nothing |
 | **Propose** | Look + claim tickets, create tickets/PRs/drafts | nothing (reviewable) |
-| **Operate** | Propose + ask to deploy, release, cherry-pick | each request in **Needs you** |
+| **Operate** | Propose + deploy, release, and hotfix **directly** on Operate projects | Live publish per **External communication** matrix (Off / Needs you / Auto); email never Auto; some safety-tier tools always need you |
 
 ```bash
 python -m bigas.gateway connect grok-growth --level propose
@@ -101,6 +95,18 @@ Enable with `BIGAS_MODULES` (unset = all). Inspect with `python -m bigas modules
 | **eval** | Model evaluation packs |
 
 Add keys per module: [docs/reference/module-capabilities.md](docs/reference/module-capabilities.md). Finance-only local example: [docs/setup/PLAYBOOK.md#scenario-finance-only-local-no-google-cloud](docs/setup/PLAYBOOK.md#scenario-finance-only-local-no-google-cloud).
+
+## AI readiness — what agents can handle, and what still needs you
+
+You approve the OKRs. After that, Bigas scores every board on the cockpit **[Agents](https://bigas.me/cockpit/agents)** page:
+
+| Signal | What it means |
+|---|---|
+| **Autonomy %** | Share of the post-OKR loop agents *can* run (create tickets → implement → review → heal → deploy → marketing → reports). **Missing steps count as 0%** — a manual deploy keeps the project honest. |
+| **Observed work by AI** | Of the events that already ran this week, how much agents drove. Secondary only — empty deploy traffic must not inflate autonomy. |
+| **Per-project cards** | One card per board with gaps listed; expand for step detail and which agent did the work. |
+
+OKR approval stays a human gate. Closing gaps (wire deploy, daily plan, X, conflict heal) raises autonomy scores as the loop gets wired — without pretending gaps are already closed.
 
 ## Set up with an AI agent
 
@@ -149,5 +155,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: contact the maintainer 
 AGPL-3.0 — [LICENSE](LICENSE) · [NOTICE](NOTICE).
 
 <div align="center">
-  <strong>Built for solo founders who need a virtual team on one project or several</strong>
+  <strong>Built for founders running more than one product with AI agents</strong>
 </div>
