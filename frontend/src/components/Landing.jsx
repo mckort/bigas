@@ -26,6 +26,11 @@ const NAV_LINKS = [
   { href: '#faq', label: 'FAQ' },
 ]
 
+// The desktop header only has room for the main sections; the full list shows as pills below it.
+const HEADER_LINKS = NAV_LINKS.filter(({ href }) =>
+  ['#tower', '#how-it-works', '#demo', '#outside-agents', '#quickstart', '#faq'].includes(href),
+)
+
 const TOWER_CAPABILITIES = [
   {
     title: 'See all the traffic',
@@ -60,6 +65,7 @@ const INSIGHT_SCREENSHOTS = [
     height: 438,
     alt: 'Chart of cards shipped per day, stacked by project',
     caption: 'What shipped, across every product.',
+    tall: true,
   },
   {
     src: '/marketing/insight-ai-spend.png',
@@ -74,7 +80,6 @@ const INSIGHT_SCREENSHOTS = [
     height: 214,
     alt: 'Key result health: on track, at risk, off track and unmeasured',
     caption: 'Whether the work moves your goals.',
-    neverUpscale: true,
   },
 ]
 
@@ -213,7 +218,7 @@ const SPECIALISTS = [
 const FAQ = [
   {
     q: 'Who is on the AI agent team?',
-    a: 'Chief of Staff plus Product, CTO, DevOps, CFO, and optional Marketing. They reason with tools in chat and run the board loop. A Cursor coding agent implements the card. Outside agents (Grok, Claude Code, Cursor) are separate: you connect them with a limited token. You still approve research, design, merge, and deploy.',
+    a: 'Chief of Staff plus Product, CTO, DevOps, CFO, and optional Marketing. They reason with tools in chat and run the board loop. A Cursor coding agent implements the card. Outside agents (Grok, Claude Code, Cursor) are separate: you connect them with a limited token. You choose which gates need you.',
   },
   {
     q: 'Is bigas.me a signup page?',
@@ -308,8 +313,8 @@ export default function Landing({ onSignIn }) {
             />
             <span className="font-semibold tracking-tight truncate">Bigas</span>
           </a>
-          <nav className="hidden md:flex items-center gap-1 text-sm" aria-label="Page sections">
-            {NAV_LINKS.map(({ href, label }) => (
+          <nav className="hidden lg:flex items-center gap-1 text-sm whitespace-nowrap" aria-label="Page sections">
+            {HEADER_LINKS.map(({ href, label }) => (
               <a key={href} href={href} className="btn-ghost px-3 py-2 min-h-0 text-sm">
                 {label}
               </a>
@@ -374,7 +379,7 @@ export default function Landing({ onSignIn }) {
                 a GitHub token and a Cursor API key.
               </p>
               <nav
-                className="mt-8 flex flex-wrap gap-2 md:hidden"
+                className="mt-8 flex flex-wrap gap-2 lg:hidden"
                 aria-label="Jump to section"
               >
                 {NAV_LINKS.map(({ href, label }) => (
@@ -440,9 +445,9 @@ export default function Landing({ onSignIn }) {
             <h3 className="mt-12 text-lg sm:text-xl font-semibold tracking-tight">
               Insight into the work. Control over what happens next.
             </h3>
-            <div className="mt-6 space-y-8">
-              {INSIGHT_SCREENSHOTS.map(({ src, width, height, alt, caption, fullWidth, neverUpscale }) => (
-                <figure key={src} className={neverUpscale ? 'max-w-[370px]' : ''}>
+            <div className="mt-6 grid lg:grid-cols-2 gap-8 items-start">
+              {INSIGHT_SCREENSHOTS.map(({ src, width, height, alt, caption, fullWidth, tall }) => (
+                <figure key={src} className={fullWidth ? 'lg:col-span-2' : tall ? 'lg:row-span-2' : ''} style={{ maxWidth: fullWidth ? undefined : width }}>
                   <img
                     src={src}
                     alt={alt}
@@ -450,8 +455,7 @@ export default function Landing({ onSignIn }) {
                     height={height}
                     loading="lazy"
                     decoding="async"
-                    className={`max-w-full h-auto rounded-xl border border-border shadow-soft ${fullWidth ? 'w-full' : ''}`}
-                    style={neverUpscale ? { width, height, maxWidth: '100%' } : undefined}
+                    className="w-full h-auto rounded-xl border border-border shadow-soft"
                   />
                   <figcaption className="mt-2 text-xs sm:text-sm text-muted">{caption}</figcaption>
                 </figure>
@@ -494,7 +498,7 @@ export default function Landing({ onSignIn }) {
               headingId="demo-heading"
               eyebrow="Watch it"
               title="From a board card to a live deploy"
-              lead="A short walkthrough of researching, planning, implementing, reviewing, and shipping — with you approving each step."
+              lead="A short walkthrough of researching, planning, implementing, reviewing, and shipping — with you deciding what gets cleared."
             />
             <div className="mt-8 max-w-4xl">
               <div className="relative w-full overflow-hidden rounded-xl border border-border shadow-soft bg-elevated aspect-video">
